@@ -2,7 +2,7 @@
 
 ## 1. Run Summary
 
-- Solution: `Sales.slnx` (inferred from the repository's only solution file).
+- Solution: `MarketConnect.slnx` (inferred from the repository's only solution file).
 - Scope: whole solution (inferred from the request).
 - Base branch: `main` (inferred from the skill default; no changed-file restriction was used).
 - Target frameworks: `net10.0` throughout.
@@ -38,7 +38,7 @@
 
 ### EF-004 — Persisted-grant list transfers token data it never consumes
 
-**Location:** `IdentityServerProject.Admin.Services/Grants/GrantListService.cs:64`
+**Location:** `MarketConnect.Admin.Services/Grants/GrantListService.cs:64`
 **Axis:** EF Core
 **Pattern:** EF-OF — over-fetching
 
@@ -107,7 +107,7 @@ with a large, deliberately different `Data` value.
 
 **Status:** applied under explicit follow-up authorization after the original recommendation gate.
 
-**Location:** `IdentityServerProject.Admin.Services/Clients/ClientCreateService.cs:95`
+**Location:** `MarketConnect.Admin.Services/Clients/ClientCreateService.cs:95`
 **Axis:** EF Core
 **Pattern:** EF-CX — cartesian explosion
 **Behaviour-affecting:** criteria 3 and 7 — split queries alter ordering and execute multiple commands
@@ -163,7 +163,7 @@ public async Task Should_CopyEveryCollectionAndPreserveOrder_When_ClientIsCloned
 
 **Status:** applied in commit `0b5cd4d`; four-command regression coverage added.
 
-**Location:** `IdentityServerProject.Admin.Services/Apis/ApiResourceEditorService.cs:770`
+**Location:** `MarketConnect.Admin.Services/Apis/ApiResourceEditorService.cs:770`
 **Axis:** EF Core
 **Pattern:** EF-CX — cartesian explosion
 **Behaviour-affecting:** criteria 3 and 7 — split-query ordering and transaction consistency.
@@ -213,7 +213,7 @@ public async Task Should_PreserveEverySecretScopeAndClaim_When_ResourceIsLoaded(
 
 **Status:** applied on 2026-08-31 with additive-query and ordering regression coverage.
 
-**Location:** `IdentityServerProject.Admin.Services/Clients/ClientDetailsService.cs:579`
+**Location:** `MarketConnect.Admin.Services/Clients/ClientDetailsService.cs:579`
 **Axis:** EF Core
 **Pattern:** EF-CX — cartesian explosion
 **Behaviour-affecting:** criteria 3 and 7 — split-query ordering and transaction consistency.
@@ -262,7 +262,7 @@ public async Task Should_PreserveClientTypeAndAllowedScopeOrder_When_Permissions
 
 **Status:** applied in commit `7755e23`; filtered single-delete regression coverage added on 2026-08-31.
 
-**Location:** `IdentityServerProject.Admin.Services/Grants/GrantListService.cs:177`
+**Location:** `MarketConnect.Admin.Services/Grants/GrantListService.cs:177`
 **Axis:** EF Core
 **Pattern:** EF-BU — row-by-row delete
 **Behaviour-affecting:** criterion 7 — `ExecuteDeleteAsync` bypasses change tracking, `SaveChanges`
@@ -319,7 +319,7 @@ public async Task Should_DeleteOnlySubjectGrantsAndWriteSameAudit_When_BulkRevok
 
 **Status:** applied in commit `86dbb0d`; lowest grant-row ID precedence and two-read regression coverage added on 2026-08-31.
 
-**Location:** `IdentityServerProject.Admin.Services/Clients/ClientListService.cs:36`
+**Location:** `MarketConnect.Admin.Services/Clients/ClientListService.cs:36`
 **Axis:** EF Core
 **Pattern:** EF-OF — over-fetching
 **Behaviour-affecting:** criterion 3 — the current `FirstOrDefault` grant type emerges from navigation
@@ -502,7 +502,7 @@ Regression assertion: 50 raw rows and four selected fields for a 50-client page.
   BLZ/BOOT candidates from becoming findings.
 - Provider depth: obtain SQL Server execution plans and network-byte metrics for EF-001 through EF-005
   before capacity planning; the measured relational result shapes are deterministic, but server CPU and wire cost are not.
-- Inferred values: whole-solution scope, `Sales.slnx`, and `main` default.
+- Inferred values: whole-solution scope, `MarketConnect.slnx`, and `main` default.
 - Environment limits: Release harness restore reported existing dependency vulnerability warnings for
   `SSH.NET` and `SQLitePCLRaw.lib.e_sqlite3`. Security remediation belongs to the appropriate dependency/security review, not this performance scan.
 - Resolved classification: EF-005 was behavior-affecting; explicit follow-up authorization selected
@@ -526,7 +526,7 @@ Regression assertion: 50 raw rows and four selected fields for a 50-client page.
 
 ### EF-004 — APPLIED
 
-- Production file: `IdentityServerProject.Admin.Services/Grants/GrantListService.cs` now projects only
+- Production file: `MarketConnect.Admin.Services/Grants/GrantListService.cs` now projects only
   `Key`, `Type`, `SubjectId`, `SessionId`, `ClientId`, `Description`, `CreationTime`, and `Expiration`.
 - Permanent characterization test:
   `GrantListServiceTests.Should_ReturnSameGrantListProjection_When_StoredDataIsLarge`.
@@ -546,7 +546,7 @@ Regression assertion: 50 raw rows and four selected fields for a 50-client page.
 
 ### EF-001 — APPLIED UNDER FOLLOW-UP AUTHORIZATION
 
-- Production file: `IdentityServerProject.Admin.Services/Clients/ClientCreateService.cs` now uses
+- Production file: `MarketConnect.Admin.Services/Clients/ClientCreateService.cs` now uses
   `AsSplitQuery()` when loading the six cloned collections.
 - Expanded characterization coverage verifies multiple redirect URIs, post-logout URIs, CORS origins,
   scopes, and properties are copied, while secret generation remains unchanged.

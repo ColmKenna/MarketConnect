@@ -1,0 +1,61 @@
+﻿{
+  "layerRules": [
+    {
+      "pattern": "MarketConnect.Domain",
+      "matchType": "StartsWith",
+      "layer": "Domain"
+    },
+    {
+      "pattern": "MarketConnect.Data",
+      "matchType": "StartsWith",
+      "layer": "Infrastructure"
+    },
+    {
+      "pattern": "MarketConnect.App",
+      "matchType": "StartsWith",
+      "layer": "Presentation"
+    },
+    {
+      "pattern": "MarketConnect.Admin.Services",
+      "matchType": "StartsWith",
+      "layer": "Application"
+    },
+    {
+      "pattern": "MarketConnect.Admin",
+      "matchType": "StartsWith",
+      "layer": "Presentation"
+    }
+  ],
+  "exclusions": [
+    {
+      "pattern": "System",
+      "matchType": "Exact"
+    },
+    {
+      "pattern": "System.",
+      "matchType": "StartsWith"
+    },
+    {
+      "pattern": "Microsoft",
+      "matchType": "Exact"
+    },
+    {
+      "pattern": "Microsoft.",
+      "matchType": "StartsWith"
+    }
+  ],
+  "testProjectRules": [
+    {
+      "pattern": "Tests",
+      "matchType": "Contains"
+    },
+    {
+      "pattern": "Test",
+      "matchType": "Contains"
+    }
+  ],
+  "testAttributeNames": [
+    "Fact",
+    "Theory"
+  ]
+}

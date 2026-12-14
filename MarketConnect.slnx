@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="MarketConnect.Admin/MarketConnect.Admin.csproj" />
+  <Project Path="MarketConnect.Admin.Services/MarketConnect.Admin.Services.csproj" />
+  <Project Path="MarketConnect.Admin.Tests/MarketConnect.Admin.Tests.csproj" />
+  <Project Path="MarketConnect.AppHost/MarketConnect.AppHost.csproj" />
+  <Project Path="MarketConnect.ServiceDefaults/MarketConnect.ServiceDefaults.csproj" />
+  <Project Path="MarketConnect.Domain/MarketConnect.Domain.csproj" />
+  <Project Path="MarketConnect.App/MarketConnect.App.csproj" />
+  <Project Path="MarketConnect.Data/MarketConnect.Data.csproj" />
+</Solution>
