@@ -7,6 +7,7 @@ namespace MarketConnect.Admin.Registration;
 
 public sealed class RegistrationService(
     ApplicationDbContext db,
+    MemberAccess access,
     UserManager<ApplicationUser> users,
     IPasswordHasher<ApplicationUser> passwordHasher,
     TimeProvider clock,
@@ -56,7 +57,7 @@ public sealed class RegistrationService(
                         IdentityResult result = await users.CreateAsync(account);
                         if (result.Succeeded)
                         {
-                            Enqueue(intentId, email, RegistrationMailKind.Confirmation);
+                            access.QueueConfirmation(account, intentId);
                             await db.SaveChangesAsync(cancellationToken);
                             await transaction.CommitAsync(cancellationToken);
                             return true;

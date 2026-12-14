@@ -214,6 +214,68 @@ public sealed class RegistrationDeliveryTests(Task02SqlServerFactory factory) : 
             Assert.Single(mail.GetProperty("To").EnumerateArray()).GetProperty("Address").GetString()));
     }
 
+    [Fact]
+    [Trait("AC", "AC-6")]
+    [Trait("AC", "AC-7")]
+    [Trait("AC", "AC-8")]
+    public async Task OnlyNewestLinkCanConfirmAndConfirmationNeverSignsIn()
+    {
+        string email = NewEmail();
+        using var created = await SubmitAsync(email, "GardenSarah");
+        await AssertAcceptedAsync(created);
+        await using var scope = _app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var first = await db.RegistrationMail.SingleAsync(mail => mail.Recipient == email);
+        var clock = new TestClock(first.NextAttemptUtc.AddHours(24));
+        var access = ActivatorUtilities.CreateInstance<MemberAccess>(scope.ServiceProvider, clock);
+        Assert.Equal(ConfirmationResult.Expired, await access.ConfirmAsync(first.ConfirmationToken, default));
+        Assert.Equal(ConfirmationResult.Invalid, await access.ConfirmAsync("broken", default));
+        Assert.Equal(PasswordResult.Failed, await access.CheckAsync(email, "wrong", true, default));
+        Assert.Single(await db.RegistrationMail.Where(m => m.Recipient == email).ToListAsync());
+        async Task Resend()
+        {
+            await using var other = _app.Services.CreateAsyncScope();
+            var service = other.ServiceProvider.GetRequiredService<MemberAccess>();
+            Assert.Equal(PasswordResult.Sent, await service.CheckAsync(email, Password, true, default));
+        }
+        await Task.WhenAll(Resend(), Resend());
+        var current = await db.Users.AsNoTracking().SingleAsync(u => u.Email == email);
+        var messages = await db.RegistrationMail.Where(m => m.Recipient == email).ToListAsync();
+        Assert.Equal(3, messages.Count);
+        foreach (var old in messages.Where(m => m.Id != current.ConfirmationGeneration))
+            Assert.Equal(ConfirmationResult.Invalid, await access.ConfirmAsync(old.ConfirmationToken, default));
+
+        var active = messages.Single(m => m.Id == current.ConfirmationGeneration);
+        using var browser = _app.CreateClient(new WebApplicationFactoryClientOptions
+            { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        string path = "/Account/ConfirmEmail?code=" + active.ConfirmationToken;
+        using var confirmed = await browser.GetAsync(path);
+        Assert.Contains("has been confirmed", await confirmed.Content.ReadAsStringAsync());
+        Assert.False(confirmed.Headers.Contains("Set-Cookie"));
+        Assert.Contains("Already confirmed", await browser.GetStringAsync(path));
+    }
+
+    [Fact]
+    [Trait("AC", "AC-7")]
+    public async Task ASecondBeforeExpiryOnlyOneConcurrentConfirmationSucceeds()
+    {
+        string email = NewEmail();
+        using var response = await SubmitAsync(email, "Sarah");
+        await AssertAcceptedAsync(response);
+        async Task<ConfirmationResult> Confirm()
+        {
+            await using var scope = _app.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var mail = await db.RegistrationMail.SingleAsync(m => m.Recipient == email);
+            var clock = new TestClock(mail.NextAttemptUtc.AddHours(24).AddSeconds(-1));
+            var access = ActivatorUtilities.CreateInstance<MemberAccess>(scope.ServiceProvider, clock);
+            return await access.ConfirmAsync(mail.ConfirmationToken, default);
+        }
+        var results = await Task.WhenAll(Confirm(), Confirm());
+        Assert.Contains(ConfirmationResult.Confirmed, results);
+        Assert.Contains(ConfirmationResult.AlreadyConfirmed, results);
+    }
+
     private async Task<HttpResponseMessage> SubmitAsync(string email, string profileName, bool consent = true)
     {
         using HttpClient client = _app.CreateClient(new WebApplicationFactoryClientOptions

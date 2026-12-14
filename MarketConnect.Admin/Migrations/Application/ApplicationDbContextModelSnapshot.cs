@@ -16,7 +16,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261214233150_AddMemberRegistration";
+    public override string LastMigrationId => "20261214233816_MemberConfirmation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -38,6 +38,9 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ConcurrencyStamp")
                     .IsConcurrencyToken()
                     .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid?>("ConfirmationGeneration")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Email")
                     .HasMaxLength(256)
@@ -195,6 +198,9 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ConfirmationToken")
+                    .HasColumnType("nvarchar(max)");
 
                 b.Property<DateTimeOffset?>("DeliveredUtc")
                     .HasColumnType("datetimeoffset");

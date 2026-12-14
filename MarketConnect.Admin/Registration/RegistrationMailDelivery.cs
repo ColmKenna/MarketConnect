@@ -21,7 +21,9 @@ public sealed class LocalRegistrationMailSender(IConfiguration configuration) : 
         (string subject, string body) = mail.Kind switch
         {
             RegistrationMailKind.Confirmation => ("Confirm your MarketConnect email",
-                "Your registration is awaiting email confirmation. This development message has no confirmation link. Link handling is added separately."),
+                $"Confirm your email within 24 hours: {configuration["Registration:Authority"] ?? "https://localhost:5001"}/Account/ConfirmEmail?code={mail.ConfirmationToken}"),
+            RegistrationMailKind.Lockout => ("MarketConnect sign-in temporarily locked",
+                "After five failed attempts, sign-in is locked for 15 minutes. If this was unexpected, contact support."),
             RegistrationMailKind.ConfirmationReminder => ("Your MarketConnect confirmation email",
                 "Use the original confirmation email if you still have it. This reminder does not replace your link."),
             RegistrationMailKind.AccountRecovery => ("MarketConnect account help",

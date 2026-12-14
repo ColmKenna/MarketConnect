@@ -8,4 +8,5 @@ public class ApplicationUser : IdentityUser
     public string? ProfileNameSeed { get; set; }
     public string? RegistrationNoticeVersion { get; set; }
     public DateTimeOffset? RegistrationConsentUtc { get; set; }
+    public Guid? ConfirmationGeneration { get; set; }
 }

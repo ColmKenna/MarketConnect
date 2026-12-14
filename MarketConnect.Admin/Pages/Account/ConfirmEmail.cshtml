@@ -1,0 +1,18 @@
+@page
+@using MarketConnect.Admin.Registration
+@model MarketConnect.Admin.Pages.Account.ConfirmEmailModel
+@{
+    ViewData["Title"] = "Email confirmation";
+}
+<h1>Email confirmation</h1>
+@if (Model.Result is ConfirmationResult.Confirmed or ConfirmationResult.AlreadyConfirmed)
+{
+    <p>@(Model.Result == ConfirmationResult.Confirmed ? "Your email address has been confirmed." : "Already confirmed.")</p>
+    <a class="btn-primary" href="@(Configuration["Clients:MemberUri"] ?? "https://localhost:5010")/">Sign in</a>
+}
+else
+{
+    <p>@(Model.Result == ConfirmationResult.Expired ? "This link has expired." : "This link is invalid or has been replaced.")</p>
+    <a asp-page="Resend">Request a new confirmation email</a>
+}
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration

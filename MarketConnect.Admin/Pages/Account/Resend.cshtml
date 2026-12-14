@@ -1,0 +1,20 @@
+@page
+@model MarketConnect.Admin.Pages.Account.ResendModel
+@{ ViewData["Title"] = "Replace confirmation link"; }
+<h1>Replace confirmation link</h1>
+@if (Model.Sent)
+{
+    <p role="status">Check your inbox. Only the newest link will work.</p>
+}
+else
+{
+    <p>Requesting a new email will cancel your previous link.</p>
+    <form method="post" class="auth-form">
+        <div asp-validation-summary="All" role="alert"></div>
+        <label asp-for="Email"></label>
+        <input asp-for="Email" class="form-control" autocomplete="username" required />
+        <label asp-for="Password"></label>
+        <input asp-for="Password" class="form-control" autocomplete="current-password" required />
+        <button class="btn-primary" type="submit">Send replacement email</button>
+    </form>
+}
