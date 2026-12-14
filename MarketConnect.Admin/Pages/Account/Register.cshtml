@@ -1,12 +1,26 @@
 @page
 @model MarketConnect.Admin.Pages.Account.RegisterModel
 @{
-    ViewData["Title"] = "Registration preview";
+    ViewData["Title"] = Model.RegistrationEnabled ? "Development registration" : "Registration preview";
 }
 
-<partial name="_AuthCardHeader" model='new AuthCardHeaderModel("MARKETCONNECT", "Create an account", "Registration preview. Submitting this form does not create an account or send email.")'/>
+<partial name="_AuthCardHeader" model='new AuthCardHeaderModel("MARKETCONNECT", "Create an account", Model.RegistrationEnabled
+    ? "Development registration. Use a test address. Messages go to the local mail inbox."
+    : "Registration preview. Submitting this form does not create an account or send email.")'/>
 
-@if (!ViewData.ModelState.IsValid)
+@if (Model.RegistrationAccepted)
+{
+    <p role="status" tabindex="-1" autofocus>Check your email for next steps.</p>
+    return;
+}
+
+@if (Model.RegistrationUnavailable)
+{
+    <div class="alert alert-error auth-error" role="alert" tabindex="-1" autofocus>
+        Registration is temporarily unavailable. Enter your password again and retry.
+    </div>
+}
+else if (!ViewData.ModelState.IsValid)
 {
     <div class="alert alert-error auth-error" role="alert" tabindex="-1" autofocus>
         <p>Check the fields below and enter your password again.</p>
@@ -70,7 +84,7 @@ else if (Model.PreviewValidated)
         </div>
         <span asp-validation-for="Input.IsAdult" id="age-error" class="field-validation-error"></span>
     </div>
-    <button type="submit" class="btn-primary auth-submit-btn">Check registration details</button>
+    <button type="submit" class="btn-primary auth-submit-btn">@(Model.RegistrationEnabled ? "Register" : "Check registration details")</button>
 </form>
 
 @section Scripts {

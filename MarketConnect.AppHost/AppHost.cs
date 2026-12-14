@@ -5,6 +5,9 @@
 //   dotnet user-secrets set "Parameters:blazor-client-secret"    "<a random secret string>"
 //   dotnet user-secrets set "Parameters:seed-sysadmin-password"  "<a strong password>"
 //   dotnet user-secrets set "Parameters:seed-test-user-password" "<a strong password>"
+//
+// Set "Registration:Enabled" to true in AppHost configuration to enable the
+// development-only registration form and its Mailpit inbox.
 
 using Microsoft.Extensions.Configuration;
 
@@ -34,7 +37,7 @@ IResourceBuilder<SqlServerDatabaseResource> identityDb = sqlServer.AddDatabase("
 IResourceBuilder<SqlServerDatabaseResource> identityConfigDb = sqlServer.AddDatabase("IdentityConfigDb");
 IResourceBuilder<SqlServerDatabaseResource> identityOperationalDb = sqlServer.AddDatabase("IdentityOperationalDb");
 
-builder.AddDotnetProject("identityserver", "../MarketConnect.Admin/MarketConnect.Admin.csproj")
+var identityServer = builder.AddDotnetProject("identityserver", "../MarketConnect.Admin/MarketConnect.Admin.csproj")
     .WithReference(identityDb)
     .WithReference(identityConfigDb)
     .WithReference(identityOperationalDb)
@@ -46,6 +49,16 @@ builder.AddDotnetProject("identityserver", "../MarketConnect.Admin/MarketConnect
     .WithEnvironment("Clients__BlazorSecret", blazorClientSecret)
     .WithEnvironment("Seed__SysAdminPassword", sysAdminPassword)
     .WithEnvironment("Seed__TestUserPassword", testUserPassword);
+
+if (builder.Configuration.GetValue<bool>("Registration:Enabled"))
+{
+    var mailpit = builder.AddContainer("registration-mail", "axllent/mailpit", "v1.27")
+        .WithHttpEndpoint(targetPort: 8025, name: "inbox")
+        .WithEndpoint(targetPort: 1025, scheme: "tcp", name: "smtp");
+    identityServer.WithEnvironment("Registration__Enabled", "true")
+        .WithEnvironment("Registration__MailEndpoint", mailpit.GetEndpoint("smtp"))
+        .WaitFor(mailpit);
+}
 
 IResourceBuilder<SqlServerDatabaseResource> marketDb = sqlServer.AddDatabase("MarketConnectDb");
 

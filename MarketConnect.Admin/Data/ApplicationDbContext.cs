@@ -13,10 +13,28 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IDataPro
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<SecretRevealRecord> SecretRevealRecords => Set<SecretRevealRecord>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+    public DbSet<RegistrationMail> RegistrationMail => Set<RegistrationMail>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.Entity<ApplicationUser>(entity =>
+        {
+            entity.HasIndex(user => user.NormalizedEmail)
+                .HasDatabaseName("EmailIndex")
+                .IsUnique()
+                .HasFilter("[NormalizedEmail] IS NOT NULL");
+            entity.Property(user => user.ProfileNameSeed).HasMaxLength(100);
+            entity.Property(user => user.RegistrationNoticeVersion).HasMaxLength(64);
+        });
+
+        builder.Entity<RegistrationMail>(entity =>
+        {
+            entity.Property(mail => mail.Recipient).HasMaxLength(256);
+            entity.Property(mail => mail.Kind).HasConversion<string>().HasMaxLength(32);
+            entity.HasIndex(mail => new { mail.DeliveredUtc, mail.NextAttemptUtc });
+        });
 
         builder.Entity<AuditLogEntry>(entity =>
         {

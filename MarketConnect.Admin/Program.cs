@@ -6,6 +6,7 @@ using MarketConnect.Admin;
 using MarketConnect.Admin.Configuration;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Data.Adapters;
+using MarketConnect.Admin.Registration;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Diagnostics;
 using MarketConnect.Admin.Services.Roles;
@@ -24,6 +25,11 @@ builder.AddServiceDefaults();
 builder.AddSqlServerDbContext<ApplicationDbContext>("IdentityDb");
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<RegistrationService>();
+builder.Services.AddScoped<RegistrationMailDelivery>();
+builder.Services.AddSingleton<IRegistrationMailSender, LocalRegistrationMailSender>();
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Registration:Enabled"))
+    builder.Services.AddHostedService<RegistrationMailWorker>();
 builder.Services.AddHttpContextAccessor();
 
 IDataProtectionBuilder dataProtection = builder.Services
@@ -70,6 +76,7 @@ builder.Services
         options.User.RequireUniqueEmail = true;
     })
     .AddEntityFrameworkStores<ApplicationDbContext>()
+    .AddSignInManager<RegistrationSignInManager>()
     .AddDefaultTokenProviders();
 
 // Admin mutations rotate the Identity security stamp. Validate it on every
