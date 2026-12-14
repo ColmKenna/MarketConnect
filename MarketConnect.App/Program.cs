@@ -8,6 +8,11 @@ builder.AddSqlServerDbContext<MarketConnectDbContext>("MarketConnectDb");
 
 WebApplication app = builder.Build();
 app.UseExceptionHandler("/signin-unavailable");
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/signin-unavailable", () => Results.Content(

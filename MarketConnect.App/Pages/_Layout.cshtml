@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] | MarketConnect</title>
+</head>
+<body>
+<header>
+    <a asp-page="/Index">MarketConnect</a>
+    <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
+</header>
+<main>@RenderBody()</main>
+</body>
+</html>

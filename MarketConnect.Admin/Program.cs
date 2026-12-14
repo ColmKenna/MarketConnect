@@ -84,7 +84,28 @@ builder.Services
 // authenticated request so a revoked cookie cannot remain valid until the
 // framework's default validation interval elapses.
 builder.Services.Configure<SecurityStampValidatorOptions>(options =>
-    options.ValidationInterval = TimeSpan.Zero);
+{
+    options.ValidationInterval = TimeSpan.Zero;
+    options.OnRefreshingPrincipal = context =>
+    {
+        var choice = context.CurrentPrincipal?.FindFirst("member_remember");
+        if (choice != null && context.NewPrincipal?.Identity is System.Security.Claims.ClaimsIdentity identity)
+            identity.AddClaim(choice);
+        return Task.CompletedTask;
+    };
+});
+
+builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+    IdentityConstants.ApplicationScheme, options =>
+    {
+        var validate = options.Events.OnValidatePrincipal;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            bool memberSession = context.Principal?.HasClaim(c => c.Type == "member_remember") == true;
+            await validate(context);
+            if (memberSession) context.ShouldRenew = false;
+        };
+    });
 
 builder.Services.ConfigureApplicationCookie(options =>
 {

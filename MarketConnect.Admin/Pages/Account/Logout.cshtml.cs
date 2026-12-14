@@ -57,6 +57,12 @@ public class LogoutModel(
             await _events.RaiseAsync(
                 new UserLogoutSuccessEvent(User.GetSubjectId(), User.GetDisplayName()),
                 HttpContext.RequestAborted);
+            if (User.HasClaim(claim => claim.Type == "member_remember"))
+            {
+                var member = await _signInManager.UserManager.GetUserAsync(User);
+                if (member != null)
+                    await _signInManager.UserManager.UpdateSecurityStampAsync(member);
+            }
             await _signInManager.SignOutAsync();
         }
 

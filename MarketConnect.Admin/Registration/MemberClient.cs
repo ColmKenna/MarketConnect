@@ -24,9 +24,13 @@ public static class MemberClient
         if (!await db.IdentityResources.AnyAsync(r => r.Name == Scope))
         {
             var resource = new IdentityResource(Scope, "Sharing profile",
-                new[] { "member", "profile_name", "name", "email", "email_verified" });
+                new[] { "member", "profile_name", "name", "email", "email_verified", "member_remember" });
             db.IdentityResources.Add(resource.ToEntity());
         }
+
+        var sharing = await db.IdentityResources.Include(r => r.UserClaims).SingleOrDefaultAsync(r => r.Name == Scope);
+        if (sharing != null && sharing.UserClaims.All(claim => claim.Type != "member_remember"))
+            sharing.UserClaims.Add(new() { Type = "member_remember" });
 
         if (!await db.Clients.AnyAsync(c => c.ClientId == Id))
         {
@@ -61,6 +65,7 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
         context.AddRequestedClaims(new Claim[]
         {
             new("member", "true"), new("profile_name", user.ProfileNameSeed ?? ""),
+            new("member_remember", context.Subject.FindFirst("member_remember")?.Value ?? "no"),
             new("name", user.FullName ?? ""), new("email", user.Email), new("email_verified", "true")
         });
     }

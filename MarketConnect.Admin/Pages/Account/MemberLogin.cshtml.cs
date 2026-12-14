@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Duende.IdentityServer.Services;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Registration;
@@ -17,6 +19,7 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
     [BindProperty, Required, EmailAddress] public string Email { get; set; } = "";
     [BindProperty, Required, DataType(DataType.Password)] public string Password { get; set; } = "";
     public bool NeedsConfirmation { get; private set; }
+    [BindProperty] public bool RememberMe { get; set; }
 
     public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {
@@ -31,7 +34,14 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
             var user = await signIn.UserManager.FindByEmailAsync(Email.Trim());
             if (user is { EmailConfirmed: true, RegistrationConsentUtc: not null } && await signIn.CanSignInAsync(user))
             {
-                await signIn.SignInAsync(user, false);
+                var properties = new AuthenticationProperties
+                {
+                    IsPersistent = RememberMe,
+                    AllowRefresh = false,
+                    ExpiresUtc = DateTimeOffset.UtcNow.AddDays(30)
+                };
+                await signIn.SignInWithClaimsAsync(user, properties,
+                    [new Claim("member_remember", RememberMe ? "yes" : "no")]);
                 return LocalRedirect(ReturnUrl);
             }
         }
