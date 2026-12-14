@@ -129,6 +129,7 @@ IIdentityServerBuilder isBuilder = builder.Services
         options.Events.RaiseInformationEvents = true;
     })
     .AddAspNetIdentity<ApplicationUser>()
+    .AddProfileService<MemberProfileService>()
     .AddConfigurationStore(options =>
     {
         options.ConfigureDbContext = db => db.UseSqlServer(
@@ -291,6 +292,8 @@ await DevelopmentSeeder.SeedIfDevelopmentAsync(app.Environment, async () =>
         sysAdminPassword,
         testUserPassword,
         tokenLifetimes);
+    if (app.Configuration["Clients:MemberSecret"] is { Length: > 0 } secret)
+        await MemberClient.SeedAsync(configDb, app.Configuration.Required("Clients:MemberUri"), secret);
 });
 
 if (!app.Environment.IsDevelopment())

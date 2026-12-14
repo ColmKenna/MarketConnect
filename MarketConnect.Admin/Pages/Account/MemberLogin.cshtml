@@ -1,0 +1,18 @@
+@page
+@model MarketConnect.Admin.Pages.Account.MemberLoginModel
+@{ ViewData["Title"] = "Member sign-in"; }
+<h1>Sign in to MarketConnect</h1>
+@if (Model.NeedsConfirmation)
+{
+    <p role="alert">Confirm your email before signing in.</p>
+    <a asp-page="Resend">Request a replacement email</a>
+}
+<form method="post" class="auth-form">
+    <input type="hidden" asp-for="ReturnUrl" />
+    <div asp-validation-summary="All" role="alert"></div>
+    <label asp-for="Email">Email address</label>
+    <input asp-for="Email" class="form-control" autocomplete="username" required />
+    <label asp-for="Password"></label>
+    <input asp-for="Password" class="form-control" autocomplete="current-password" required />
+    <button class="btn-primary" type="submit">Sign in</button>
+</form>

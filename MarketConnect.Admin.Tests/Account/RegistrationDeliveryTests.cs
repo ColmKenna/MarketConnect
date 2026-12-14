@@ -276,6 +276,29 @@ public sealed class RegistrationDeliveryTests(Task02SqlServerFactory factory) : 
         Assert.Contains(ConfirmationResult.AlreadyConfirmed, results);
     }
 
+    [Fact, Trait("AC", "AC-10"), Trait("AC", "AC-9")]
+    public async Task ResendAndLoginShareOneLockoutAndSuccessfulProofResetsFailures()
+    {
+        string email = NewEmail();
+        using var response = await SubmitAsync(email, "Sarah");
+        await AssertAcceptedAsync(response);
+        await using var scope = _app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var access = ActivatorUtilities.CreateInstance<MemberAccess>(scope.ServiceProvider, clock);
+        Assert.Equal(PasswordResult.Failed, await access.CheckAsync(email, "wrong", true, default));
+        Assert.Equal(PasswordResult.NeedsConfirmation, await access.CheckAsync(email, Password, false, default));
+        var mail = await db.RegistrationMail.SingleAsync(m => m.Recipient == email);
+        Assert.Equal(ConfirmationResult.Confirmed, await access.ConfirmAsync(mail.ConfirmationToken, default));
+        for (int i = 0; i < 5; i++)
+            Assert.Equal(PasswordResult.Failed, await access.CheckAsync(email, "wrong", i % 2 == 0, default));
+        Assert.Equal(PasswordResult.Failed, await access.CheckAsync(email, Password, false, default));
+        Assert.Single(await db.RegistrationMail.Where(m => m.Recipient == email && m.Kind == RegistrationMailKind.Lockout).ToListAsync());
+        clock.Now = clock.Now.AddMinutes(15);
+        Assert.Equal(PasswordResult.Accepted, await access.CheckAsync(email, Password, false, default));
+        Assert.Equal(PasswordResult.Failed, await access.CheckAsync(StaffEmail, "Password123!", false, default));
+    }
+
     private async Task<HttpResponseMessage> SubmitAsync(string email, string profileName, bool consent = true)
     {
         using HttpClient client = _app.CreateClient(new WebApplicationFactoryClientOptions

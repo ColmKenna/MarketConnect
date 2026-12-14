@@ -3,6 +3,7 @@
 //   dotnet user-secrets set "Parameters:sql-password"            "<a strong SQL Server SA password>"
 //   dotnet user-secrets set "Parameters:razor-client-secret"     "<a random secret string>"
 //   dotnet user-secrets set "Parameters:blazor-client-secret"    "<a random secret string>"
+//   dotnet user-secrets set "Parameters:member-client-secret"    "<a random secret string>"
 //   dotnet user-secrets set "Parameters:seed-sysadmin-password"  "<a strong password>"
 //   dotnet user-secrets set "Parameters:seed-test-user-password" "<a strong password>"
 //
@@ -50,6 +51,11 @@ var identityServer = builder.AddDotnetProject("identityserver", "../MarketConnec
     .WithEnvironment("Seed__SysAdminPassword", sysAdminPassword)
     .WithEnvironment("Seed__TestUserPassword", testUserPassword);
 
+var memberSecret = builder.AddParameter("member-client-secret", secret: true);
+identityServer.WithEnvironment("Clients__MemberSecret", memberSecret)
+    .WithEnvironment("Clients__MemberUri", "https://localhost:5010")
+    .WithEnvironment("Registration__Authority", "https://localhost:5001");
+
 if (builder.Configuration.GetValue<bool>("Registration:Enabled"))
 {
     var mailpit = builder.AddContainer("registration-mail", "axllent/mailpit", "v1.27")
@@ -63,6 +69,9 @@ if (builder.Configuration.GetValue<bool>("Registration:Enabled"))
 IResourceBuilder<SqlServerDatabaseResource> marketDb = sqlServer.AddDatabase("MarketConnectDb");
 
 builder.AddDotnetProject("marketconnect-app", "../MarketConnect.App/MarketConnect.App.csproj")
+    .WithEnvironment("Identity__Authority", "https://localhost:5001")
+    .WithEnvironment("Identity__ClientSecret", memberSecret)
+    .WaitFor(identityServer)
     .WithReference(marketDb)
     .WaitFor(sqlServer)
     .WithHttpsEndpoint(5010, name: "https");

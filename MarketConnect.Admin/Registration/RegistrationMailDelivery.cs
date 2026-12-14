@@ -27,7 +27,7 @@ public sealed class LocalRegistrationMailSender(IConfiguration configuration) : 
             RegistrationMailKind.ConfirmationReminder => ("Your MarketConnect confirmation email",
                 "Use the original confirmation email if you still have it. This reminder does not replace your link."),
             RegistrationMailKind.AccountRecovery => ("MarketConnect account help",
-                "Use your original credentials when member sign-in is available. If you have forgotten them, password reset will be available in a later increment."),
+                $"Sign in with your original credentials at {configuration["Clients:MemberUri"] ?? "https://localhost:5010"}/. Contact support if you have forgotten your password."),
             RegistrationMailKind.StaffAccountRecovery => ("MarketConnect account help",
                 "For help accessing your existing account, contact your MarketConnect administrator through your usual support channel."),
             _ => throw new ArgumentOutOfRangeException(nameof(mail))

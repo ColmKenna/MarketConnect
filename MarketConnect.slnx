@@ -6,5 +6,6 @@
   <Project Path="MarketConnect.ServiceDefaults/MarketConnect.ServiceDefaults.csproj" />
   <Project Path="MarketConnect.Domain/MarketConnect.Domain.csproj" />
   <Project Path="MarketConnect.App/MarketConnect.App.csproj" />
+  <Project Path="MarketConnect.App.Tests/MarketConnect.App.Tests.csproj" />
   <Project Path="MarketConnect.Data/MarketConnect.Data.csproj" />
 </Solution>

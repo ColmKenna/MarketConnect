@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Services;
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Registration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
@@ -26,7 +27,14 @@ public class LoginModel(
     public string? ReturnUrl { get; set; }
     public string? ErrorMessage { get; set; }
 
-    public void OnGet(string? returnUrl) => ReturnUrl = returnUrl;
+    public async Task<IActionResult> OnGetAsync(string? returnUrl)
+    {
+        ReturnUrl = returnUrl;
+        if (returnUrl != null && (await _interaction.GetAuthorizationContextAsync(returnUrl,
+                HttpContext.RequestAborted))?.Client.ClientId == MemberClient.Id)
+            return RedirectToPage("MemberLogin", new { returnUrl });
+        return Page();
+    }
 
     public async Task<IActionResult> OnPostAsync(string? returnUrl)
     {
@@ -34,8 +42,10 @@ public class LoginModel(
 
         if (!ModelState.IsValid) return Page();
 
-        SignInResult result = await _signInManager.PasswordSignInAsync(
-            Input.Username, Input.Password, false, true);
+        var candidate = await _signInManager.UserManager.FindByNameAsync(Input.Username);
+        SignInResult result = candidate is { RegistrationConsentUtc: null }
+            ? await _signInManager.PasswordSignInAsync(candidate, Input.Password, false, true)
+            : SignInResult.Failed;
 
         if (result.Succeeded)
         {
