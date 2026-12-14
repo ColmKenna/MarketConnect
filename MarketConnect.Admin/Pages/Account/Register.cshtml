@@ -1,0 +1,78 @@
+@page
+@model MarketConnect.Admin.Pages.Account.RegisterModel
+@{
+    ViewData["Title"] = "Registration preview";
+}
+
+<partial name="_AuthCardHeader" model='new AuthCardHeaderModel("MARKETCONNECT", "Create an account", "Registration preview. Submitting this form does not create an account or send email.")'/>
+
+@if (!ViewData.ModelState.IsValid)
+{
+    <div class="alert alert-error auth-error" role="alert" tabindex="-1" autofocus>
+        <p>Check the fields below and enter your password again.</p>
+        <div asp-validation-summary="All"></div>
+    </div>
+}
+else if (Model.PreviewValidated)
+{
+    <p role="status" tabindex="-1" autofocus>Your details passed validation. No account was created and no email was sent.</p>
+}
+
+<form method="post" class="auth-form" id="registration-preview" novalidate>
+    <div class="form-field">
+        <label asp-for="Input.FullName" class="form-label"></label>
+        <input asp-for="Input.FullName" class="form-control" autocomplete="name" required aria-describedby="full-name-error"/>
+        <span asp-validation-for="Input.FullName" id="full-name-error" class="field-validation-error"></span>
+    </div>
+    <div class="form-field">
+        <label asp-for="Input.ProfileName" class="form-label"></label>
+        <input asp-for="Input.ProfileName" class="form-control" autocomplete="nickname" required aria-describedby="profile-name-help profile-name-error"/>
+        <input asp-for="Input.ProfileNameEdited" type="hidden"/>
+        <small id="profile-name-help">We suggest your first name. You can change it. Other people see this name on your profile, listings and reviews.</small>
+        <span asp-validation-for="Input.ProfileName" id="profile-name-error" class="field-validation-error"></span>
+    </div>
+    <div class="form-field">
+        <label asp-for="Input.Email" class="form-label"></label>
+        <input asp-for="Input.Email" class="form-control" autocomplete="email" required aria-describedby="email-error"/>
+        <span asp-validation-for="Input.Email" id="email-error" class="field-validation-error"></span>
+    </div>
+    <div class="form-field">
+        <label asp-for="Input.Password" class="form-label"></label>
+        <input asp-for="Input.Password" class="form-control" autocomplete="new-password" required aria-describedby="password-help password-error"/>
+        <small id="password-help">Use at least 8 characters, including a number and a special character.</small>
+        <div id="password-error" class="field-validation-error">
+            @if (ViewData.ModelState.TryGetValue("Input.Password", out var passwordState))
+            {
+                foreach (var error in passwordState.Errors)
+                {
+                    <div>@error.ErrorMessage</div>
+                }
+            }
+        </div>
+    </div>
+    <div class="form-field">
+        <label asp-for="Input.ConfirmPassword" class="form-label"></label>
+        <input asp-for="Input.ConfirmPassword" class="form-control" autocomplete="new-password" required aria-describedby="confirm-password-error"/>
+        <span asp-validation-for="Input.ConfirmPassword" id="confirm-password-error" class="field-validation-error"></span>
+    </div>
+    <div class="form-field">
+        <p id="privacy-notice"><strong>Privacy notice preview.</strong> When registration is available, MarketConnect will use your full name and email to manage your account and send account messages. Your profile name will be visible to others. Your full name and email will stay private.</p>
+        <div>
+            <input asp-for="Input.PrivacyConsent" required aria-describedby="privacy-notice privacy-error"/>
+            <label asp-for="Input.PrivacyConsent">I agree to the privacy notice.</label>
+        </div>
+        <span asp-validation-for="Input.PrivacyConsent" id="privacy-error" class="field-validation-error"></span>
+    </div>
+    <div class="form-field">
+        <div>
+            <input asp-for="Input.IsAdult" required aria-describedby="age-error"/>
+            <label asp-for="Input.IsAdult">I am 18 or older.</label>
+        </div>
+        <span asp-validation-for="Input.IsAdult" id="age-error" class="field-validation-error"></span>
+    </div>
+    <button type="submit" class="btn-primary auth-submit-btn">Check registration details</button>
+</form>
+
+@section Scripts {
+    <script src="~/js/registration-preview.js" asp-append-version="true"></script>
+}
