@@ -4,7 +4,11 @@
 
 **A Sharer can publish an item or produce and another person can find it without learning a private address.**
 
+[US-0058 · UX and scenarios](03-discover/story.md) · [Implementation plan](03-discover/implementation-plan.md) · [Traceability](03-discover/traceability.md)
+
 ## Starting point
+
+The [local verification record](03-discover/traceability.md) covers T-1 through T-6. Parent checkboxes remain open for merged verification and the later shared checks.
 
 M1 supplies the Sharer and public profile. The member app needs its first listing and search views. Keep location, visibility and expiry rules consistent across both listing types.
 
@@ -20,6 +24,8 @@ Show verification changes after M4, compare request summaries in M6 and revisit 
 ## Acceptance checklist
 
 13 criteria · L relative effort. Story links open the original requirements and notes. Use the [shared checks](README.md#shared-checks) where a scenario depends on a later feature.
+
+**Approved M3 scope** · Search includes keywords, Items and Produce. US-012 AC1 defers time/skills until supported and availability filtering to M9. The original criteria below remain unchanged.
 
 ### [US-007](../00-mvp.md#us-007) · List surplus produce
 
