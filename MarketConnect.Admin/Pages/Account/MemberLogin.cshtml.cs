@@ -13,7 +13,7 @@ namespace MarketConnect.Admin.Pages.Account;
 
 [AllowAnonymous]
 public sealed class MemberLoginModel(IIdentityServerInteractionService interaction, MemberAccess access,
-    SignInManager<ApplicationUser> signIn, IConfiguration configuration) : PageModel
+    SignInManager<ApplicationUser> signIn, IConfiguration configuration, TimeProvider clock) : PageModel
 {
     [BindProperty(SupportsGet = true)] public string? ReturnUrl { get; set; }
     [BindProperty, Required, EmailAddress] public string Email { get; set; } = "";
@@ -32,16 +32,20 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
         if (result == PasswordResult.Accepted)
         {
             var user = await signIn.UserManager.FindByEmailAsync(Email.Trim());
-            if (user is { EmailConfirmed: true, RegistrationConsentUtc: not null } && await signIn.CanSignInAsync(user))
+            if (user is { EmailConfirmed: true, RegistrationConsentUtc: not null, SessionVersion: { } sessionVersion }
+                && await signIn.CanSignInAsync(user))
             {
                 var properties = new AuthenticationProperties
                 {
                     IsPersistent = RememberMe,
                     AllowRefresh = false,
-                    ExpiresUtc = DateTimeOffset.UtcNow.AddDays(30)
+                    ExpiresUtc = clock.GetUtcNow().AddDays(30)
                 };
                 await signIn.SignInWithClaimsAsync(user, properties,
-                    [new Claim("member_remember", RememberMe ? "yes" : "no")]);
+                [
+                    new Claim("member_remember", RememberMe ? "yes" : "no"),
+                    new Claim(MemberClient.SessionVersionClaim, sessionVersion.ToString("N"))
+                ]);
                 return LocalRedirect(ReturnUrl);
             }
         }

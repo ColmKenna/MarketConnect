@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Duende.IdentityServer.EntityFramework.DbContexts;
 using MarketConnect.Admin.Data;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -10,8 +11,8 @@ namespace MarketConnect.Admin.Registration;
 public enum ConfirmationResult { Invalid, Expired, AlreadyConfirmed, Confirmed }
 public enum PasswordResult { Failed, NeedsConfirmation, Sent, Accepted }
 
-public sealed class MemberAccess(ApplicationDbContext db, UserManager<ApplicationUser> users,
-    IDataProtectionProvider protection, TimeProvider clock)
+public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContext grants,
+    UserManager<ApplicationUser> users, IDataProtectionProvider protection, TimeProvider clock)
 {
     private readonly IDataProtector _links = protection.CreateProtector("Member.EmailConfirmation.v1");
     private sealed record Link(string Email, string Subject, Guid Generation, DateTimeOffset Issued);
@@ -81,12 +82,74 @@ public sealed class MemberAccess(ApplicationDbContext db, UserManager<Applicatio
 
             user.AccessFailedCount = 0;
             if (user.EmailConfirmed)
-                return resend ? PasswordResult.Failed : PasswordResult.Accepted;
+            {
+                if (resend) return PasswordResult.Failed;
+                user.SessionVersion ??= Guid.NewGuid();
+                return PasswordResult.Accepted;
+            }
             if (!resend)
                 return PasswordResult.NeedsConfirmation;
             QueueConfirmation(user, requestId);
             return PasswordResult.Sent;
         }, ct);
+    }
+
+    public async Task<Guid?> RotateSessionAsync(string subjectId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(subjectId))
+            return null;
+
+        Guid? nextVersion = await db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            IQueryable<ApplicationUser> accounts = db.Users;
+            if (db.Database.IsSqlServer())
+                accounts = db.Users.FromSqlRaw("SELECT * FROM [AspNetUsers] WITH (UPDLOCK)");
+            ApplicationUser? account = await accounts.SingleOrDefaultAsync(u => u.Id == subjectId, token);
+            if (account is not { RegistrationConsentUtc: not null })
+                return (Guid?)null;
+
+            Guid updated = Guid.NewGuid();
+            while (updated == account.SessionVersion)
+                updated = Guid.NewGuid();
+
+            account.SessionVersion = updated;
+            account.SecurityStamp = Guid.NewGuid().ToString();
+            account.ConcurrencyStamp = Guid.NewGuid().ToString();
+            await db.SaveChangesAsync(token);
+            await tx.CommitAsync(token);
+            return updated;
+        }, ct);
+
+        if (nextVersion is null)
+            return null;
+
+        await grants.PersistedGrants
+            .Where(grant => grant.SubjectId == subjectId && grant.ClientId == MemberClient.Id)
+            .ExecuteDeleteAsync(ct);
+
+        return nextVersion;
+    }
+
+    public async Task<bool> IsSessionActiveAsync(string? expectedIssuer, string? requestedIssuer,
+        string? subjectId, string? sessionVersion, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(expectedIssuer)
+            || string.IsNullOrWhiteSpace(requestedIssuer)
+            || !string.Equals(expectedIssuer.TrimEnd('/'), requestedIssuer.TrimEnd('/'), StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(subjectId)
+            || !Guid.TryParse(sessionVersion, out Guid parsedVersion)
+            || parsedVersion == Guid.Empty)
+            return false;
+
+        var state = await db.Users.AsNoTracking()
+            .Where(u => u.Id == subjectId)
+            .Select(u => new { u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion, u.Email })
+            .SingleOrDefaultAsync(ct);
+
+        return state is { RegistrationConsentUtc: not null, EmailConfirmed: true, Email.Length: > 0 }
+            && state.SessionVersion == parsedVersion;
     }
 
     // Serialize password attempts and link transitions, including across identity host instances.

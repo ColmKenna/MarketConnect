@@ -57,6 +57,7 @@ async function run() {
     execFileSync('dotnet', ['dev-certs','https','--export-path',cert,'--format','PEM']);
     const key = new X509Certificate(readFileSync(cert)).publicKey.export({ type:'spki', format:'der' });
     env.TEST_CERT_HASH = createHash('sha256').update(key).digest('base64');
+    env.NODE_EXTRA_CA_CERTS = cert;
     if (process.platform === 'linux') env.SSL_CERT_FILE = cert;
 
     const [sql] = startContainer('mcr.microsoft.com/mssql/server:2022-latest', [1433],
@@ -82,6 +83,12 @@ async function run() {
         { env, stdio:'inherit' });
     const [code] = await once(browser, 'exit');
     if (code !== 0) throw Error('Profile journey failed');
+
+    const freshness = spawn(process.execPath,
+        ['session-freshness.e2e.cjs', app, 'http://127.0.0.1:' + inbox, containers[0], password],
+        { env, stdio:'inherit' });
+    const [freshnessCode] = await once(freshness, 'exit');
+    if (freshnessCode !== 0) throw Error('Session freshness journey failed');
 }
 
 run().catch(error => {

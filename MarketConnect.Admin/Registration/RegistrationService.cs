@@ -47,7 +47,8 @@ public sealed class RegistrationService(
                         FullName = fullName.Trim(),
                         ProfileNameSeed = profileName.Trim(),
                         RegistrationNoticeVersion = NoticeVersion,
-                        RegistrationConsentUtc = clock.GetUtcNow()
+                        RegistrationConsentUtc = clock.GetUtcNow(),
+                        SessionVersion = Guid.NewGuid()
                     };
                     // The registration page validates the member password policy before invoking this
                     // internal service. Staff creation continues to use Identity's staff password policy.

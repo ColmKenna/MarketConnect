@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -13,6 +14,7 @@ using MarketConnect.Admin.Services.Roles;
 using MarketConnect.Admin.Services.SecretReveals;
 using MarketConnect.Admin.Services.Users;
 using MarketConnect.Admin.Services.Validation;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -88,9 +90,12 @@ builder.Services.Configure<SecurityStampValidatorOptions>(options =>
     options.ValidationInterval = TimeSpan.Zero;
     options.OnRefreshingPrincipal = context =>
     {
-        var choice = context.CurrentPrincipal?.FindFirst("member_remember");
-        if (choice != null && context.NewPrincipal?.Identity is System.Security.Claims.ClaimsIdentity identity)
-            identity.AddClaim(choice);
+        foreach (string claimType in new[] { "member_remember", MemberClient.SessionVersionClaim })
+        {
+            var choice = context.CurrentPrincipal?.FindFirst(claimType);
+            if (choice != null && context.NewPrincipal?.Identity is ClaimsIdentity identity)
+                identity.AddClaim(choice);
+        }
         return Task.CompletedTask;
     };
 });
@@ -103,7 +108,34 @@ builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.Cooki
         {
             bool memberSession = context.Principal?.HasClaim(c => c.Type == "member_remember") == true;
             await validate(context);
-            if (memberSession) context.ShouldRenew = false;
+            if (!memberSession) return;
+
+            context.ShouldRenew = false;
+            if (context.Principal?.Identity?.IsAuthenticated != true) return;
+
+            string? subjectId = context.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? context.Principal.FindFirst("sub")?.Value;
+            string? claimedVersion = context.Principal.FindFirst(MemberClient.SessionVersionClaim)?.Value;
+            if (string.IsNullOrEmpty(subjectId)
+                || !Guid.TryParse(claimedVersion, out Guid parsedVersion)
+                || parsedVersion == Guid.Empty)
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+                return;
+            }
+
+            var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var current = await db.Users.AsNoTracking()
+                .Where(u => u.Id == subjectId)
+                .Select(u => new { u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion })
+                .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+            if (current is not { EmailConfirmed: true, RegistrationConsentUtc: not null }
+                || current.SessionVersion != parsedVersion)
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+            }
         };
     });
 
@@ -345,6 +377,7 @@ app.UseAuthorization();
 app.MapGet("/", () => Results.Redirect("/Admin")).ExcludeFromDescription().AllowAnonymous();
 
 app.MapRazorPages();
+app.MapMemberSessionCheck();
 app.MapDefaultEndpoints();
 
 app.Run();

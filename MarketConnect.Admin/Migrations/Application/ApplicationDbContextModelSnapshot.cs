@@ -16,7 +16,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261214233816_MemberConfirmation";
+    public override string LastMigrationId => "20261215112037_AddMemberSessionVersion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -88,6 +88,9 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("SecurityStamp")
                     .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid?>("SessionVersion")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<bool>("TwoFactorEnabled")
                     .HasColumnType("bit");
