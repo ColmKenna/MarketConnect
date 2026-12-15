@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using MarketConnect.Data;
+using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Testcontainers.MsSql;
 
 namespace MarketConnect.App.Tests;
@@ -11,6 +14,81 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
     private readonly ProfileDatabase database;
 
     public SharingProfileTests(ProfileDatabase database) => this.database = database;
+
+    [Theory, Trait("AC", "AC-15")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyStandardModeAllowsBiographyAndPhoto(bool isPrivate)
+    {
+        var profile = new SharingProfile
+        {
+            Issuer = "issuer", Subject = "owner", ProfileName = "Sarah", IsPrivate = isPrivate
+        };
+        var allowed = new List<ProfileField>
+        {
+            ProfileField.ProfileName, ProfileField.Verification, ProfileField.ActiveListings,
+            ProfileField.Reputation, ProfileField.Reviews
+        };
+        if (!isPrivate) allowed.AddRange([ProfileField.Biography, ProfileField.Photo]);
+        Assert.Equal(allowed, Enum.GetValues<ProfileField>().Where(profile.CanShowToOtherMembers));
+    }
+
+    [Fact, Trait("AC", "AC-16")]
+    public async Task DenialSurvivesReopeningAndAuditFailureNeverAllowsTheWrite()
+    {
+        await using var db = database.Open();
+        var profiles = new SharingProfiles(db);
+        var owner = await profiles.EnsureAsync(Member("owner"), default);
+        var pat = Member("reader", "Pat");
+        var reader = await profiles.EnsureAsync(pat, default);
+        var clock = new FakeTimeProvider();
+        var privacy = new ProfilePrivacy(profiles, db, clock, NullLogger<ProfilePrivacy>.Instance);
+        Assert.Equal(PrivacyResult.Denied, await privacy.ChangeAsync(pat, owner!.Id, false, default));
+        await db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE ProfileWriteDenials WITH NOCHECK ADD CONSTRAINT BlockAudit CHECK (1=0)");
+        try
+        {
+            Assert.Equal(PrivacyResult.Unavailable, await privacy.ChangeAsync(pat, owner.Id, false, default));
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE ProfileWriteDenials DROP CONSTRAINT BlockAudit");
+        }
+
+        await using var reopened = database.Open();
+        var audit = await reopened.ProfileWriteDenials.SingleAsync();
+        Assert.Equal(reader!.Id, audit.ActorProfileId);
+        Assert.Equal(owner.Id, audit.TargetProfileId);
+        Assert.Equal(clock.GetUtcNow(), audit.OccurredUtc);
+        Assert.Equal("ChangeProfilePrivacy", audit.Action);
+        Assert.Equal("Denied", audit.Outcome);
+        Assert.True(await reopened.Profiles.Where(p => p.Id == reader.Id || p.Id == owner.Id)
+            .AllAsync(p => p.IsPrivate));
+    }
+
+    [Fact, Trait("AC", "AC-19")]
+    public async Task FailedSaveReloadsPrivatePreferenceAndAllowsRetry()
+    {
+        await using var db = database.Open();
+        var profiles = new SharingProfiles(db);
+        var member = Member("save");
+        var owner = await profiles.EnsureAsync(member, default);
+        var privacy = new ProfilePrivacy(profiles, db, TimeProvider.System, NullLogger<ProfilePrivacy>.Instance);
+        await db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE Profiles ADD CONSTRAINT BlockStandard CHECK (Subject <> 'save' OR IsPrivate = 1)");
+        try
+        {
+            Assert.Equal(PrivacyResult.SaveFailed, await privacy.ChangeAsync(member, owner!.Id, false, default));
+            Assert.True((await profiles.EnsureAsync(member, default))!.IsPrivate);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Profiles DROP CONSTRAINT BlockStandard");
+        }
+        Assert.Equal(PrivacyResult.Saved, await privacy.ChangeAsync(member, owner.Id, false, default));
+        await using var reopened = database.Open();
+        Assert.False((await reopened.Profiles.SingleAsync(p => p.Id == owner.Id)).IsPrivate);
+    }
 
     private static ClaimsPrincipal Member(string subject, string seed = "GardenSarah") =>
         new(new ClaimsIdentity(new Claim[]

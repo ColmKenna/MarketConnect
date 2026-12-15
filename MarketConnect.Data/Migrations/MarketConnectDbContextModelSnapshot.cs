@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261214235034_CreateSharingProfiles";
+    public override string LastMigrationId => "20261215092150_AuditProfileWriteDenials";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,34 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("MarketConnect.Domain.ProfileWriteDenial", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("ActorProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("OccurredUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("TargetProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.ToTable("ProfileWriteDenials");
+            });
 
         modelBuilder.Entity("MarketConnect.Domain.SharingProfile", b =>
             {

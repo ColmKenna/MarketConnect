@@ -6,6 +6,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.AddMemberAuthentication();
 builder.Services.AddScoped<SharingProfiles>();
+builder.Services.AddScoped<ProfilePrivacy>();
 builder.AddSqlServerDbContext<MarketConnectDbContext>("MarketConnectDb");
 
 WebApplication app = builder.Build();

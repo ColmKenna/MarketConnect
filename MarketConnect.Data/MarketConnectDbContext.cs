@@ -7,6 +7,7 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
     : DbContext(options)
 {
     public DbSet<SharingProfile> Profiles => Set<SharingProfile>();
+    public DbSet<ProfileWriteDenial> ProfileWriteDenials => Set<ProfileWriteDenial>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

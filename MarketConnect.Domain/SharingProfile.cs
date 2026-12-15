@@ -8,4 +8,18 @@ public sealed class SharingProfile
     public required string ProfileName { get; init; }
     public bool IsPrivate { get; set; } = true;
     public bool IsVerified { get; set; }
+
+    public bool CanShowToOtherMembers(ProfileField field) => field switch
+    {
+        ProfileField.ProfileName or ProfileField.Verification or ProfileField.ActiveListings
+            or ProfileField.Reputation or ProfileField.Reviews => true,
+        ProfileField.Biography or ProfileField.Photo => !IsPrivate,
+        _ => false
+    };
+}
+
+public enum ProfileField
+{
+    ProfileName, Verification, ActiveListings, Reputation, Reviews, Biography, Photo,
+    FullName, Email, EmailConfirmation, Phone, ExactAddress
 }

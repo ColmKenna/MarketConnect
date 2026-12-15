@@ -13,6 +13,25 @@
             <dt>Email address</dt><dd>@User.FindFirst("email")?.Value</dd>
             <dt>Email status</dt><dd>Email confirmed</dd>
         </dl>
+        <h2>Profile privacy</h2>
+        <p>Other members see your profile name and verification status. Both modes allow active listings,
+            reputation and reviews when available. Your full name, email, confirmation status, phone
+            and exact address stay private.</p>
+        <p>Keep Private profile on to hide your photo and biography. Turn it off for standard mode,
+            which allows members to see a photo and biography when those features are available.</p>
+        @if (Model.SaveFailed)
+        {
+            <p role="alert">We couldn't save your change. The saved setting is shown below.
+                Choose your preference and try again.</p>
+        }
+        else if (Model.Saved)
+        {
+            <p role="status">Privacy preference saved.</p>
+        }
+        <form method="post">
+            <label><input asp-for="IsPrivate" /> Private profile</label>
+            <button type="submit">@(Model.SaveFailed ? "Try again" : "Save privacy")</button>
+        </form>
     }
 }
 else

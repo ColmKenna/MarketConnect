@@ -66,11 +66,37 @@ async function checkReader(page, email) {
         const pat = await register(reader, 'Pat Smith', 'PatSmith');
         await login(reader, pat, profile);
         await checkReader(reader, email);
+        const toggle = owner.getByLabel('Private profile');
+        assert(await toggle.isChecked());
+        await toggle.uncheck();
+        await owner.getByText('Save privacy').click();
+        await owner.getByText('Privacy preference saved.').waitFor();
+        await owner.reload();
+        assert(!await toggle.isChecked());
+        await checkReader(reader, email);
+
+        await reader.goto(app);
+        await reader.getByText('My profile').click();
+        const token = await reader.locator('main input[name=__RequestVerificationToken]').inputValue();
+        const invalid = await reader.request.post(profile, {form:{IsPrivate:'true'}});
+        assert.equal(invalid.status(), 400);
+        const denied = await reader.request.post(profile, {
+            form:{IsPrivate:'true', __RequestVerificationToken:token}
+        });
+        assert.equal(denied.status(), 403);
+        await reader.reload();
+        assert(await reader.getByLabel('Private profile').isChecked());
         await owner.getByText('Sign out').click();
         await owner.waitForSelector('#Email');
         await login(owner, email, app);
         await owner.getByText('My profile').click();
         assert.equal(owner.url(), profile);
+        assert(!await toggle.isChecked());
+        await toggle.check();
+        await owner.getByText('Save privacy').click();
+        await owner.getByText('Privacy preference saved.').waitFor();
+        await owner.reload();
+        assert(await toggle.isChecked());
         console.log('Member profile journey passed');
     } catch (error) {
         for (const context of browser.contexts())
