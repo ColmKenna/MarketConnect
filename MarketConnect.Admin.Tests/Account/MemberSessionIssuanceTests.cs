@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -19,6 +20,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -257,6 +259,45 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
         Assert.Equal("invalid_grant", body.RootElement.GetProperty("error").GetString());
         Assert.False(body.RootElement.TryGetProperty("id_token", out _));
         Assert.False(body.RootElement.TryGetProperty("access_token", out _));
+    }
+
+    [Fact]
+    [Trait("AC", "AC-3")]
+    public async Task RotationSucceedsWhenGrantCleanupFailsAndLeftoverCodeStillCannotBeRedeemed()
+    {
+        ApplicationUser ada = await CreateConfirmedMemberAsync(NewEmail("cleanup"), "CleanupAda");
+        var failingDelete = new FailMemberGrantDeleteOnce();
+        using WebApplicationFactory<Program> failingApp = _app.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.ConfigureDbContext<PersistedGrantDbContext>(options => options.AddInterceptors(failingDelete))));
+        using HttpClient client = failingApp.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+        (string code, string verifier) = await AuthorizeViaMemberLoginAsync(client, ada.Email!, MemberPassword, rememberMe: false);
+
+        await using (AsyncServiceScope scope = failingApp.Services.CreateAsyncScope())
+        {
+            Guid? rotated = await scope.ServiceProvider.GetRequiredService<MemberAccess>()
+                .RotateSessionAsync(ada.Id, CancellationToken.None);
+            Assert.True(failingDelete.Failed);
+            Assert.NotNull(rotated);
+
+            var identityDb = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(rotated, (await identityDb.Users.AsNoTracking().SingleAsync(u => u.Id == ada.Id)).SessionVersion);
+            var operationalDb = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
+            Assert.NotEmpty(await operationalDb.PersistedGrants
+                .Where(g => g.SubjectId == ada.Id && g.ClientId == MemberClient.Id)
+                .ToListAsync());
+        }
+
+        // The grant survived the failed cleanup, but it is bound to the old version and cannot be redeemed.
+        using HttpResponseMessage tokenResponse = await PostAuthorizationCodeAsync(client, code, verifier);
+        Assert.Equal(HttpStatusCode.BadRequest, tokenResponse.StatusCode);
+        using JsonDocument body = JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_grant", body.RootElement.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -597,6 +638,25 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
             return await base.FindByEmailAsync(email);
         }
     }
+
+    // Fails the first member-grant cleanup DELETE, as a timed-out or unreachable operational store would.
+    private sealed class FailMemberGrantDeleteOnce : DbCommandInterceptor
+    {
+        private int pending = 1;
+        public bool Failed => Volatile.Read(ref pending) == 0;
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("DELETE", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("[SubjectId]", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref pending, 0) == 1)
+                throw new SimulatedDbException();
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    private sealed class SimulatedDbException() : DbException("Simulated operational store failure.");
 
     private static string NewEmail(string prefix) => $"{prefix}-{Guid.NewGuid():N}@example.test";
 

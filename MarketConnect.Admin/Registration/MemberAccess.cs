@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -5,6 +6,7 @@ using MarketConnect.Admin.Data;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MarketConnect.Admin.Registration;
 
@@ -18,7 +20,8 @@ public enum PasswordResult { Failed, NeedsConfirmation, Sent, Accepted }
 public readonly record struct PasswordCheck(PasswordResult Result, string? SubjectId = null, Guid? SessionVersion = null);
 
 public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContext grants,
-    UserManager<ApplicationUser> users, IDataProtectionProvider protection, TimeProvider clock)
+    UserManager<ApplicationUser> users, IDataProtectionProvider protection, TimeProvider clock,
+    ILogger<MemberAccess> logger)
 {
     private readonly IDataProtector _links = protection.CreateProtector("Member.EmailConfirmation.v1");
     private sealed record Link(string Email, string Subject, Guid Generation, DateTimeOffset Issued);
@@ -137,9 +140,21 @@ public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContex
         if (nextVersion is null)
             return null;
 
-        await grants.PersistedGrants
-            .Where(grant => grant.SubjectId == subjectId && grant.ClientId == MemberClient.Id)
-            .ExecuteDeleteAsync(ct);
+        // The rotation is committed at this point and already revokes the grants: MemberProfileService rejects
+        // any code or token bound to an older version. Deleting them is cleanup, so it runs even if the caller
+        // has gone away, and a failure is logged rather than reported as a failed rotation.
+        try
+        {
+            await grants.PersistedGrants
+                .Where(grant => grant.SubjectId == subjectId && grant.ClientId == MemberClient.Id)
+                .ExecuteDeleteAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is DbException or RetryLimitExceededException or InvalidOperationException)
+        {
+            logger.LogWarning(ex,
+                "Member session rotated, but its persisted grants could not be removed ({ErrorType}).",
+                ex.GetType().Name);
+        }
 
         return nextVersion;
     }
