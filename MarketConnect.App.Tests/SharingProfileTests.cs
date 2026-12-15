@@ -32,6 +32,12 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 
+    private ProfilePrivacy Privacy(SharingProfiles profiles, MarketConnectDbContext db, TimeProvider clock)
+    {
+        var writer = new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance);
+        return new ProfilePrivacy(profiles, db, writer, NullLogger<ProfilePrivacy>.Instance);
+    }
+
     [Theory, Trait("AC", "AC-15")]
     [InlineData(true)]
     [InlineData(false)]
@@ -59,8 +65,15 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         var pat = Member("reader", "Pat");
         var reader = await profiles.EnsureAsync(pat, default);
         var clock = new FakeTimeProvider();
-        var privacy = new ProfilePrivacy(profiles, db, clock, NullLogger<ProfilePrivacy>.Instance);
-        Assert.Equal(PrivacyResult.Denied, await privacy.ChangeAsync(pat, owner!.Id, false, default));
+        var privacy = Privacy(profiles, db, clock);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            owner!.IsPrivate = false;
+            Assert.Equal(PrivacyResult.Denied, await privacy.ChangeAsync(pat, owner.Id, false, default));
+            Assert.True(db.ChangeTracker.HasChanges());
+            await transaction.RollbackAsync();
+        }
+        db.ChangeTracker.Clear();
         await db.Database.ExecuteSqlRawAsync(
             "ALTER TABLE ProfileWriteDenials WITH NOCHECK ADD CONSTRAINT BlockAudit CHECK (1=0)");
         try
@@ -88,7 +101,7 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
     {
         await using var db = database.Open("Unavailable");
         var profiles = new SharingProfiles(db);
-        var privacy = new ProfilePrivacy(profiles, db, TimeProvider.System, NullLogger<ProfilePrivacy>.Instance);
+        var privacy = Privacy(profiles, db, TimeProvider.System);
         var page = new ProfileModel(profiles, privacy, NullLogger<ProfileModel>.Instance)
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = Member("missing") } }
@@ -107,7 +120,7 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         var profiles = new SharingProfiles(db);
         var member = Member("save");
         var owner = await profiles.EnsureAsync(member, default);
-        var privacy = new ProfilePrivacy(profiles, db, TimeProvider.System, NullLogger<ProfilePrivacy>.Instance);
+        var privacy = Privacy(profiles, db, TimeProvider.System);
         await db.Database.ExecuteSqlRawAsync(
             "ALTER TABLE Profiles ADD CONSTRAINT BlockStandard CHECK (Subject <> 'save' OR IsPrivate = 1)");
         try
@@ -166,9 +179,11 @@ public sealed class ProfileDatabase : IAsyncLifetime
 {
     private readonly MsSqlContainer sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
 
-    public MarketConnectDbContext Open(string catalog = "ProfileTests") =>
-        new(new DbContextOptionsBuilder<MarketConnectDbContext>()
-            .UseSqlServer(sql.GetConnectionString() + ";Initial Catalog=" + catalog).Options);
+    public MarketConnectDbContext Open(string catalog = "ProfileTests") => new(Options(catalog));
+
+    public DbContextOptions<MarketConnectDbContext> Options(string catalog = "ProfileTests") =>
+        new DbContextOptionsBuilder<MarketConnectDbContext>()
+            .UseSqlServer(sql.GetConnectionString() + ";Initial Catalog=" + catalog).Options;
 
     public async Task InitializeAsync()
     {

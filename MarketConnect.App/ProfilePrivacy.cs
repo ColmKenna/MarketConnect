@@ -9,7 +9,7 @@ namespace MarketConnect.App;
 public enum PrivacyResult { Saved, Denied, Unavailable, SaveFailed }
 
 public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbContext db,
-    TimeProvider clock, ILogger<ProfilePrivacy> logger)
+    ProfileDenialWriter denials, ILogger<ProfilePrivacy> logger)
 {
     public async Task<PrivacyResult> ChangeAsync(ClaimsPrincipal member, Guid target, bool isPrivate,
         CancellationToken ct)
@@ -25,7 +25,7 @@ public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbCont
             return PrivacyResult.Unavailable;
         }
         if (actor == null) return PrivacyResult.Unavailable;
-        if (actor.Id != target) return await RecordDenialAsync(actor.Id, target);
+        if (actor.Id != target) return await denials.RecordAsync(actor.Id, target);
 
         actor.IsPrivate = isPrivate;
         try
@@ -43,23 +43,4 @@ public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbCont
 
     internal static bool IsStorageFailure(Exception ex) =>
         ex is DbUpdateException or DbException or InvalidOperationException or TimeoutException;
-
-    private async Task<PrivacyResult> RecordDenialAsync(Guid actor, Guid target)
-    {
-        // No preference changes are staged on this path. Complete the audit even on disconnect.
-        db.ProfileWriteDenials.Add(new ProfileWriteDenial
-        {
-            ActorProfileId = actor, TargetProfileId = target, OccurredUtc = clock.GetUtcNow()
-        });
-        try
-        {
-            await db.SaveChangesAsync(CancellationToken.None);
-            return PrivacyResult.Denied;
-        }
-        catch (Exception ex) when (IsStorageFailure(ex))
-        {
-            logger.LogCritical(ex, "Failed to audit denied privacy change by {Actor} on {Target}", actor, target);
-            return PrivacyResult.Unavailable;
-        }
-    }
 }
