@@ -3,7 +3,7 @@
 [Story](story.md) · [Evidence](traceability.md) · [M3 checklist](../03-discover.md)
 
 **planned_against_revision:** 1
-**Generated** 2026-12-15 16:05 Dublin · **Status** Planned
+**Generated** 2026-12-15 16:05 Dublin · **Status** Done · [Merged verification](traceability.md)
 
 Local main at d7415e14ef4f. M2 and M3 documentation changes present. Reused the project inventory and Aspire wiring in the [solution map](../solution-map.md). Used the Discover supplement for changed authentication, pages and tests. No runtime inspection.
 
@@ -821,4 +821,4 @@ T-4 must reuse the agreed quantity rules, and T-6 must reuse distance rounding. 
 
 ## Verification summary
 
-Six approved tasks, three per implementation tier, all with Scenario Review. Fifteen scenarios map to planned evidence. This document records intended work. No implementation, migration, test execution, manual review of running screens or harness availability check is claimed.
+Six approved tasks, three per implementation tier, all with Scenario Review. Fifteen scenarios map to planned evidence. The original task descriptions and proposed checks are retained as planned. See [traceability](traceability.md) for implemented checks, merged evidence and verification limits.

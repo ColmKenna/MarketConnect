@@ -2,7 +2,7 @@
 id: US-0058
 slug: 03-discover
 title: Publish and find nearby listings
-status: In progress
+status: Done
 requirements_revision: 1
 actor: member
 other_actors: [visitor]
@@ -169,7 +169,7 @@ sequenceDiagram
 |---|---|
 | Story | As Aoife, a Member, I want to share items and surplus produce with nearby people so they can discover my offers without learning my private address. |
 | Priority | Must Have for M3 |
-| Status | Implemented and tested on the feature branch. Awaiting merged verification. |
+| Status | Done on local main at [68745df](traceability.md). |
 | Dependencies | US-0056 profile and access conventions. Coordinate with US-0057 when closure is enabled. |
 
 **Acceptance criteria**
@@ -380,8 +380,8 @@ Private SQL storage holds processed JPEGs. Up to five JPEG or PNG uploads of 6 M
 
 ## 7. Recommended Next Steps
 
-1. Review the [branch evidence](traceability.md) and verify again after merge.
-2. Demonstrate both listing kinds from two origins with a Visitor and a Member. Repeat through pause, expiry and retry.
+1. Use the [merged verification record](traceability.md) as the M3 baseline.
+2. Recheck profile erasure against the complete M2 closure workflow when available.
 3. Recheck deferred trust, requests and loan cases at their owning milestones.
 
 ### Repository touch map
@@ -404,3 +404,4 @@ Paths are relative to the repository root at `d7415e14ef4f`. Additions below are
 | 2026-12-15 15:57 | 1 | Recorded approved M3 scope and AC-1 through AC-15, including filter deferrals. | Initial decomposition for review. |
 | 2026-12-15 16:05 | 1 | Approved six tasks and recorded initial evidence status. | Planned against unchanged requirements. |
 | 2026-12-15 18:23 | 1 | T-1 through T-6 implemented at 40e238c and verified locally. | Awaiting merged verification. |
+| 2026-12-15 18:28 | 1 | Fast-forwarded main and verified 68745df in a clean checkout. | Done. Requirements unchanged. |
