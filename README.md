@@ -4,8 +4,9 @@ Open `MarketConnect.slnx` with .NET 11. Aspire runs two web hosts and a SQL Serv
 
 | Project | Responsibility |
 | --- | --- |
-| MarketConnect.Domain | Business rules and entities. No infrastructure dependencies. Empty until the first domain story. |
-| MarketConnect.App | Application web host with development health endpoints. |
+| MarketConnect.Domain | Sharing profiles, visibility rules and denied profile writes. |
+| MarketConnect.App | Member sign-in, sharing home, profile views and privacy settings. |
+| MarketConnect.App.Tests | Member unit tests, SQL integration tests and the Chromium profile journey. |
 | MarketConnect.Data | SQL Server persistence for the domain. Its only project reference is Domain. |
 | MarketConnect.Admin | Duende IdentityServer, ASP.NET Core Identity and the Razor Pages console at /Admin. |
 | MarketConnect.Admin.Services | Identity administration services independent of the web host. |
@@ -15,18 +16,22 @@ Open `MarketConnect.slnx` with .NET 11. Aspire runs two web hosts and a SQL Serv
 
 ## Application database
 
-Only the app receives the MarketConnectDb connection from Aspire. For standalone use set
-`ConnectionStrings__MarketConnectDb`. The app has no tables or initial migration yet.
-After introducing the first entity, run these commands from the repository root with
-the connection string configured for a development database.
+Aspire supplies `MarketConnectDb` only to the member app. The `Profiles` table has a unique
+issuer and subject pair. Profiles start private. Other members currently see only the profile
+name and verification status in either mode. `ProfileWriteDenials` permanently records the
+actor and target profile IDs, time, action and outcome independently of the request transaction.
+
+For standalone EF commands, set `ConnectionStrings__MarketConnectDb` in the shell to the
+intended development database. Check the server and database before applying the existing
+migrations. EF tooling has no default LocalDB target.
 
 ```pwsh
 dotnet tool restore
-dotnet ef migrations add InitialCreate --context MarketConnectDbContext --project MarketConnect.Data --startup-project MarketConnect.App --output-dir Migrations
+dotnet ef dbcontext info --context MarketConnectDbContext --project MarketConnect.Data --startup-project MarketConnect.App
 dotnet ef database update --context MarketConnectDbContext --project MarketConnect.Data --startup-project MarketConnect.App
 ```
 
-The bundle script and startup migration steps below apply only to the identity stores.
+For deployment, apply the `sharing` bundle to `MarketConnectDb` as described below.
 The admin host retains the original data protection application name and secret reveal
 purpose so existing keys can still be used. Development account names are unchanged.
 
@@ -49,7 +54,7 @@ purpose so existing keys can still be used. Development account names are unchan
 - [.NET 11 SDK](https://dotnet.microsoft.com/download) (feature band `11.0.100` or later, per `global.json`)
 - [Docker Desktop](https://www.docker.com/) or a compatible container runtime — required both for the .NET Aspire SQL Server container and for the SQL Server integration tests
 - [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`) — required to run `scripts/Create-MigrationBundles.ps1`. Pre-installed on GitHub Actions' `ubuntu-latest` runners; install locally with `dotnet tool install --global PowerShell` if `pwsh` is not already on your `PATH`.
-- Node.js (v18+) *optional, only needed for the front-end component tests in `MarketConnect.Admin`*
+- Node.js 24 and npm for the Chromium journey and admin component tests.
 
 ---
 
@@ -65,6 +70,7 @@ cd MarketConnect.AppHost
 dotnet user-secrets set "Parameters:sql-password"            "YourStrong@SA!Password"
 dotnet user-secrets set "Parameters:razor-client-secret"     "dev-secret-for-razor-client"
 dotnet user-secrets set "Parameters:blazor-client-secret"    "dev-secret-for-blazor-client"
+dotnet user-secrets set "Parameters:member-client-secret"    "dev-secret-for-member-client"
 dotnet user-secrets set "Parameters:seed-sysadmin-password"  "SysAdminPass123!"
 dotnet user-secrets set "Parameters:seed-test-user-password" "TestUserPass123!"
 cd ..
@@ -83,15 +89,16 @@ dotnet run --project MarketConnect.AppHost
 
 Aspire will output the URL for the **Aspire Dashboard**, from which you can monitor logs, traces, metrics, and inspect running endpoints.
 
-That is the whole first run. In Development the host applies all pending migrations itself before
-serving, so a fresh clone needs no migration-bundle step and no manual port discovery — see
-[Database Migrations](#database-migrations) for the deployment path used outside Development.
+To enable test registrations, set `Registration:Enabled` to `true` in AppHost user secrets
+and restart AppHost. Open the member app and select **Create an account**. Use the Mailpit
+inbox in the dashboard to confirm a test address, then sign in. Development applies
+migrations automatically. See [Database Migrations](#database-migrations) for deployment.
 
 ### 3. Default Ports & Endpoints
 
 | Service | Port / URL | Description |
 |---|---|---|
-| **Application** | `https://localhost:5010` | Development health endpoints (`/health`, `/alive`) |
+| **Application** | `https://localhost:5010` | Member home, sharing profiles and development health endpoints |
 | **IdentityServer Host** | `https://localhost:5001` | OIDC discovery endpoint (`/.well-known/openid-configuration`) & Admin Console (`/Admin`) |
 | **Aspire Dashboard** | Dynamic (see console output) | Telemetry, logs, and distributed application management |
 
@@ -100,7 +107,8 @@ serving, so a fresh clone needs no migration-bundle step and no manual port disc
 In **Development only**, the host seeds a small amount of example data so the console is usable
 immediately. No seeding of any kind occurs in other environments.
 
-The admin host seeds two example registrations, `razorclient` and `blazorclient`.
+AppHost supplies the secret and origin for the `marketconnect-member` OIDC client.
+The admin host also seeds two example registrations, `razorclient` and `blazorclient`.
 Neither is wired to MarketConnect.App. Replace them through **Admin → Clients**
 when configuring a real application.
 
@@ -150,19 +158,21 @@ are not set.
 
 ## Database Migrations
 
-Each `DbContext` has dedicated migrations under `MarketConnect.Admin/Migrations`:
-- `Migrations/Application` (`ApplicationDbContext`)
-- `Migrations/Configuration` (`ConfigurationDbContext`)
-- `Migrations/Operational` (`PersistedGrantDbContext`)
+| Bundle | Database | Migrations |
+|---|---|---|
+| identity | IdentityDb | MarketConnect.Admin/Migrations/Application |
+| configuration | IdentityConfigDb | MarketConnect.Admin/Migrations/Configuration |
+| operational | IdentityOperationalDb | MarketConnect.Admin/Migrations/Operational |
+| sharing | MarketConnectDb | MarketConnect.Data/Migrations |
 
 ### First Run with .NET Aspire
 
-**In Development, nothing here is required.** The host applies pending migrations for all three
-contexts itself on startup, so a fresh clone reaches a running application with a single
+**In Development, both hosts apply their pending migrations.** A fresh clone with the
+required secrets configured reaches a running application with a single
 `dotnet run --project MarketConnect.AppHost`. Re-running is a no-op once the schema is current.
 
-**Outside Development the host never creates or migrates schemas.** It verifies migration state and
-refuses to start when anything is pending, naming the bundle to run. Schema changes stay a
+**Outside Development, apply migrations before starting the hosts.** Each host checks its
+databases and refuses to start with pending migrations. Schema changes stay a
 deployment step there, applied through the reviewed bundles below.
 
 The rest of this section is therefore for **Staging, Production, and any environment where you want
@@ -197,22 +207,25 @@ function Invoke-MigrationBundle([string] $bundle, [string] $database) {
     $connection['User ID'] = 'sa'
     $connection['Password'] = $sqlPassword
     $connection['TrustServerCertificate'] = 'True'
-    & "./artifacts/migrations/$bundle.exe" --connection $connection.ConnectionString
+    $file = if ($IsWindows) { "$bundle.exe" } else { $bundle }
+    & "./artifacts/migrations/$file" --connection $connection.ConnectionString
     if ($LASTEXITCODE -ne 0) { throw "$bundle migration bundle failed." }
 }
 
 Invoke-MigrationBundle identity IdentityDb
 Invoke-MigrationBundle configuration IdentityConfigDb
 Invoke-MigrationBundle operational IdentityOperationalDb
+Invoke-MigrationBundle sharing MarketConnectDb
 ```
 
-After all three commands report `Done.`, restart the `identityserver` resource in the Aspire
-Dashboard (or restart AppHost). The bundles are idempotent, so it is safe to run them again when
+After all four commands report `Done.`, restart AppHost.
+The bundles are idempotent, so it is safe to run them again when
 deploying a new migration.
 
 ### Generating Migration Bundles for Production
 
-Use the provided PowerShell script to build self-contained EF Core migration executables for CI/CD deployments:
+Build the four framework-dependent bundles with PowerShell 7. Install the matching .NET
+runtime on the deployment runner. Supply the intended database with `--connection` for each bundle.
 
 ```pwsh
 ./scripts/Create-MigrationBundles.ps1 -OutputDir "artifacts/migrations"
@@ -236,7 +249,28 @@ Testcontainers to cover migration adoption, concurrency, and cross-instance beha
 in-memory provider cannot represent. Without a container runtime those tests fail to connect
 rather than skipping.
 
-Front-end component tests for the admin console pages are run separately with Node:
+### Member browser tests
+
+Run from the repository root with Docker running, a .NET HTTPS development certificate
+and ports 15501 and 15510 free. The runner starts both Debug hosts on localhost and creates
+disposable SQL Server and Mailpit containers. It uses its own credentials and databases.
+
+```pwsh
+dotnet dev-certs https
+dotnet build MarketConnect.slnx
+cd MarketConnect.App.Tests
+npm ci
+npm run install:browser
+npm run test:e2e
+cd ..
+```
+
+On Linux, use `npm run install:browser -- --with-deps` to install Chromium system libraries.
+The CI workflow runs this journey separately after `dotnet test`. It covers registration,
+confirmation, direct-link sign-in, owner and reader visibility, privacy changes, denied
+writes, antiforgery and sign-out.
+
+### Admin component tests
 
 ```pwsh
 cd MarketConnect.Admin
@@ -247,6 +281,12 @@ npm run test:admin-ui
 ---
 
 ## Configuration Reference
+
+When running the member host outside Aspire, configure `Identity__Authority` with the
+IdentityServer HTTPS origin and `Identity__ClientSecret` with the secret registered for
+`marketconnect-member`. Set `ConnectionStrings__MarketConnectDb` separately. For local
+development the Admin host uses `Clients__MemberUri` and `Clients__MemberSecret` to seed
+that client. Keep client secrets outside source control.
 
 Key configuration sections in `MarketConnect.Admin`:
 
@@ -291,7 +331,8 @@ environment except Development and Testing.
 
 - [ ] `IdentityServer:SigningCertificatePath` and password configured — the host will not start without them.
 - [ ] `DataProtection:CertificatePath` and password configured, so the key ring is encrypted at rest.
-- [ ] All three migration bundles applied to their databases.
+- [ ] All four migration bundles applied to their databases, including `sharing` on `MarketConnectDb`.
+- [ ] The member client has the deployed HTTPS origin, sign-in and sign-out callbacks, and access to `openid` and `sharing_profile`.
 - [ ] First administrator created with `--bootstrap-admin`, and the bootstrap credentials removed from configuration afterwards.
 - [ ] Real client registrations created through **Admin → Clients**, and the `razorclient` / `blazorclient` development placeholders deleted.
 - [ ] A Duende IdentityServer license configured if you exceed the free tier — see below.
