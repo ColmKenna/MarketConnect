@@ -15,6 +15,20 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
 
     public SharingProfileTests(ProfileDatabase database) => this.database = database;
 
+    [Fact]
+    public async Task ProductionRequiresDeploymentWhileDevelopmentMigrates()
+    {
+        await using var db = database.Open("Readiness");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileSchema.EnsureReadyAsync(db, false, default));
+        Assert.Contains("sharing migration bundle", error.Message);
+        Assert.Empty(await db.Database.GetAppliedMigrationsAsync());
+
+        await ProfileSchema.EnsureReadyAsync(db, true, default);
+        await ProfileSchema.EnsureReadyAsync(db, false, default);
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+    }
+
     [Theory, Trait("AC", "AC-15")]
     [InlineData(true)]
     [InlineData(false)]
@@ -132,8 +146,9 @@ public sealed class ProfileDatabase : IAsyncLifetime
 {
     private readonly MsSqlContainer sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
 
-    public MarketConnectDbContext Open() => new(new DbContextOptionsBuilder<MarketConnectDbContext>()
-        .UseSqlServer(sql.GetConnectionString() + ";Initial Catalog=ProfileTests").Options);
+    public MarketConnectDbContext Open(string catalog = "ProfileTests") =>
+        new(new DbContextOptionsBuilder<MarketConnectDbContext>()
+            .UseSqlServer(sql.GetConnectionString() + ";Initial Catalog=" + catalog).Options);
 
     public async Task InitializeAsync()
     {

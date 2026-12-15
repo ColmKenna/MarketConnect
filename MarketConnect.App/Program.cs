@@ -10,10 +10,10 @@ builder.Services.AddScoped<ProfilePrivacy>();
 builder.AddSqlServerDbContext<MarketConnectDbContext>("MarketConnectDb");
 
 WebApplication app = builder.Build();
-if (app.Environment.IsDevelopment())
+await using (var scope = app.Services.CreateAsyncScope())
 {
-    await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<MarketConnectDbContext>().Database.MigrateAsync();
+    var db = scope.ServiceProvider.GetRequiredService<MarketConnectDbContext>();
+    await ProfileSchema.EnsureReadyAsync(db, app.Environment.IsDevelopment(), app.Lifetime.ApplicationStopping);
 }
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {

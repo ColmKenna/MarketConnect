@@ -25,7 +25,13 @@ Invoke-DotNet -Arguments @("tool", "restore")
 $bundles = @(
     @{ Context = "ApplicationDbContext"; Name = "identity" },
     @{ Context = "ConfigurationDbContext"; Name = "configuration" },
-    @{ Context = "PersistedGrantDbContext"; Name = "operational" }
+    @{ Context = "PersistedGrantDbContext"; Name = "operational" },
+    @{
+        Context = "MarketConnectDbContext"
+        Name = "sharing"
+        Project = Join-Path $repositoryRoot "MarketConnect.Data/MarketConnect.Data.csproj"
+        Startup = Join-Path $repositoryRoot "MarketConnect.App/MarketConnect.App.csproj"
+    }
 )
 
 foreach ($bundle in $bundles) {
@@ -33,8 +39,8 @@ foreach ($bundle in $bundles) {
     $artifactPath = Join-Path $resolvedOutputDir $artifactName
     $arguments = @(
         "ef", "migrations", "bundle",
-        "--project", $projectPath,
-        "--startup-project", $projectPath,
+        "--project", ($bundle.Project ?? $projectPath),
+        "--startup-project", ($bundle.Startup ?? $projectPath),
         "--context", $bundle.Context,
         "--configuration", "Release",
         "--output", $artifactPath,
@@ -53,4 +59,4 @@ foreach ($bundle in $bundles) {
     }
 }
 
-Write-Host "All three migration bundles were created in $resolvedOutputDir."
+Write-Host "All $($bundles.Count) migration bundles were created in $resolvedOutputDir."
