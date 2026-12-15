@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages;
 
+[SkipMemberSessionFreshness]
 public sealed class LogoutModel : PageModel
 {
     public IActionResult OnGet() => RedirectToPage("/Index");

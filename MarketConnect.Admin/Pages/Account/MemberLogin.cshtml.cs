@@ -28,11 +28,16 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
             || (await interaction.GetAuthorizationContextAsync(ReturnUrl, ct))?.Client.ClientId != MemberClient.Id)
             return Redirect(configuration["Clients:MemberUri"] ?? "https://localhost:5010");
 
-        var result = await access.CheckAsync(Email, Password, false, ct);
-        if (result == PasswordResult.Accepted)
+        PasswordCheck check = await access.CheckSignInAsync(Email, Password, ct);
+        if (check is { Result: PasswordResult.Accepted, SessionVersion: { } sessionVersion })
         {
+            // Bind the session to the version proven with the password. If the account was rotated (for
+            // example by a password reset) after the check, the reloaded row no longer matches and the
+            // sign-in is refused rather than handed the newer version and security stamp.
             var user = await signIn.UserManager.FindByEmailAsync(Email.Trim());
-            if (user is { EmailConfirmed: true, RegistrationConsentUtc: not null, SessionVersion: { } sessionVersion }
+            if (user is { EmailConfirmed: true, RegistrationConsentUtc: not null }
+                && user.Id == check.SubjectId
+                && user.SessionVersion == sessionVersion
                 && await signIn.CanSignInAsync(user))
             {
                 var properties = new AuthenticationProperties
@@ -50,7 +55,7 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
             }
         }
 
-        NeedsConfirmation = result == PasswordResult.NeedsConfirmation;
+        NeedsConfirmation = check.Result == PasswordResult.NeedsConfirmation;
         if (!NeedsConfirmation) ModelState.AddModelError("", "Invalid email or password.");
         return Page();
     }

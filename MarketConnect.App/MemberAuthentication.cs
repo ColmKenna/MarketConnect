@@ -66,6 +66,14 @@ public static class MemberAuthentication
                     return;
                 }
 
+                // Signing out only ever removes the member's own session, so it must not depend on the
+                // identity host being reachable to confirm the session is still current.
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SkipMemberSessionFreshnessAttribute>() != null)
+                {
+                    context.ShouldRenew = false;
+                    return;
+                }
+
                 HttpMemberSessionFreshness freshness = context.HttpContext.RequestServices
                     .GetRequiredService<HttpMemberSessionFreshness>();
                 MemberSessionState state = await freshness.CheckAsync(session, context.HttpContext.RequestAborted);
@@ -165,6 +173,13 @@ public static class MemberAuthentication
         exception is OpenIdConnectProtocolException
         && exception.Message.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase);
 }
+
+/// <summary>
+/// Marks an endpoint whose only effect is to end the caller's own member session. The cookie principal is
+/// accepted there without the remote freshness check, so sign-out keeps working while the check is unavailable.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class SkipMemberSessionFreshnessAttribute : Attribute;
 
 internal sealed class MemberSessionOutageAuthorizationHandler : IAuthorizationMiddlewareResultHandler
 {

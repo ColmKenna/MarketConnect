@@ -11,6 +11,12 @@ namespace MarketConnect.Admin.Registration;
 public enum ConfirmationResult { Invalid, Expired, AlreadyConfirmed, Confirmed }
 public enum PasswordResult { Failed, NeedsConfirmation, Sent, Accepted }
 
+/// <summary>
+/// The outcome of a password check. When accepted, carries the subject and the session version
+/// read under the same lock as the password proof, so a sign-in can be bound to exactly that version.
+/// </summary>
+public readonly record struct PasswordCheck(PasswordResult Result, string? SubjectId = null, Guid? SessionVersion = null);
+
 public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContext grants,
     UserManager<ApplicationUser> users, IDataProtectionProvider protection, TimeProvider clock)
 {
@@ -56,14 +62,20 @@ public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContex
         }, ct);
     }
 
-    public Task<PasswordResult> CheckAsync(string email, string password, bool resend, CancellationToken ct)
+    public async Task<PasswordResult> CheckAsync(string email, string password, bool resend, CancellationToken ct)
+        => (await CheckPasswordAsync(email, password, resend, ct)).Result;
+
+    public Task<PasswordCheck> CheckSignInAsync(string email, string password, CancellationToken ct)
+        => CheckPasswordAsync(email, password, resend: false, ct);
+
+    private Task<PasswordCheck> CheckPasswordAsync(string email, string password, bool resend, CancellationToken ct)
     {
         Guid requestId = Guid.NewGuid();
         return WithAccountAsync(email, user =>
         {
             var now = clock.GetUtcNow();
             if (user?.RegistrationConsentUtc is null || user.LockoutEnd > now || user.PasswordHash is null)
-                return PasswordResult.Failed;
+                return new PasswordCheck(PasswordResult.Failed);
 
             if (users.PasswordHasher.VerifyHashedPassword(user, user.PasswordHash, password)
                 == PasswordVerificationResult.Failed)
@@ -77,20 +89,20 @@ public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContex
                         Id = requestId, Recipient = user.Email!, Kind = RegistrationMailKind.Lockout, NextAttemptUtc = now
                     });
                 }
-                return PasswordResult.Failed;
+                return new PasswordCheck(PasswordResult.Failed);
             }
 
             user.AccessFailedCount = 0;
             if (user.EmailConfirmed)
             {
-                if (resend) return PasswordResult.Failed;
+                if (resend) return new PasswordCheck(PasswordResult.Failed);
                 user.SessionVersion ??= Guid.NewGuid();
-                return PasswordResult.Accepted;
+                return new PasswordCheck(PasswordResult.Accepted, user.Id, user.SessionVersion);
             }
             if (!resend)
-                return PasswordResult.NeedsConfirmation;
+                return new PasswordCheck(PasswordResult.NeedsConfirmation);
             QueueConfirmation(user, requestId);
-            return PasswordResult.Sent;
+            return new PasswordCheck(PasswordResult.Sent);
         }, ct);
     }
 

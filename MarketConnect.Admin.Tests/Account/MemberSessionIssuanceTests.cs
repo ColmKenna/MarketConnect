@@ -14,10 +14,14 @@ using Duende.IdentityServer.Models;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Registration;
 using MarketConnect.Admin.Tests.Infrastructure;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace MarketConnect.Admin.Tests.Account;
 
@@ -158,6 +162,48 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
         var verifyDb = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Guid currentVersion = (await verifyDb.Users.AsNoTracking().SingleAsync(u => u.Id == ada.Id)).SessionVersion!.Value;
         Assert.Equal(currentVersion.ToString("N"), freshPayload.RootElement.GetProperty(MemberClient.SessionVersionClaim).GetString());
+    }
+
+    [Fact]
+    [Trait("AC", "AC-3")]
+    public async Task RotationCommittedAfterPasswordCheckRefusesSignInInsteadOfIssuingNewerVersion()
+    {
+        ApplicationUser ada = await CreateConfirmedMemberAsync(NewEmail("login-race"), "LoginRaceAda");
+        var race = new RotateBeforeLookup(ada.Email!);
+        using WebApplicationFactory<Program> racingApp = _app.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(race);
+                services.AddScoped<UserManager<ApplicationUser>, RotatingUserManager>();
+            }));
+        using HttpClient client = racingApp.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+
+        string? loginLocation = await FollowToLoginPageAsync(
+            client, BuildAuthorizeUrl(CreatePkceChallenge(CreatePkceVerifier()), prompt: "login"));
+        Assert.NotNull(loginLocation);
+        IDocument loginDoc = await new HtmlParser().ParseDocumentAsync(await client.GetStringAsync(loginLocation));
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginDoc.QuerySelector("input[name=__RequestVerificationToken]")!
+                .GetAttribute("value")!,
+            ["ReturnUrl"] = loginDoc.QuerySelector("input[name=ReturnUrl]")!.GetAttribute("value")!,
+            ["Email"] = ada.Email!,
+            ["Password"] = MemberPassword,
+            ["RememberMe"] = "false"
+        });
+        using HttpResponseMessage loginPost = await client.PostAsync("/Account/MemberLogin", form);
+
+        Assert.True(race.Rotated);
+        Assert.Equal(HttpStatusCode.OK, loginPost.StatusCode);
+        Assert.Contains("Invalid email or password.", await loginPost.Content.ReadAsStringAsync());
+        (string? silentCode, string? error) = await TrySilentAuthorizeAsync(client);
+        Assert.True(string.IsNullOrEmpty(silentCode));
+        Assert.Equal("login_required", error);
     }
 
     [Fact]
@@ -471,6 +517,55 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
         string[] parts = jwt.Split('.');
         Assert.Equal(3, parts.Length);
         return JsonDocument.Parse(WebEncoders.Base64UrlDecode(parts[1]));
+    }
+
+    private sealed class RotateBeforeLookup(string email)
+    {
+        private string? pending = email;
+        public bool Rotated { get; private set; }
+
+        public async Task RunOnceAsync(string lookupEmail, IServiceScopeFactory scopes, ApplicationDbContext requestDb)
+        {
+            if (!string.Equals(lookupEmail, pending, StringComparison.OrdinalIgnoreCase)
+                || Interlocked.Exchange(ref pending, null) is null)
+                return;
+
+            await using (AsyncServiceScope other = scopes.CreateAsyncScope())
+            {
+                var db = other.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                string subject = (await db.Users.AsNoTracking().SingleAsync(u => u.Email == lookupEmail)).Id;
+                Assert.NotNull(await other.ServiceProvider.GetRequiredService<MemberAccess>()
+                    .RotateSessionAsync(subject, CancellationToken.None));
+            }
+
+            // Read the committed row, as a lookup that does not share the password check's tracked entity would.
+            requestDb.ChangeTracker.Clear();
+            Rotated = true;
+        }
+    }
+
+    // Commits a session rotation between the locked password check and the sign-in's user lookup.
+    private sealed class RotatingUserManager(
+        IUserStore<ApplicationUser> store,
+        IOptions<IdentityOptions> options,
+        IPasswordHasher<ApplicationUser> passwordHasher,
+        IEnumerable<IUserValidator<ApplicationUser>> userValidators,
+        IEnumerable<IPasswordValidator<ApplicationUser>> passwordValidators,
+        ILookupNormalizer keyNormalizer,
+        IdentityErrorDescriber errors,
+        IServiceProvider services,
+        ILogger<UserManager<ApplicationUser>> logger,
+        IServiceScopeFactory scopes,
+        ApplicationDbContext requestDb,
+        RotateBeforeLookup race)
+        : UserManager<ApplicationUser>(store, options, passwordHasher, userValidators, passwordValidators,
+            keyNormalizer, errors, services, logger)
+    {
+        public override async Task<ApplicationUser?> FindByEmailAsync(string email)
+        {
+            await race.RunOnceAsync(email, scopes, requestDb);
+            return await base.FindByEmailAsync(email);
+        }
     }
 
     private static string NewEmail(string prefix) => $"{prefix}-{Guid.NewGuid():N}@example.test";

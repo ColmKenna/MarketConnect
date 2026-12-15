@@ -234,6 +234,41 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
         Assert.Equal(1, TicketCount(app));
     }
 
+    [Fact]
+    [Trait("AC", "AC-3")]
+    public async Task SignOutDuringFreshnessOutageClearsCookieAndTicketWithoutSessionCheck()
+    {
+        using var authority = new TestAuthorityHandler();
+        string adaSub = $"logout-outage-{Guid.NewGuid():N}";
+        authority.RegisterMember(adaSub);
+
+        using WebApplicationFactory<Program> app = CreateAppFactory(authority);
+        using HttpClient client = CreateBrowserClient(app);
+
+        await SignInAndGetProfileIdAsync(client, authority, adaSub, "LogoutAda", rememberMe: true);
+        var home = await new HtmlParser().ParseDocumentAsync(await client.GetStringAsync("/"));
+        string token = home.QuerySelector("form[action='/Logout'] input[name=__RequestVerificationToken]")!
+            .GetAttribute("value")!;
+        Assert.Equal(1, TicketCount(app));
+
+        authority.OutageMode = AuthorityOutageMode.Http503;
+        int checksBefore = authority.SessionCheckCalls;
+        using (HttpResponseMessage logout = await client.PostAsync("/Logout", new FormUrlEncodedContent(
+                   new Dictionary<string, string> { ["__RequestVerificationToken"] = token })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+            Assert.Contains(logout.Headers.GetValues("Set-Cookie"),
+                cookie => cookie.StartsWith("__Host-MarketConnect.Member=;", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(checksBefore, authority.SessionCheckCalls);
+        Assert.Equal(0, TicketCount(app));
+
+        authority.OutageMode = AuthorityOutageMode.None;
+        using HttpResponseMessage after = await client.GetAsync("/");
+        AssertOidcChallenge(after);
+    }
+
     private WebApplicationFactory<Program> CreateAppFactory(TestAuthorityHandler authority) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
