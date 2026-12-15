@@ -114,7 +114,17 @@ public sealed class HttpMemberSessionFreshness(
         if (!forceRefresh && Volatile.Read(ref cachedToken) is { } existing && clock.GetUtcNow() < tokenExpiresUtc)
             return existing;
 
-        await tokenGate.WaitAsync(budgetToken);
+        try
+        {
+            await tokenGate.WaitAsync(budgetToken);
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+        {
+            // The check's budget ran out while another request was fetching the token: an outage, not an error.
+            logger.LogWarning("Member session token request timed out waiting for a token refresh.");
+            return null;
+        }
+
         try
         {
             if (!forceRefresh && cachedToken is { } current && clock.GetUtcNow() < tokenExpiresUtc)
