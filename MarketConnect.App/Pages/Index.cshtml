@@ -1,3 +1,15 @@
 @page
+@model MarketConnect.App.Pages.IndexModel
 @{ ViewData["Title"] = "Sharing home"; }
-<h1>Sharing home</h1>
+@if (Model.Profile is { } profile)
+{
+    <h1>Welcome, @profile.ProfileName</h1>
+    <p>Email confirmed</p>
+    <p>@(profile.IsVerified ? "Identity verified" : "Identity not yet verified")</p>
+    <p>You can browse and request listings with a confirmed email. Identity verification is optional.</p>
+    <a class="action" asp-page="/Profile" asp-route-id="@profile.Id">My profile</a>
+}
+else
+{
+    <partial name="_SetupUnavailable" />
+}

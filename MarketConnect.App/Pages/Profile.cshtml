@@ -1,0 +1,21 @@
+@page "/profiles/{id:guid}"
+@model MarketConnect.App.Pages.ProfileModel
+@{ ViewData["Title"] = "Sharing profile"; }
+@if (Model.Profile is { } profile)
+{
+    <h1>@profile.ProfileName</h1>
+    <p>@(profile.IsVerified ? "Verified" : "Not yet verified")</p>
+    @if (Model.IsOwner)
+    {
+        <h2>Private account details</h2>
+        <dl>
+            <dt>Full name</dt><dd>@User.FindFirst("name")?.Value</dd>
+            <dt>Email address</dt><dd>@User.FindFirst("email")?.Value</dd>
+            <dt>Email status</dt><dd>Email confirmed</dd>
+        </dl>
+    }
+}
+else
+{
+    <partial name="_SetupUnavailable" />
+}

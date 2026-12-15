@@ -17,3 +17,8 @@
     <label><input asp-for="RememberMe" /> Remember me for up to 30 days</label>
     <button class="btn-primary" type="submit">Sign in</button>
 </form>
+@inject IConfiguration Configuration
+@if (Configuration.GetValue<bool>("Registration:Enabled"))
+{
+    <a asp-page="Register">Create an account</a>
+}

@@ -31,6 +31,8 @@ public static class MemberAuthentication
             options.ResponseType = OpenIdConnectResponseType.Code;
             options.UsePkce = true;
             options.MapInboundClaims = false;
+            // The default OIDC claim actions drop the issuer after token validation.
+            options.ClaimActions.Remove("iss");
             options.Scope.Clear();
             options.Scope.Add("openid");
             options.Scope.Add("sharing_profile");
@@ -38,6 +40,8 @@ public static class MemberAuthentication
             options.SaveTokens = true;
             options.Events.OnTokenValidated = context =>
             {
+                if (context.Principal!.Identity is ClaimsIdentity identity && !identity.HasClaim(c => c.Type == "iss"))
+                    identity.AddClaim(new Claim("iss", context.SecurityToken.Issuer));
                 if (!IsMember(context.Principal!))
                     context.Fail("A confirmed member account is required.");
                 context.Properties!.IsPersistent = context.Principal!.HasClaim("member_remember", "yes");
