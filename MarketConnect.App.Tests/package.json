@@ -1,0 +1,11 @@
+{
+  "name": "marketconnect-profile-tests",
+  "private": true,
+  "scripts": {
+    "install:browser": "playwright-core install chromium",
+    "test:e2e": "node run-profile.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.0"
+  }
+}

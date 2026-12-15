@@ -1,6 +1,6 @@
 // Run against disposable development hosts with registration enabled.
 // node profile.e2e.cjs <member URL> <Mailpit URL> with playwright-core and Chromium installed.
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const [app, mail] = process.argv.slice(2);
 const password = 'Example!56Test';
@@ -50,7 +50,10 @@ async function checkReader(page, email) {
 }
 
 (async () => {
-    const browser = await chromium.launch();
+    const hash = process.env.TEST_CERT_HASH;
+    const browser = await chromium.launch({
+        args: hash ? ['--ignore-certificate-errors-spki-list=' + hash] : []
+    });
     try {
         const owner = await browser.newPage();
         const reader = await browser.newPage();

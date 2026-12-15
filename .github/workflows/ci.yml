@@ -28,3 +28,14 @@ jobs:
       # proving the thing most likely to break: real schema migrations against real SQL Server.
       - name: Run test suite
         run: dotnet test MarketConnect.slnx --no-build --verbosity normal
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Verify the two-member profile journey
+        working-directory: MarketConnect.App.Tests
+        run: |
+          npm ci
+          npm run install:browser -- --with-deps
+          npm run test:e2e
