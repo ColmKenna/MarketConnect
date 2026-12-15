@@ -57,6 +57,38 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         Assert.Equal(allowed, Enum.GetValues<ProfileField>().Where(profile.CanShowToOtherMembers));
     }
 
+    [Theory, Trait("AC", "AC-14"), Trait("AC", "AC-15")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReaderProjectionContainsExactlyThePermittedCurrentFields(bool isPrivate)
+    {
+        await using var db = database.Open();
+        var profile = new SharingProfile
+        {
+            Issuer = "https://issuer.test", Subject = $"projection-{isPrivate}",
+            ProfileName = "GardenSarah", IsPrivate = isPrivate, IsVerified = !isPrivate
+        };
+        db.Profiles.Add(profile);
+        await db.SaveChangesAsync();
+
+        await using var reader = database.Open();
+        var summary = await new SharingProfiles(reader).ReadAsync(profile.Id, default);
+        Assert.NotNull(summary);
+        Assert.Equal(profile.ProfileName, summary.ProfileName);
+        Assert.Equal(profile.IsVerified, summary.IsVerified);
+
+        // A new DTO field must be explicitly mapped to a visibility rule before shipping.
+        var currentFields = new Dictionary<ProfileField, string>
+        {
+            [ProfileField.ProfileName] = nameof(ProfileSummary.ProfileName),
+            [ProfileField.Verification] = nameof(ProfileSummary.IsVerified)
+        };
+        var permitted = currentFields.Where(pair => profile.CanShowToOtherMembers(pair.Key))
+            .Select(pair => pair.Value).Order();
+        Assert.Equal(permitted, summary.GetType().GetProperties().Select(p => p.Name).Order());
+        Assert.Empty(reader.ChangeTracker.Entries());
+    }
+
     [Fact, Trait("AC", "AC-16")]
     public async Task DenialSurvivesReopeningAndAuditFailureNeverAllowsTheWrite()
     {
