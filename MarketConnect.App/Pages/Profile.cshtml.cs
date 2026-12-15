@@ -3,12 +3,13 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages;
 
-public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privacy) : PageModel
+public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privacy, ILogger<ProfileModel> logger) : PageModel
 {
     public ProfileSummary? Profile { get; private set; }
     public bool IsOwner { get; private set; }
     public bool IsPrivate { get; private set; }
     public bool SaveFailed { get; private set; }
+    public bool PreferenceUnavailable { get; private set; }
 
     [TempData]
     public bool Saved { get; set; }
@@ -29,10 +30,25 @@ public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privac
                 ModelState.Clear();
                 SaveFailed = true;
                 Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                return await OnGetAsync(id, ct);
+                try
+                {
+                    return await OnGetAsync(id, ct);
+                }
+                catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
+                {
+                    logger.LogError(ex, "Could not confirm the stored privacy preference after a failed save");
+                    return Unavailable();
+                }
             default:
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Unable to change profile privacy.");
+                return Unavailable();
         }
+    }
+
+    private IActionResult Unavailable()
+    {
+        Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        PreferenceUnavailable = true;
+        return Page();
     }
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)

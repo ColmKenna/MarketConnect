@@ -1,7 +1,13 @@
 @page "/profiles/{id:guid}"
 @model MarketConnect.App.Pages.ProfileModel
 @{ ViewData["Title"] = "Sharing profile"; }
-@if (Model.Profile is { } profile)
+@if (Model.PreferenceUnavailable)
+{
+    <h1>Profile privacy unavailable</h1>
+    <p role="alert">We couldn't confirm the saved setting. Reopen the profile to check it before trying again.</p>
+    <a asp-page="/Profile" asp-route-id="@(RouteData.Values["id"])">Reopen profile</a>
+}
+else if (Model.Profile is { } profile)
 {
     <h1>@profile.ProfileName</h1>
     <p>@(profile.IsVerified ? "Verified" : "Not yet verified")</p>

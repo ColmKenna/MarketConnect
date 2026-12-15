@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using MarketConnect.Data;
 using MarketConnect.Domain;
+using MarketConnect.App.Pages;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -78,6 +81,23 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         Assert.Equal("Denied", audit.Outcome);
         Assert.True(await reopened.Profiles.Where(p => p.Id == reader.Id || p.Id == owner.Id)
             .AllAsync(p => p.IsPrivate));
+    }
+
+    [Fact, Trait("AC", "AC-19")]
+    public async Task MissingStoreReturnsRetryWithoutClaimingAPreference()
+    {
+        await using var db = database.Open("Unavailable");
+        var profiles = new SharingProfiles(db);
+        var privacy = new ProfilePrivacy(profiles, db, TimeProvider.System, NullLogger<ProfilePrivacy>.Instance);
+        var page = new ProfileModel(profiles, privacy, NullLogger<ProfileModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = Member("missing") } }
+        };
+        Assert.IsType<PageResult>(await page.OnPostAsync(Guid.NewGuid(), false, default));
+        Assert.Equal(503, page.Response.StatusCode);
+        Assert.True(page.PreferenceUnavailable);
+        Assert.Null(page.Profile);
+        Assert.False(page.Saved);
     }
 
     [Fact, Trait("AC", "AC-19")]

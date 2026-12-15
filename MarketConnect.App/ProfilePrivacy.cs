@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using MarketConnect.Data;
 using MarketConnect.Domain;
-using Microsoft.Data.SqlClient;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 
 namespace MarketConnect.App;
@@ -14,7 +14,16 @@ public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbCont
     public async Task<PrivacyResult> ChangeAsync(ClaimsPrincipal member, Guid target, bool isPrivate,
         CancellationToken ct)
     {
-        var actor = await profiles.EnsureAsync(member, ct);
+        SharingProfile? actor;
+        try
+        {
+            actor = await profiles.EnsureAsync(member, ct);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            logger.LogError(ex, "Unable to load the member's privacy preference");
+            return PrivacyResult.Unavailable;
+        }
         if (actor == null) return PrivacyResult.Unavailable;
         if (actor.Id != target) return await RecordDenialAsync(actor.Id, target);
 
@@ -24,13 +33,16 @@ public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbCont
             await db.SaveChangesAsync(ct);
             return PrivacyResult.Saved;
         }
-        catch (Exception ex) when (ex is DbUpdateException or SqlException or InvalidOperationException)
+        catch (Exception ex) when (IsStorageFailure(ex))
         {
             logger.LogError(ex, "Could not save profile privacy");
             db.Entry(actor).State = EntityState.Detached;
             return PrivacyResult.SaveFailed;
         }
     }
+
+    internal static bool IsStorageFailure(Exception ex) =>
+        ex is DbUpdateException or DbException or InvalidOperationException or TimeoutException;
 
     private async Task<PrivacyResult> RecordDenialAsync(Guid actor, Guid target)
     {
@@ -44,7 +56,7 @@ public sealed class ProfilePrivacy(SharingProfiles profiles, MarketConnectDbCont
             await db.SaveChangesAsync(CancellationToken.None);
             return PrivacyResult.Denied;
         }
-        catch (Exception ex) when (ex is DbUpdateException or SqlException or InvalidOperationException)
+        catch (Exception ex) when (IsStorageFailure(ex))
         {
             logger.LogCritical(ex, "Failed to audit denied privacy change by {Actor} on {Target}", actor, target);
             return PrivacyResult.Unavailable;
