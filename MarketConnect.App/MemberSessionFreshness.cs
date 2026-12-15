@@ -78,8 +78,16 @@ public sealed class HttpMemberSessionFreshness(
                     return MemberSessionState.Unavailable;
                 }
 
+                // Only an explicit verdict may end the session. A success response without one (empty body,
+                // null, or no boolean "active") is a fault in the check, so it is reported as an outage.
                 var payload = await response.Content.ReadFromJsonAsync<CheckResponse>(attemptCts.Token);
-                return payload?.Active == true ? MemberSessionState.Active : MemberSessionState.Inactive;
+                if (payload?.Active is not { } active)
+                {
+                    logger.LogWarning("Member session check returned a response without an active verdict.");
+                    return MemberSessionState.Unavailable;
+                }
+
+                return active ? MemberSessionState.Active : MemberSessionState.Inactive;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -173,7 +181,7 @@ public sealed class HttpMemberSessionFreshness(
 
     public void Dispose() => tokenGate.Dispose();
 
-    private sealed record CheckResponse(bool Active);
+    private sealed record CheckResponse(bool? Active);
 
     private sealed class TokenResponse
     {

@@ -269,6 +269,39 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
         AssertOidcChallenge(after);
     }
 
+    [Theory]
+    [Trait("AC", "AC-3")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{\"active\":null}")]
+    [InlineData("{\"active\":\"false\"}")]
+    public async Task SessionCheckSuccessWithoutActiveVerdictIsTreatedAsOutageNotRevocation(string body)
+    {
+        using var authority = new TestAuthorityHandler();
+        string adaSub = $"malformed-{Guid.NewGuid():N}";
+        authority.RegisterMember(adaSub);
+
+        using WebApplicationFactory<Program> app = CreateAppFactory(authority);
+        using HttpClient client = CreateBrowserClient(app);
+
+        Guid profileId = await SignInAndGetProfileIdAsync(client, authority, adaSub, "MalformedAda", rememberMe: false);
+
+        authority.SessionCheckBodyOverride = body;
+        using (HttpResponseMessage malformed = await client.GetAsync($"/profiles/{profileId}"))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, malformed.StatusCode);
+            Assert.False(malformed.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? cookies)
+                && cookies.Any(c => c.StartsWith("__Host-MarketConnect.Member=;", StringComparison.Ordinal)));
+        }
+
+        Assert.Equal(1, TicketCount(app));
+
+        authority.SessionCheckBodyOverride = null;
+        using HttpResponseMessage recovered = await client.GetAsync($"/profiles/{profileId}");
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+    }
+
     private WebApplicationFactory<Program> CreateAppFactory(TestAuthorityHandler authority) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -398,6 +431,7 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
 
         private int sessionCheckCalls;
         public AuthorityOutageMode OutageMode { get; set; }
+        public string? SessionCheckBodyOverride { get; set; }
         public string? LastFailure { get; set; }
         public int SessionCheckCalls => Volatile.Read(ref sessionCheckCalls);
 
@@ -489,6 +523,11 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
                     throw new TaskCanceledException("Simulated timeout", new TimeoutException());
                 if (OutageMode == AuthorityOutageMode.Http503)
                     return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                if (SessionCheckBodyOverride is { } overrideBody)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(overrideBody, Encoding.UTF8, "application/json")
+                    };
 
                 if (request.Headers.Authorization is not { Scheme: "Bearer", Parameter: { } bearer }
                     || !issuedClientTokens.ContainsKey(bearer))
