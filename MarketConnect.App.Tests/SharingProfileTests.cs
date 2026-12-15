@@ -5,6 +5,7 @@ using MarketConnect.App.Pages;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Testcontainers.MsSql;
@@ -147,8 +148,11 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
     [Fact, Trait("AC", "AC-13"), Trait("AC", "AC-18")]
     public async Task FirstVisitsAfterFailedInsertCreateOnePrivateProfile()
     {
-        await using var first = database.Open();
-        await using var second = database.Open();
+        var barrier = new ConcurrentInsertBarrier();
+        var options = new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options())
+            .AddInterceptors(barrier).Options;
+        await using var first = new MarketConnectDbContext(options);
+        await using var second = new MarketConnectDbContext(options);
         var member = Member("retry");
         var profiles = new SharingProfiles(first);
         Assert.Null(await profiles.EnsureAsync(Member("retry", " "), default));
@@ -167,11 +171,38 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
 
         var visits = await Task.WhenAll(profiles.EnsureAsync(member, default),
             new SharingProfiles(second).EnsureAsync(member, default));
+        Assert.Equal(1, barrier.DuplicateInserts);
         var saved = await first.Profiles.AsNoTracking().SingleAsync(p => p.Subject == "retry");
         Assert.All(visits, visit => Assert.Equal(saved.Id, visit?.Id));
         Assert.True(saved.IsPrivate);
         Assert.False(saved.IsVerified);
         Assert.Equal("GardenSarah", saved.ProfileName);
+    }
+
+    // Both independent requests must observe the missing profile before either inserts.
+    private sealed class ConcurrentInsertBarrier : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource bothReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int arrivals;
+        private int duplicates;
+        public int DuplicateInserts => duplicates;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref arrivals) == 2) bothReady.TrySetResult();
+            await bothReady.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+            return result;
+        }
+
+        public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Exception is DbUpdateException
+                { InnerException: Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 } })
+                Interlocked.Increment(ref duplicates);
+            return Task.CompletedTask;
+        }
     }
 }
 
