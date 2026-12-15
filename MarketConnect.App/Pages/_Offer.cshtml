@@ -1,0 +1,40 @@
+@using MarketConnect.App
+@model OfferView
+@{
+    var offer = Model.Offer;
+    var pickup = Localities.Get(offer.PickupId);
+    var home = Localities.Get(Model.Viewer?.LocalityId);
+    var ownerHome = Localities.Get(offer.Owner.LocalityId);
+}
+<article>
+    <strong>@offer.Kind · @offer.Status(Model.Today)</strong>
+    <h2>
+        @if (Model.Detail || Model.Preview || offer.Paused) { @offer.Title }
+        else
+        {
+            <a asp-page="/Listings/Details" asp-route-id="@offer.Id" asp-route-origin="@Model.Origin?.Id"
+               asp-route-back="@(Context.Request.Path + Context.Request.QueryString)">@offer.Title</a>
+        }
+    </h2>
+    @if (offer.Photos.Count == 0) { <p class="placeholder">No photograph</p> }
+    @foreach (var photo in offer.Photos.Take(Model.Detail ? offer.Photos.Count : 1))
+    {
+        <img src="@Url.Page("/Listings/Photo", new { id = photo.Id })" alt="@offer.Title" loading="lazy" />
+    }
+    <p>@(Model.Detail || offer.Description.Length <= 140 ? offer.Description : offer.Description[..140] + "…")</p>
+    <p>Pickup · @pickup?.Name @if (Model.Origin != null) { <strong>@pickup?.From(Model.Origin)</strong> }</p>
+    @if (offer.SpoilBy is { } date)
+    {
+        <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
+        @if (date == Model.Today) { <strong>Expires today</strong> }</p>
+    }
+    <p>Shared by
+    @if (Model.Viewer != null)
+    {
+        <a asp-page="/Profile" asp-route-id="@offer.OwnerId">@offer.Owner.ProfileName</a>
+        <span> · @(offer.Owner.IsVerified ? "Verified" : "Not yet verified") · No vouches yet</span>
+        @if (home != null && ownerHome != null) { <span> · Member distance · @ownerHome.From(home)</span> }
+    }
+    else { @offer.Owner.ProfileName }
+    · No ratings yet</p>
+</article>

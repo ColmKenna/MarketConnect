@@ -10,6 +10,9 @@
         <ProjectReference Include="../MarketConnect.Data/MarketConnect.Data.csproj" />
         <ProjectReference Include="../MarketConnect.ServiceDefaults/MarketConnect.ServiceDefaults.csproj" />
         <PackageReference Include="Microsoft.Bcl.Cryptography" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+        <EmbeddedResource Include="Localities.tsv" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
         <PackageReference Include="Aspire.Microsoft.EntityFrameworkCore.SqlServer" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

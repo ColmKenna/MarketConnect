@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261215092150_AuditProfileWriteDenials";
+    public override string LastMigrationId => "20261215161232_DiscoverListings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,92 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("nvarchar(2000)");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("Paused")
+                    .HasColumnType("bit");
+
+                b.Property<int>("PickupId")
+                    .HasColumnType("int");
+
+                b.Property<decimal?>("Quantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateOnly?>("SpoilBy")
+                    .HasColumnType("date");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Unit")
+                    .HasMaxLength(24)
+                    .HasColumnType("nvarchar(24)");
+
+                b.Property<Guid>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OwnerId");
+
+                b.HasIndex("PickupId", "Paused", "SpoilBy");
+
+                b.ToTable("Listings");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ListingPhoto", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("Expires")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<byte[]>("Jpeg")
+                    .IsRequired()
+                    .HasColumnType("varbinary(max)");
+
+                b.Property<Guid?>("ListingId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Position")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Expires");
+
+                b.HasIndex("ListingId");
+
+                b.HasIndex("OwnerId");
+
+                b.ToTable("ListingPhotos");
+            });
 
         modelBuilder.Entity("MarketConnect.Domain.ProfileWriteDenial", b =>
             {
@@ -73,6 +159,12 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(512)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int?>("LocalityId")
+                    .HasColumnType("int");
+
+                b.Property<bool>("LocationPromptDismissed")
+                    .HasColumnType("bit");
+
                 b.Property<string>("ProfileName")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -90,6 +182,38 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Profiles");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", "Owner")
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ListingPhoto", b =>
+            {
+                b.HasOne("MarketConnect.Domain.Listing", "Listing")
+                    .WithMany("Photos")
+                    .HasForeignKey("ListingId")
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Listing");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
+            {
+                b.Navigation("Photos");
             });
 #pragma warning restore 612, 618
     }

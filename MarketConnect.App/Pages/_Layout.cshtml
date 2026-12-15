@@ -14,6 +14,14 @@
         h1, h2 { line-height: 1.2; margin-top: 0 }
         h2 { margin-top: 2rem; font-size: 1.25rem }
         dt { font-weight: 650 }
+        header { flex-wrap: wrap }
+        article { border-top: 1px solid #c8d8cf; margin: 1rem 0; padding-top: 1rem }
+        article img { width: 100%; max-height: 24rem; object-fit: contain; background: #edf2eb }
+        label { display: block; margin: .8rem 0; font-weight: 600 }
+        input:not([type=checkbox]), textarea, select { font: inherit; padding: .5rem; border: 1px solid #71897d; border-radius: .4rem; width: 100%; box-sizing: border-box }
+        .placeholder, aside { background: #edf2eb; padding: 1rem; border-radius: .5rem }
+        footer { text-align: center; padding-bottom: 2rem; font-size: .9rem }
+        .validation-summary-errors { color: #952d23 }
         dd { margin: 0 0 1rem }
         [role=alert] { color: #952d23 }
         input[type=checkbox] { width: 1.25rem; height: 1.25rem; vertical-align: middle }
@@ -22,8 +30,16 @@
 <body>
 <header>
     <a asp-page="/Index">MarketConnect</a>
-    <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
+    <a asp-page="/Discover">Discover</a>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <a asp-page="/Listings/Mine">My listings</a>
+        <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
+    }
+    else { <a asp-page="/Index">Sign in</a> }
 </header>
 <main>@RenderBody()</main>
+<footer>Locality centres adapted from <a href="https://www.geonames.org/" rel="noreferrer">GeoNames</a> ·
+    <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a> · Approximate distances</footer>
 </body>
 </html>

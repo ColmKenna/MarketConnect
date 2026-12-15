@@ -1,0 +1,160 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using MarketConnect.Data;
+using MarketConnect.Domain;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
+
+namespace MarketConnect.App.Pages.Listings;
+
+[RequestSizeLimit(34 * 1024 * 1024)]
+public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profiles, Discovery discovery,
+    ProfileDenialWriter audit, IDataProtectionProvider protection, TimeProvider clock) : PageModel
+{
+    private readonly IDataProtector _review = protection.CreateProtector("Listing.VisitorPreview.v1");
+    [BindProperty] public OfferEditor Input { get; set; } = new();
+    [BindProperty] public Guid Version { get; set; }
+    [BindProperty] public Guid PublicationId { get; set; }
+    [BindProperty] public OfferKind Kind { get; set; }
+    [BindProperty] public string? Confirmation { get; set; }
+    public OfferView? Preview { get; private set; }
+    public DateOnly Today => discovery.Today;
+
+    public async Task<IActionResult> OnGetAsync(Guid? id, OfferKind kind, CancellationToken ct)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        var owner = await profiles.EnsureAsync(User, ct);
+        if (owner == null) return Forbid();
+        Kind = kind;
+        PublicationId = Guid.NewGuid();
+        Input.Pickup = Localities.Get(owner.LocalityId)?.Name ?? "";
+        if (id == null) return Page();
+        var offer = await Discovery.Summaries(db.Listings.Where(x => x.Id == id && x.OwnerId == owner.Id))
+            .SingleOrDefaultAsync(ct);
+        if (offer == null) return NotFound();
+        if (offer.Expired(Today)) return RedirectToPage("Mine");
+        Kind = offer.Kind;
+        PublicationId = offer.Id;
+        Version = offer.Version;
+        Input = new OfferEditor
+        {
+            Title = offer.Title, Description = offer.Description, Pickup = Localities.Get(offer.PickupId)?.Name ?? "",
+            Quantity = offer.Quantity, Unit = offer.Unit, SpoilBy = offer.SpoilBy,
+            PhotoIds = offer.Photos.Select(p => p.Id).ToArray()
+        };
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostAsync(Guid? id, string? action, List<IFormFile> uploads,
+        Guid[] remove, CancellationToken ct)
+    {
+        try
+        {
+            var owner = await profiles.EnsureAsync(User, ct);
+            if (owner == null) return Forbid();
+            if (PublicationId == Guid.Empty || (id != null && id != PublicationId)
+                || !Enum.IsDefined(Kind)) return BadRequest();
+            var prior = await db.Listings.Include(x => x.Photos)
+                .SingleOrDefaultAsync(x => x.Id == PublicationId, ct);
+            if (prior != null && prior.OwnerId != owner.Id)
+            {
+                await audit.RecordAsync(owner.Id, prior.OwnerId);
+                return StatusCode(403);
+            }
+            if (id.HasValue != (prior != null) || (prior != null &&
+                (prior.Kind != Kind || prior.Version != Version || prior.Expired(Today))))
+                return Changed();
+
+            var now = clock.GetUtcNow();
+            var ids = Input.PhotoIds.Except(remove).ToArray();
+            if (ids.Length + uploads.Count > PhotoProcessor.Limit)
+                return ProblemPage("Use up to five photographs.");
+            var photos = await db.ListingPhotos.Where(p => ids.Contains(p.Id) && p.OwnerId == owner.Id &&
+                ((p.ListingId == null && p.Expires > now) || p.ListingId == PublicationId)).ToListAsync(ct);
+            if (photos.Count != ids.Length)
+            {
+                Input.PhotoIds = photos.Select(x => x.Id).ToArray();
+                return ProblemPage("A photograph is no longer available. Add it again and review your changes.");
+            }
+            photos = photos.OrderBy(x => Array.IndexOf(ids, x.Id)).ToList();
+            var additions = new List<ListingPhoto>();
+            foreach (var upload in uploads)
+            {
+                if (upload.Length is <= 0 or > PhotoProcessor.MaxBytes)
+                    return ProblemPage("Each photograph must be between 1 byte and 6 MB.");
+                using var stream = upload.OpenReadStream();
+                var bytes = PhotoProcessor.Clean(stream);
+                if (bytes == null) return ProblemPage("Could not read the photograph. Try a different JPEG or PNG.");
+                additions.Add(new ListingPhoto { OwnerId = owner.Id, Jpeg = bytes, Expires = now.AddHours(2) });
+            }
+            if (additions.Count != 0)
+            {
+                db.ListingPhotos.AddRange(additions);
+                await db.SaveChangesAsync(ct);
+                photos.AddRange(additions);
+            }
+            Input.PhotoIds = photos.Select(x => x.Id).ToArray();
+            if (action == "revise") return Page();
+            foreach (var error in Input.Errors(Kind, Today)) ModelState.AddModelError("", error);
+            if (!ModelState.IsValid) return Page();
+
+            if (prior == null || Input.RequiresPreview(prior))
+            {
+                var content = JsonSerializer.Serialize(new { owner.Id, owner.ProfileName, PublicationId, Version, Kind, Input });
+                if (action != "confirm" || !Reviewed(content))
+                {
+                    if (action == "confirm") ModelState.AddModelError("", "The offer changed. Review it again.");
+                    var draft = new Listing { Id = PublicationId, Kind = Kind, Owner = owner,
+                        OwnerId = owner.Id, Photos = photos, Paused = prior?.Paused ?? false };
+                    Input.Apply(draft);
+                    Preview = new OfferView(draft, Today, null, null, Preview: true);
+                    Confirmation = _review.Protect(content);
+                    return Page();
+                }
+            }
+
+            var offer = prior ?? new Listing { Id = PublicationId, OwnerId = owner.Id, Kind = Kind };
+            if (offer.Expired(Today) || Input.SpoilBy < Today) return Changed();
+            if (prior == null) db.Listings.Add(offer);
+            Input.Apply(offer);
+            offer.Version = Guid.NewGuid();
+            db.ListingPhotos.RemoveRange(offer.Photos.Except(photos).ToList());
+            for (int i = 0; i < photos.Count; i++)
+            {
+                photos[i].ListingId = offer.Id;
+                photos[i].Position = i;
+                photos[i].Expires = null;
+            }
+            await db.SaveChangesAsync(ct);
+            TempData["Notice"] = prior == null ? "Listing published." : "Changes saved.";
+            return RedirectToPage("Mine");
+        }
+        catch (DbUpdateConcurrencyException) { return Changed(); }
+        catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex) || ex is IOException)
+        {
+            Response.StatusCode = 503;
+            return ProblemPage("Could not confirm the save. Check your edits and retry. Reattach any missing files.");
+        }
+    }
+
+    private bool Reviewed(string content)
+    {
+        if (string.IsNullOrEmpty(Confirmation)) return false;
+        try { return _review.Unprotect(Confirmation) == content; }
+        catch (CryptographicException) { return false; }
+    }
+
+    private IActionResult ProblemPage(string message)
+    {
+        ModelState.AddModelError("", message);
+        return Page();
+    }
+
+    private IActionResult Changed()
+    {
+        TempData["Notice"] = "This offer was already saved, changed or expired. Check its current status.";
+        return RedirectToPage("Mine");
+    }
+}

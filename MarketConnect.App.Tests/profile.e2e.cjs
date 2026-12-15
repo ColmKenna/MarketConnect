@@ -80,7 +80,7 @@ async function checkReader(page, email) {
 
         await reader.goto(app);
         await reader.getByText('My profile').click();
-        const token = await reader.locator('main input[name=__RequestVerificationToken]').inputValue();
+        const token = await reader.locator('main form:has(#IsPrivate) input[name=__RequestVerificationToken]').inputValue();
         const invalid = await reader.request.post(profile, {form:{IsPrivate:'true'}});
         assert.equal(invalid.status(), 400);
         const denied = await reader.request.post(profile, {
@@ -101,6 +101,7 @@ async function checkReader(page, email) {
         await owner.reload();
         assert(await toggle.isChecked());
         console.log('Member profile journey passed');
+        await require('./discover.e2e.cjs')(browser, owner, reader, app, profile);
     } catch (error) {
         for (const context of browser.contexts())
             for (const page of context.pages())

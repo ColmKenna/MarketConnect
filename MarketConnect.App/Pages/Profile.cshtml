@@ -1,5 +1,7 @@
 @page "/profiles/{id:guid}"
 @model MarketConnect.App.Pages.ProfileModel
+@using MarketConnect.App
+@inject Discovery DiscoveryService
 @{ ViewData["Title"] = "Sharing profile"; }
 @if (Model.PreferenceUnavailable)
 {
@@ -11,6 +13,33 @@ else if (Model.Profile is { } profile)
 {
     <h1>@profile.ProfileName</h1>
     <p>@(profile.IsVerified ? "Verified" : "Not yet verified")</p>
+    var viewer = Model.Viewer;
+    var profileId = Guid.Parse(RouteData.Values["id"]!.ToString()!);
+    var home = Localities.Get(viewer?.LocalityId);
+    @if (Model.IsOwner)
+    {
+        <h2>My location</h2>
+        @if (TempData["LocationError"] is string error) { <p role="alert">@error</p> }
+        @if (TempData["LocationSaved"] is string saved) { <p role="status">@saved</p> }
+        <form method="post" asp-page="/Location">
+            <label>Town or locality<input name="town" value="@home?.Name" list="towns" autocomplete="off" /></label>
+            <partial name="_Locality" />
+            <p>Clear this field to remove your location. Existing pickup areas stay the same.</p>
+            <button>Save location</button>
+        </form>
+    }
+    else
+    {
+        var target = await DiscoveryService.ProfileLocationAsync(profileId, HttpContext.RequestAborted);
+        @if (home != null && target != null) { <p>Member distance · @target.From(home)</p> }
+        <partial name="_Prompt" model="viewer" />
+    }
+    <p>No ratings yet · No vouches yet</p>
+    <h2>Listings</h2>
+    @foreach (var offer in await DiscoveryService.ProfileOffersAsync(profileId, HttpContext.RequestAborted))
+    {
+        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer)" />
+    }
     @if (Model.IsOwner)
     {
         <h2>Private account details</h2>

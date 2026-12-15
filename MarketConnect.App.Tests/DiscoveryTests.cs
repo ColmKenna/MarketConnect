@@ -1,0 +1,432 @@
+using System.Security.Claims;
+using MarketConnect.App.Pages;
+using MarketConnect.App.Pages.Listings;
+using MarketConnect.Data;
+using MarketConnect.Domain;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using SkiaSharp;
+
+namespace MarketConnect.App.Tests;
+
+[Trait("Story", "US-0058")]
+public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<ProfileDatabase>
+{
+    private static readonly Locality Home = Localities.Find("Maynooth")!;
+    private static readonly Locality Pickup = Localities.Find("Celbridge")!;
+    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 6, 30, 22, 59, 0, TimeSpan.Zero));
+    private readonly EphemeralDataProtectionProvider keys = new();
+
+    private static ClaimsPrincipal Member(string subject) => new(new ClaimsIdentity(new Claim[]
+    {
+        new("iss", "https://issuer.test"), new("sub", subject), new("member", "true"),
+        new("email_verified", "true"), new("profile_name", "Neighbour")
+    }, "test"));
+
+    private static T As<T>(T page, string subject) where T : PageModel
+    {
+        var http = new DefaultHttpContext { User = Member(subject) };
+        page.PageContext = new PageContext { HttpContext = http };
+        page.TempData = new TempDataDictionary(http, new EmptyTempData());
+        return page;
+    }
+
+    private sealed class EmptyTempData : ITempDataProvider
+    {
+        public IDictionary<string, object> LoadTempData(HttpContext context) => new Dictionary<string, object>();
+        public void SaveTempData(HttpContext context, IDictionary<string, object> values) { }
+    }
+
+    private EditModel Editor(MarketConnectDbContext db, string subject) =>
+        As(new EditModel(db, new SharingProfiles(db), new Discovery(db, clock),
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock), subject);
+
+    private static Listing Apples(SharingProfile owner) => new()
+    {
+        Id = Guid.NewGuid(), Owner = owner, Kind = OfferKind.Produce, PickupId = Pickup.Id,
+        Title = "Apples", Description = "Garden fruit", Quantity = 2, Unit = "kg", SpoilBy = new DateOnly(2026,6,30)
+    };
+
+    [Fact, Trait("AC", "AC-1"), Trait("AC", "AC-2"), Trait("AC", "AC-13")]
+    public async Task TemporarySearchDoesNotReplaceSavedLocationOrDismissal()
+    {
+        await using var db = database.Open();
+        var profile = (await new SharingProfiles(db).EnsureAsync(Member("location"), default))!;
+        profile.LocalityId = Home.Id;
+        profile.LocationPromptDismissed = true;
+        await db.SaveChangesAsync();
+        await using var other = database.Open();
+        var search = As(new DiscoverModel(new Discovery(other, clock), new SharingProfiles(other)), "location");
+        search.Request.QueryString = new QueryString("?AreaName=Celbridge");
+        search.AreaName = "Celbridge";
+        await search.OnGetAsync(default);
+        Assert.Null(search.Error);
+        Assert.True(search.Viewer!.LocationPromptDismissed);
+        Assert.Equal(Home.Id, search.Viewer.LocalityId);
+        Assert.Equal("In your area", Pickup.From(Pickup));
+        Assert.Contains("km away", Pickup.From(Home));
+        Assert.Null(Localities.Find("Newtown"));
+        Assert.Null(Localities.Find("not a real locality"));
+    }
+
+    [Theory, Trait("AC", "AC-4")]
+    [InlineData("kg", 1.25, true)]
+    [InlineData("litres", 0.5, true)]
+    [InlineData("individual items", 1.5, false)]
+    [InlineData("bunches", 2, true)]
+    [InlineData("kg", 0, false)]
+    [InlineData("kg", -1, false)]
+    [InlineData("kg", 1.0001, false)]
+    [InlineData("other", 1, false)]
+    public void ProduceRequiresValidQuantityAndDate(string unit, double quantity, bool valid)
+    {
+        var today = new DateOnly(2026, 6, 30);
+        var input = new OfferEditor { Unit = unit, Quantity = (decimal)quantity, Pickup = Home.Name, SpoilBy = today };
+        Assert.Equal(valid, !input.Errors(OfferKind.Produce, today).Any());
+        Assert.NotEmpty(input.Errors(OfferKind.Produce, today.AddDays(1)));
+        input.SpoilBy = null;
+        Assert.NotEmpty(input.Errors(OfferKind.Produce, today));
+    }
+
+    [Fact, Trait("AC", "AC-5")]
+    public void ContactTextInvalidPhotosAndMetadataAreExcluded()
+    {
+        var input = new OfferEditor { Pickup = Home.Name };
+        Assert.NotEmpty(input.Errors(OfferKind.Item, default));
+        input.PhotoIds = [Guid.NewGuid()];
+        input.Title = "Call +353 87 123 4567";
+        Assert.NotEmpty(input.Errors(OfferKind.Item, default));
+        input.Title = "Drill";
+        input.Description = "Contact aoife@example.org";
+        Assert.NotEmpty(input.Errors(OfferKind.Item, default));
+        Assert.Null(PhotoProcessor.Clean(new MemoryStream([1, 2, 3])));
+        using var bitmap = new SKBitmap(12, 12);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, 90);
+        byte[] source = jpeg.ToArray();
+        byte[] tagged = [..source[..2], 255, 225, 0, 11, .."Exif\0\0GPS"u8, ..source[2..]];
+        var clean = PhotoProcessor.Clean(new MemoryStream(tagged));
+        Assert.NotNull(clean);
+        Assert.Equal(-1, clean.AsSpan().IndexOf("GPS"u8));
+        using var decoded = SKBitmap.Decode(clean);
+        Assert.Equal(12, decoded.Width);
+    }
+
+    [Theory, Trait("AC", "AC-9"), Trait("AC", "AC-8"), Trait("AC", "AC-14")]
+    [InlineData(6,22)]
+    [InlineData(12,23)]
+    public async Task IrishMidnightEndsBothAvailableAndPausedOffers(int month, int hour)
+    {
+        clock.SetUtcNow(new DateTimeOffset(2026, month, 30, hour, 59, 59, TimeSpan.Zero));
+        await using var db = database.Open();
+        var discovery = new Discovery(db, clock);
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member($"expiry{month}"), default))!;
+        var first = Apples(owner);
+        var second = Apples(owner);
+        first.SpoilBy = second.SpoilBy = discovery.Today;
+        second.Paused = true;
+        db.AddRange(first, second);
+        await db.SaveChangesAsync();
+        Assert.Equal(2, await discovery.Current.CountAsync(x => x.OwnerId == owner.Id));
+        Assert.Single(await discovery.Nearby(Home, 10, null, null).Where(x => x.OwnerId == owner.Id).ToListAsync());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(await discovery.Current.Where(x => x.OwnerId == owner.Id).ToListAsync());
+        Assert.Equal("Expired", second.Status(discovery.Today));
+        Assert.Equal(2, await db.Listings.CountAsync(x => x.OwnerId == owner.Id));
+    }
+
+    [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-10"), Trait("AC", "AC-11"), Trait("AC", "AC-12")]
+    public async Task FilterBeforePagingAndKeepPickupIndependent()
+    {
+        await using var db = database.Open();
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member("search"), default))!;
+        var a = Apples(owner);
+        var b = Apples(owner);
+        var c = Apples(owner);
+        a.PickupId = Home.Id;
+        a.Title = "Orchard basket";
+        b.Description = "Orchard fruit";
+        c.PickupId = Localities.Find("Dublin, Dublin City")!.Id;
+        c.Description = b.Description;
+        db.AddRange(a, b, c);
+        await db.SaveChangesAsync();
+        owner.LocalityId = c.PickupId;
+        await db.SaveChangesAsync();
+        var discovery = new Discovery(db, clock);
+        var rows = await discovery.SearchAsync(Home, 10, OfferKind.Produce, "orchard", 0, default);
+        Assert.Equal([a.Id, b.Id], rows.Select(x => x.Id).ToArray());
+        Assert.All(rows, x => Assert.Empty(x.Owner.Subject));
+        Assert.Equal(3, await discovery.Nearby(Home, 25, null, "orchard").CountAsync());
+        Assert.Equal(b.Id, (await discovery.Nearby(Pickup, 25, null, "orchard").FirstAsync()).Id);
+        Assert.Empty(await discovery.Nearby(Home, 100, OfferKind.Item, "orchard").ToListAsync());
+    }
+
+    [Fact, Trait("AC", "AC-6"), Trait("AC", "AC-7"), Trait("AC", "AC-15")]
+    public async Task ReviewCannotTransferOrPublishDifferentContentAndRetryIsSafe()
+    {
+        await using var db = database.Open();
+        var page = Editor(db, "publish");
+        await page.OnGetAsync(null, OfferKind.Produce, default);
+        page.Input = new OfferEditor
+        {
+            Title = "Pears", Description = "Ripe", Pickup = Pickup.Name, Quantity = 3,
+            Unit = "kg", SpoilBy = page.Today
+        };
+        await page.OnPostAsync(null, "save", [], [], default);
+        Assert.NotNull(page.Preview);
+        var other = Editor(db, "stranger");
+        other.PublicationId = page.PublicationId;
+        other.Input = page.Input;
+        other.Kind = page.Kind;
+        other.Confirmation = page.Confirmation;
+        await other.OnPostAsync(null, "confirm", [], [], default);
+        Assert.NotNull(other.Preview);
+        page.Input.Title = "Conference pears";
+        await page.OnPostAsync(null, "confirm", [], [], default);
+        Assert.False(await db.Listings.AnyAsync(x => x.Id == page.PublicationId));
+        var retry = Editor(db, "publish");
+        retry.Input = page.Input;
+        retry.PublicationId = page.PublicationId;
+        retry.Kind = page.Kind;
+        retry.Confirmation = page.Confirmation;
+        Assert.IsType<RedirectToPageResult>(await retry.OnPostAsync(null, "confirm", [], [], default));
+        await retry.OnPostAsync(null, "confirm", [], [], default);
+        var published = await db.Listings.SingleAsync(x => x.Id == page.PublicationId);
+        Assert.Equal("Conference pears", published.Title);
+        var denial = Assert.IsType<StatusCodeResult>(await other.OnPostAsync(published.Id, "save", [], [], default));
+        Assert.Equal(403, denial.StatusCode);
+        Assert.True(await db.ProfileWriteDenials.AnyAsync(d => d.TargetProfileId == published.OwnerId));
+    }
+
+    private sealed class FailOnce : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<Listing>().Any()) throw new DbUpdateException("Injected failure");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact, Trait("AC", "AC-7"), Trait("AC", "AC-8"), Trait("AC", "AC-9")]
+    public async Task FailedDirectEditKeepsInputAndExpiredOfferCannotBeRestored()
+    {
+        await using var db = database.Open();
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member("edit"), default))!;
+        var listing = Apples(owner);
+        listing.Paused = true;
+        db.Add(listing);
+        await db.SaveChangesAsync();
+        var options = new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options())
+            .AddInterceptors(new FailOnce()).Options;
+        await using var failed = new MarketConnectDbContext(options);
+        var page = Editor(failed, "edit");
+        await page.OnGetAsync(listing.Id, listing.Kind, default);
+        page.Input.Quantity = 1;
+        await page.OnPostAsync(listing.Id, "save", [], [], default);
+        Assert.Equal(503, page.Response.StatusCode);
+        Assert.Equal(1, page.Input.Quantity);
+        await db.Entry(listing).ReloadAsync();
+        Assert.Equal(2, listing.Quantity);
+        var retry = Editor(db, "edit");
+        await retry.OnGetAsync(listing.Id, listing.Kind, default);
+        retry.Input = page.Input;
+        await retry.OnPostAsync(listing.Id, "save", [], [], default);
+        await db.Entry(listing).ReloadAsync();
+        Assert.Equal(1, listing.Quantity);
+        Assert.True(listing.Paused);
+        var stale = Editor(db, "edit");
+        await stale.OnGetAsync(listing.Id, listing.Kind, default);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        stale.Input.SpoilBy = stale.Today.AddDays(1);
+        await stale.OnPostAsync(listing.Id, "save", [], [], default);
+        await db.Entry(listing).ReloadAsync();
+        Assert.True(listing.Expired(stale.Today));
+    }
+
+    [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-5")]
+    public async Task ProfileErasureCascadesToPublishedAndDraftPhotos()
+    {
+        await using var db = database.Open();
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member("erase"), default))!;
+        var listing = Apples(owner);
+        db.Add(listing);
+        db.ListingPhotos.AddRange(new ListingPhoto { OwnerId = owner.Id, Jpeg = [1], Listing = listing },
+            new ListingPhoto { OwnerId = owner.Id, Jpeg = [2], Expires = clock.GetUtcNow() });
+        await db.SaveChangesAsync();
+        await db.Profiles.Where(p => p.Id == owner.Id).ExecuteDeleteAsync();
+        Assert.False(await db.Listings.AnyAsync(x => x.OwnerId == owner.Id));
+        Assert.False(await db.ListingPhotos.AnyAsync(x => x.OwnerId == owner.Id));
+    }
+
+    [Fact, Trait("AC", "AC-8"), Trait("AC", "AC-9"), Trait("AC", "AC-13"), Trait("AC", "AC-15")]
+    public async Task ProfileShowsPausedUntilExpiryAndOnlyOwnerCanToggle()
+    {
+        await using var db = database.Open();
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member("toggle"), default))!;
+        owner.LocalityId = Home.Id;
+        var listing = Apples(owner);
+        db.Add(listing);
+        await db.SaveChangesAsync();
+        var discovery = new Discovery(db, clock);
+        var page = new MineModel(new SharingProfiles(db), discovery, db,
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance));
+        var version = listing.Version;
+        var denied = await As(page, "other").OnPostAsync(listing.Id, version, default);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(denied).StatusCode);
+        Assert.False(listing.Paused);
+        As(page, "toggle");
+        await page.OnPostAsync(listing.Id, version, default);
+        await page.OnPostAsync(listing.Id, version, default);
+        Assert.True(Assert.Single(await discovery.ProfileOffersAsync(owner.Id, default)).Paused);
+        Assert.Equal(Home, await discovery.ProfileLocationAsync(owner.Id, default));
+        Assert.DoesNotContain(await discovery.SearchAsync(Home, 10, null, null, 0, default), x => x.Id == listing.Id);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await page.OnPostAsync(listing.Id, listing.Version, default);
+        Assert.True(listing.Paused);
+        Assert.Empty(await discovery.ProfileOffersAsync(owner.Id, default));
+        await page.OnGetAsync(default);
+        Assert.Equal("Expired", Assert.Single(page.Offers).Status(page.Today));
+    }
+
+    [Fact, Trait("AC", "AC-11"), Trait("AC", "AC-14")]
+    public async Task PhotosAndDetailsRecheckVisibilityOnEveryVisit()
+    {
+        await using var db = database.Open();
+        var profiles = new SharingProfiles(db);
+        var owner = (await profiles.EnsureAsync(Member("photos"), default))!;
+        var listing = Apples(owner);
+        var photo = new ListingPhoto { OwnerId = owner.Id, Jpeg = [1], Listing = listing };
+        db.Add(photo);
+        await db.SaveChangesAsync();
+        var discovery = new Discovery(db, clock);
+        var image = As(new PhotoModel(db, discovery, profiles, clock), "other");
+        var detail = As(new DetailsModel(discovery, profiles), "other");
+        await detail.OnGetAsync(listing.Id, Home.Id, null, default);
+        Assert.Equal(listing.Id, detail.Result!.Offer.Id);
+        image.HttpContext.User = new ClaimsPrincipal();
+        Assert.IsType<FileContentResult>(await image.OnGetAsync(photo.Id, default));
+        listing.Paused = true;
+        await db.SaveChangesAsync();
+        Assert.IsType<NotFoundResult>(await image.OnGetAsync(photo.Id, default));
+        var stale = As(new DetailsModel(discovery, profiles), "other");
+        await stale.OnGetAsync(listing.Id, Home.Id, null, default);
+        Assert.Equal(404, stale.Response.StatusCode);
+        image.HttpContext.User = Member("other");
+        Assert.IsType<FileContentResult>(await image.OnGetAsync(photo.Id, default));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.IsType<NotFoundResult>(await image.OnGetAsync(photo.Id, default));
+    }
+
+    [Fact, Trait("AC", "AC-12"), Trait("AC", "AC-14")]
+    public async Task QuietInvalidAndFailedSearchHaveDifferentOutcomes()
+    {
+        await using var db = database.Open();
+        var search = As(new DiscoverModel(new Discovery(db, clock), new SharingProfiles(db)), "quiet");
+        search.HttpContext.User = new ClaimsPrincipal();
+        search.Request.QueryString = new QueryString("?AreaName=Maynooth");
+        search.AreaName = Home.Name;
+        search.Keyword = Guid.NewGuid().ToString();
+        search.Radius = 100;
+        await search.OnGetAsync(default);
+        Assert.Empty(search.Results!);
+        Assert.Null(search.Error);
+        search.AreaName = "unrecognised";
+        await search.OnGetAsync(default);
+        Assert.Contains("recognised", search.Error);
+        await using var failed = database.Open("MissingDiscoverDatabase");
+        var unavailable = As(new DiscoverModel(new Discovery(failed, clock), new SharingProfiles(failed)), "quiet");
+        unavailable.AreaName = Home.Name;
+        unavailable.Keyword = "fruit";
+        await unavailable.OnGetAsync(default);
+        Assert.Equal(503, unavailable.Response.StatusCode);
+        Assert.Null(unavailable.Results);
+        Assert.Equal("fruit", unavailable.Keyword);
+        Assert.Contains("Try again", unavailable.Error);
+    }
+
+    [Fact, Trait("AC", "AC-6"), Trait("AC", "AC-7")]
+    public async Task FailedNewPublicationLeavesNoPublicRecordAndCanRetry()
+    {
+        await using var db = database.Open();
+        var options = new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options())
+            .AddInterceptors(new FailOnce()).Options;
+        await using var failed = new MarketConnectDbContext(options);
+        var page = Editor(failed, "new-failure");
+        await page.OnGetAsync(null, OfferKind.Produce, default);
+        page.Input = new OfferEditor { Title = "Beans", Description = "Green", Pickup = Pickup.Name,
+            Unit = "kg", Quantity = 2, SpoilBy = page.Today };
+        await page.OnPostAsync(null, "save", [], [], default);
+        await page.OnPostAsync(null, "confirm", [], [], default);
+        Assert.Equal(503, page.Response.StatusCode);
+        Assert.False(await db.Listings.AnyAsync(x => x.Id == page.PublicationId));
+        var retry = Editor(db, "new-failure");
+        retry.Input = page.Input;
+        retry.Kind = page.Kind;
+        retry.PublicationId = page.PublicationId;
+        retry.Confirmation = page.Confirmation;
+        await retry.OnPostAsync(null, "confirm", [], [], default);
+        Assert.Equal("Beans", (await db.Listings.SingleAsync(x => x.Id == page.PublicationId)).Title);
+    }
+
+    [Fact, Trait("AC", "AC-1"), Trait("AC", "AC-2")]
+    public async Task SettingsRejectUnknownTownsAndRememberDismissalAfterRemoval()
+    {
+        await using var db = database.Open();
+        var page = As(new LocationModel(new SharingProfiles(db), db), "settings");
+        page.PageContext.RouteData = new Microsoft.AspNetCore.Routing.RouteData();
+        page.Url = new Microsoft.AspNetCore.Mvc.Routing.UrlHelper(page.PageContext);
+        await page.OnPostAsync(Home.Name, default);
+        await page.OnPostAsync("Not a town", default);
+        await using var reader = database.Open();
+        var profile = await reader.Profiles.SingleAsync(x => x.Subject == "settings");
+        Assert.Equal(Home.Id, profile.LocalityId);
+        Assert.True(page.TempData.ContainsKey("LocationError"));
+        await page.OnPostAsync(null, default);
+        Assert.IsType<LocalRedirectResult>(await page.OnPostDismissAsync("/Discover", default));
+        Assert.IsType<RedirectToPageResult>(await page.OnPostDismissAsync("https://example.org", default));
+        await reader.Entry(profile).ReloadAsync();
+        Assert.Null(profile.LocalityId);
+        Assert.True(profile.LocationPromptDismissed);
+    }
+
+    [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-5"), Trait("AC", "AC-6"), Trait("AC", "AC-15")]
+    public async Task StagedPhotosRemainPrivateAndCannotBeReusedByAnotherMember()
+    {
+        await using var db = database.Open();
+        var page = Editor(db, "upload");
+        await page.OnGetAsync(null, OfferKind.Item, default);
+        page.Input = new OfferEditor { Title = "Ladder", Description = "Folding", Pickup = Pickup.Name };
+        using var bitmap = new SKBitmap(32, 32);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var input = png.AsStream();
+        var file = new FormFile(input, 0, input.Length, "uploads", "ladder.png");
+        await page.OnPostAsync(null, "save", [file], [], default);
+        Assert.NotNull(page.Preview);
+        var photo = Assert.Single(page.Input.PhotoIds);
+        var get = As(new PhotoModel(db, new Discovery(db, clock), new SharingProfiles(db), clock), "other");
+        Assert.IsType<NotFoundResult>(await get.OnGetAsync(photo, default));
+        var foreign = Editor(db, "other");
+        await foreign.OnGetAsync(null, OfferKind.Item, default);
+        foreign.Input = new OfferEditor { Title = "Copy", Description = "Attempt", Pickup = Home.Name, PhotoIds = [photo] };
+        await foreign.OnPostAsync(null, "save", [], [], default);
+        Assert.False(foreign.ModelState.IsValid);
+        Assert.Empty(foreign.Input.PhotoIds);
+        Assert.Null(foreign.Preview);
+        await page.OnPostAsync(null, "confirm", [], [], default);
+        Assert.IsType<FileContentResult>(await get.OnGetAsync(photo, default));
+        var edit = Editor(db, "upload");
+        await edit.OnGetAsync(page.PublicationId, OfferKind.Item, default);
+        await edit.OnPostAsync(page.PublicationId, "save", [], [photo], default);
+        Assert.False(edit.ModelState.IsValid);
+        Assert.Equal(page.PublicationId, (await db.ListingPhotos.SingleAsync(p => p.Id == photo)).ListingId);
+    }
+}

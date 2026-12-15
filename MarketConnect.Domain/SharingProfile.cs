@@ -8,6 +8,8 @@ public sealed class SharingProfile
     public required string ProfileName { get; init; }
     public bool IsPrivate { get; set; } = true;
     public bool IsVerified { get; set; }
+    public int? LocalityId { get; set; }
+    public bool LocationPromptDismissed { get; set; }
 
     public bool CanShowToOtherMembers(ProfileField field) => field switch
     {

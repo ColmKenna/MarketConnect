@@ -6,6 +6,7 @@ namespace MarketConnect.App.Pages;
 public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privacy, ILogger<ProfileModel> logger) : PageModel
 {
     public ProfileSummary? Profile { get; private set; }
+    public MarketConnect.Domain.SharingProfile? Viewer { get; private set; }
     public bool IsOwner { get; private set; }
     public bool IsPrivate { get; private set; }
     public bool SaveFailed { get; private set; }
@@ -61,6 +62,7 @@ public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privac
         }
 
         IsOwner = owner.Id == id;
+        Viewer = owner;
         IsPrivate = IsOwner && owner.IsPrivate;
         Profile = IsOwner
             ? new ProfileSummary(owner.ProfileName, owner.IsVerified)

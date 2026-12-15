@@ -9,6 +9,7 @@
         <ProjectReference Include="../MarketConnect.App/MarketConnect.App.csproj" />
         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="coverlet.collector" PrivateAssets="all" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="Testcontainers.MsSql" />
         <PackageReference Include="AngleSharp" />

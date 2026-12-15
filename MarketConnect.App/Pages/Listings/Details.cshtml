@@ -1,0 +1,10 @@
+@page "{id:guid}"
+@model MarketConnect.App.Pages.Listings.DetailsModel
+@{ ViewData["Title"] = Model.Result?.Offer.Title ?? "Listing unavailable"; }
+<a href="@(Url.IsLocalUrl(Model.Back) ? Model.Back : Url.Page("/Discover"))">Back to results</a>
+@if (Model.Result is { } result)
+{
+    <partial name="_Offer" model="result" />
+    <partial name="_Prompt" model="result.Viewer" />
+}
+else { <p role="status">This offer is no longer available.</p> }
