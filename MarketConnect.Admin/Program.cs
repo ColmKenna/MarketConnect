@@ -85,20 +85,7 @@ builder.Services
 // Admin mutations rotate the Identity security stamp. Validate it on every
 // authenticated request so a revoked cookie cannot remain valid until the
 // framework's default validation interval elapses.
-builder.Services.Configure<SecurityStampValidatorOptions>(options =>
-{
-    options.ValidationInterval = TimeSpan.Zero;
-    options.OnRefreshingPrincipal = context =>
-    {
-        foreach (string claimType in new[] { "member_remember", MemberClient.SessionVersionClaim })
-        {
-            var choice = context.CurrentPrincipal?.FindFirst(claimType);
-            if (choice != null && context.NewPrincipal?.Identity is ClaimsIdentity identity)
-                identity.AddClaim(choice);
-        }
-        return Task.CompletedTask;
-    };
-});
+builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero);
 
 builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
     IdentityConstants.ApplicationScheme, options =>
@@ -228,6 +215,28 @@ else
     X509Certificate2 cert = Pkcs12CertificateLoader.LoadFromFile(resolvedCertPath, certPassword);
     isBuilder.AddSigningCredential(cert);
 }
+
+// Registered after AddAspNetIdentity, whose SecurityStampValidatorCallback.UpdatePrincipal carries the
+// IdentityServer session claims (idp, amr, auth_time and the rest) onto the refreshed principal. That
+// callback still runs first; the member session claims are then restored only if it left them out.
+builder.Services.Configure<SecurityStampValidatorOptions>(options =>
+{
+    Func<SecurityStampRefreshingPrincipalContext, Task>? identityServerRefresh = options.OnRefreshingPrincipal;
+    options.OnRefreshingPrincipal = async context =>
+    {
+        if (identityServerRefresh != null)
+            await identityServerRefresh(context);
+
+        if (context.NewPrincipal?.Identity is not ClaimsIdentity identity)
+            return;
+        foreach (string claimType in new[] { "member_remember", MemberClient.SessionVersionClaim })
+        {
+            if (!identity.HasClaim(c => c.Type == claimType)
+                && context.CurrentPrincipal?.FindFirst(claimType) is { } claim)
+                identity.AddClaim(new Claim(claim.Type, claim.Value, claim.ValueType, claim.Issuer, claim.OriginalIssuer));
+        }
+    };
+});
 
 builder.Services.AddHealthChecks()
     .AddDbContextCheck<ConfigurationDbContext>("ConfigurationDb")

@@ -208,6 +208,36 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
 
     [Fact]
     [Trait("AC", "AC-3")]
+    public async Task SecurityStampRefreshKeepsMemberAndIdentityServerSessionClaims()
+    {
+        SecurityStampValidatorOptions options =
+            _app.Services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
+        Assert.NotNull(options.OnRefreshingPrincipal);
+
+        string sessionVersion = Guid.NewGuid().ToString("N");
+        var current = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("sub", "member-subject"),
+            new Claim("idp", "local"),
+            new Claim("amr", "pwd"),
+            new Claim("auth_time", "1765000000"),
+            new Claim("member_remember", "yes"),
+            new Claim(MemberClient.SessionVersionClaim, sessionVersion)
+        ], "Identity.Application"));
+        // What the Identity claims factory rebuilds from the user row: none of the session claims.
+        var refreshed = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "member-subject")], "Identity.Application"));
+        var context = new SecurityStampRefreshingPrincipalContext { CurrentPrincipal = current, NewPrincipal = refreshed };
+
+        await options.OnRefreshingPrincipal(context);
+
+        foreach (string type in new[] { "sub", "idp", "amr", "auth_time", "member_remember" })
+            Assert.Single(context.NewPrincipal!.FindAll(type));
+        Assert.Equal(sessionVersion, context.NewPrincipal!.FindFirst(MemberClient.SessionVersionClaim)?.Value);
+        Assert.Single(context.NewPrincipal.FindAll(MemberClient.SessionVersionClaim));
+    }
+
+    [Fact]
+    [Trait("AC", "AC-3")]
     public async Task PreRotationAuthorizationCodeCannotRedeemTokensAfterSessionRotation()
     {
         ApplicationUser ada = await CreateConfirmedMemberAsync(NewEmail("code-race"), "RaceAda");
