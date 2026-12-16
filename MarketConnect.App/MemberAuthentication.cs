@@ -145,6 +145,7 @@ public static class MemberAuthentication
                     context.Properties.RedirectUri = "/";
                 return Task.CompletedTask;
             };
+            options.Events.OnTicketReceived = JoinReturn.OnTicketReceived;
             options.Events.OnRedirectToIdentityProviderForSignOut = context =>
             {
                 if (context.Properties.Items.Remove("member_logout_hint", out var hint))
@@ -164,6 +165,7 @@ public static class MemberAuthentication
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<MemberTickets>();
+        builder.Services.AddSingleton<JoinReturn>();
         builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
             .Configure<MemberTickets>((options, store) => options.SessionStore = store);
         builder.Services.AddRazorPages(options => options.Conventions.AuthorizeFolder("/"));

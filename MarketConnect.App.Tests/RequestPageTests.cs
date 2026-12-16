@@ -23,7 +23,14 @@ using Microsoft.Extensions.Options;
 
 namespace MarketConnect.App.Tests;
 
-// One database and one host for the class. Each test seeds its own Members and listing.
+// One database and one host, shared by the request page and join page tests, so the suite starts no more
+// SQL Server containers than before. Each test seeds its own Members and listing.
+[CollectionDefinition(Name)]
+public sealed class RequestSiteCollection : ICollectionFixture<RequestSite>
+{
+    public const string Name = "Request site";
+}
+
 public sealed class RequestSite : IAsyncLifetime
 {
     public const string SubjectHeader = "X-Request-Test-Subject";
@@ -60,6 +67,8 @@ public sealed class RequestSite : IAsyncLifetime
         });
     }
 
+    public IServiceProvider Services => factory!.Services;
+
     public HttpClient Client(string? subject)
     {
         var client = factory!.CreateClient(new WebApplicationFactoryClientOptions
@@ -94,8 +103,8 @@ public sealed class RequestTestAuthentication(IOptionsMonitor<AuthenticationSche
     }
 }
 
-[Trait("Story", "US-0061")]
-public sealed partial class RequestPageTests(RequestSite site) : IClassFixture<RequestSite>
+[Collection(RequestSiteCollection.Name), Trait("Story", "US-0061")]
+public sealed partial class RequestPageTests(RequestSite site)
 {
     private static readonly Locality Maynooth = Localities.Find("Maynooth")!;
 

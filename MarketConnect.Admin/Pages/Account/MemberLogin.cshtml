@@ -22,3 +22,4 @@
 {
     <a asp-page="Register">Create an account</a>
 }
+<p><a href="@((Configuration["Clients:MemberUri"] ?? "https://localhost:5010").TrimEnd('/'))/Join?handler=Cancel">Back to browsing</a></p>

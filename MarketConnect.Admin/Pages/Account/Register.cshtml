@@ -1,5 +1,6 @@
 @page
 @model MarketConnect.Admin.Pages.Account.RegisterModel
+@inject IConfiguration Configuration
 @{
     ViewData["Title"] = Model.RegistrationEnabled ? "Development registration" : "Registration preview";
 }
@@ -86,6 +87,7 @@ else if (Model.PreviewValidated)
     </div>
     <button type="submit" class="btn-primary auth-submit-btn">@(Model.RegistrationEnabled ? "Register" : "Check registration details")</button>
 </form>
+<p><a href="@((Configuration["Clients:MemberUri"] ?? "https://localhost:5010").TrimEnd('/'))/Join?handler=Cancel">Back to browsing</a></p>
 
 @section Scripts {
     <script src="~/js/registration-preview.js" asp-append-version="true"></script>

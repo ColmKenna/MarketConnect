@@ -1,0 +1,21 @@
+@page
+@model MarketConnect.App.Pages.JoinModel
+@{ ViewData["Title"] = Model.Title != null ? $"Request {Model.Title}" : "Listing unavailable"; }
+@if (Model.ListingId is { } listing)
+{
+    <h1>Request “@Model.Title”</h1>
+    <p>You need a MarketConnect account to request this listing.</p>
+    <p>An account lets you request listings, receive Activity alerts and see Member distance and verification details.</p>
+    <p>After you confirm your email and sign in, you'll come back to this listing's request form.</p>
+    <p>
+        <a class="action" asp-page-handler="Register" asp-route-listing="@listing" asp-route-back="@Model.NotNow">Create an account</a>
+        <a asp-page-handler="SignIn" asp-route-listing="@listing" asp-route-back="@Model.NotNow">Sign in</a>
+        <a href="@Model.NotNow">Not now</a>
+    </p>
+}
+else
+{
+    <h1>Listing unavailable</h1>
+    <p role="status">This listing is no longer available.</p>
+    <a href="@Model.NotNow">Back to browsing</a>
+}

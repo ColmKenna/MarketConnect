@@ -5,6 +5,11 @@
 @if (Model.Result is { } result)
 {
     <partial name="_Offer" model="result" />
+    @if (result.Viewer == null)
+    {
+        <p><a class="action" asp-page="/Join" asp-route-listing="@result.Offer.Id"
+              asp-route-back="@(Url.IsLocalUrl(Model.Back) ? Model.Back : HttpContext.Request.Path + HttpContext.Request.QueryString)">Request this listing</a></p>
+    }
     @if (result.Viewer != null && result.Viewer.Id != result.Offer.OwnerId)
     {
         <p><a class="action" asp-page="/Listings/Request" asp-route-id="@result.Offer.Id">Request this listing</a></p>
