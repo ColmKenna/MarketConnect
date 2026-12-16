@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MarketConnect.App.Pages.Listings;
+using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -228,5 +229,79 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Equal(7, options.CaseRetentionYears);
         Assert.Equal(7, options.SuspensionRetentionYears);
         Assert.False(string.IsNullOrWhiteSpace(options.SupportContactUrl));
+    }
+
+    [Fact, Trait("AC", "AC-12"), Trait("AC", "AC-8")]
+    public async Task ModeratorGrantLifecycleIsolationClaimReleaseAndAuditRollback()
+    {
+        await using var db = database.Open();
+        var modFlow = new ModerationWorkflow(db, clock);
+        var verifyFlow = new VerificationWorkflow(db, clock);
+
+        string staffId = $"mod-{Guid.NewGuid():N}";
+        string reviewerId = $"rev-{Guid.NewGuid():N}";
+        string adminId = $"sysadmin-{Guid.NewGuid():N}";
+
+        // Default: nobody has Moderator grant.
+        Assert.False(await modFlow.IsModeratorAsync(adminId));
+        Assert.False(await modFlow.IsModeratorAsync(staffId));
+        Assert.False(await modFlow.IsModeratorAsync("  "));
+
+        // Granting Verification Reviewer does NOT grant Moderator.
+        Assert.True(await verifyFlow.Permission(adminId, reviewerId, true));
+        Assert.False(await modFlow.IsModeratorAsync(reviewerId));
+
+        // Self-assignment is denied and audited.
+        Assert.False(await modFlow.PermissionAsync(adminId, adminId, true));
+        Assert.True(await db.ModerationAudits.AnyAsync(x => x.Actor == adminId && x.Action == "Denied self assignment"));
+
+        // Granting Moderator does NOT grant Verification Reviewer.
+        Assert.True(await modFlow.PermissionAsync(adminId, staffId, true));
+        Assert.True(await modFlow.IsModeratorAsync(staffId));
+        Assert.Null(await verifyFlow.Queue(staffId, issuer));
+        Assert.True(await db.ModerationAudits.AnyAsync(x => x.Actor == adminId && x.Action == "Grant Moderator" && x.Detail == staffId));
+
+        // Revoking Moderator removes the grant, releases any active ModerationCase claims held by staffId, and audits.
+        var owner = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "claimed-owner", ProfileName = "Owner" };
+        db.Profiles.Add(owner);
+        var now = clock.GetUtcNow();
+        var claimedCase = new ModerationCase
+        {
+            SubjectKind = ReportSubjectKind.Listing,
+            SubjectId = Guid.NewGuid(),
+            SubjectOwnerId = owner.Id,
+            State = ModerationCaseState.Open,
+            CreatedAt = now,
+            UpdatedAt = now,
+            ClaimedBy = staffId,
+            ClaimToken = Guid.NewGuid(),
+            ClaimUntil = now.AddMinutes(15)
+        };
+        db.ModerationCases.Add(claimedCase);
+        await db.SaveChangesAsync();
+
+        Assert.True(await modFlow.PermissionAsync(adminId, staffId, false));
+        Assert.False(await modFlow.IsModeratorAsync(staffId));
+        var released = await db.ModerationCases.AsNoTracking().SingleAsync(x => x.Id == claimedCase.Id);
+        Assert.Null(released.ClaimedBy);
+        Assert.Null(released.ClaimToken);
+        Assert.Null(released.ClaimUntil);
+        Assert.True(await db.ModerationAudits.AnyAsync(x => x.Actor == adminId && x.Action == "Revoke Moderator" && x.Detail == staffId));
+
+        // Durable audit rollback: failure writing ModerationAudits rolls back grant insertion.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER FailModerationAudit ON ModerationAudits AFTER INSERT AS
+            THROW 51000, 'Simulated moderation audit failure', 1;
+            """);
+        try
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(() => modFlow.PermissionAsync(adminId, staffId, true));
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailModerationAudit");
+        }
+
+        Assert.False(await modFlow.IsModeratorAsync(staffId));
     }
 }

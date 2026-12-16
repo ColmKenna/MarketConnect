@@ -23,6 +23,7 @@ public class PageModelAuditCoverageTests
     private static readonly HashSet<(string TypeFullName, string Handler)> ExpectedMutatingHandlers = new()
     {
         ("MarketConnect.Admin.Pages.Admin.ReviewersModel", "OnPostAsync"),
+        ("MarketConnect.Admin.Pages.Admin.ModeratorsModel", "OnPostAsync"),
         ("MarketConnect.Admin.Pages.Admin.Users.IndexModel", "OnPostUnlockAsync"),
         ("MarketConnect.Admin.Pages.Admin.Users.DetailsModel", "OnPostUnlockAsync"),
         ("MarketConnect.Admin.Pages.Admin.Users.DetailsModel", "OnPostAddRoleAsync"),

@@ -30,9 +30,11 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RegistrationService>();
 builder.Services.AddScoped<MemberAccess>();
 builder.Services.AddScoped<ReviewerAdministration>();
+builder.Services.AddScoped<ModeratorAdministration>();
 builder.Services.AddDbContext<MarketConnect.Data.MarketConnectDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("MarketConnectDb")));
 builder.Services.AddScoped<MarketConnect.Data.VerificationWorkflow>();
+builder.Services.AddScoped<MarketConnect.Data.ModerationWorkflow>();
 builder.Services.AddSingleton<SharingSchemaGate>();
 builder.Services.AddScoped<RegistrationMailDelivery>();
 builder.Services.AddSingleton<IRegistrationMailSender, LocalRegistrationMailSender>();

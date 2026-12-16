@@ -1,0 +1,11 @@
+@page
+@model MarketConnect.Admin.Pages.Admin.ModeratorsModel
+@{ ViewData["Title"] = "Moderators"; }
+<h1>Moderators</h1>
+<p>Grant access only to staff authorised to triage and resolve community moderation reports.</p>
+@if (Model.Status != null) { <p role="status">@Model.Status</p> }
+<form method="post">
+    <label>Staff username <input required name="staff" /></label>
+    <button name="grant" value="true">Grant moderator access</button>
+    <button name="grant" value="false">Revoke moderator access</button>
+</form>
