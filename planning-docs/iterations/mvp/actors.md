@@ -1,6 +1,6 @@
 # MVP actors
 
-This register covers [joining](01-join/story.md), [account recovery and deletion](02-account/story.md), [discovery](03-discover/story.md), [verification](04-verify/story.md) , [moderation](05-moderate/story.md) and [requests](06-request/story.md).
+This register covers [joining](01-join/story.md), [account recovery and deletion](02-account/story.md), [discovery](03-discover/story.md), [verification](04-verify/story.md) , [moderation](05-moderate/story.md), [requests](06-request/story.md) and [exchanges](07-agree/story.md).
 
 ## visitor — Visitor
 
@@ -27,6 +27,8 @@ In [US-0060](05-moderate/story.md), active Members can report other Members' lis
 
 In [US-0061](06-request/story.md), an active Member requests other Members' listings as Seeker and reviews or declines requests on their own listings as Sharer. Only the two parties can see a request. Suspended Members cannot request, and their open requests close.
 
+In [US-0062](07-agree/story.md), a Sharer accepts a request to open a private exchange with the Seeker. Only the two parties can see or act on an exchange. Either party can message, propose terms, accept or decline the other's proposal, abandon before agreement or cancel with a reason after it. Suspended Members cannot act, and their active exchanges close.
+
 ## verification-reviewer — Verification Reviewer
 
 **Status** Active · **Kind** Assignable · **Acts in** sharing, identity-access · **Story** [US-0059](04-verify/story.md)
@@ -38,6 +40,8 @@ In [US-0061](06-request/story.md), an active Member requests other Members' list
 **Status** Active · **Kind** Assignable · **Acts in** sharing, identity-access · **Story** [US-0060](05-moderate/story.md)
 
 **Recognised by** A current staff session and an explicit `Moderator` grant (`ModeratorGrant`), separate from `SysAdmin` and `Verification Reviewer`. Excluded from cases where they are the reporter or reported Member, and requires a current 15-minute claim to investigate and resolve a case. **Evidence** [US-043](../00-mvp.md#us-043), [US-044](../00-mvp.md#us-044) and approved M5 AC-3–7, AC-12. Proposed for implementation.
+
+In [US-0062](07-agree/story.md), a Moderator with a current claim on a conversation report, who is not a party, sees the conversation only after explicitly opening it. The opening and every later view are permanently recorded in `ModerationAudit`.
 
 ## staff-administrator — Authorised staff administrator
 

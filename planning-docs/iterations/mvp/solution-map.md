@@ -1,10 +1,30 @@
 ---
 generated_by: aspire-story-planner
 map_version: 1
-updated: 2026-12-16T15:30
+updated: 2026-12-16T18:00
 ---
 
 # Solution map
+
+## M7 planning supplement
+
+**Scanned at:** 86a7f8b · 2026-12-16
+**Watch:** MarketConnect.Domain/ListingRequest.cs, MarketConnect.Domain/Moderation.cs, MarketConnect.Data/RequestWorkflow.cs, MarketConnect.Data/RequestSuspensionNotifier.cs, MarketConnect.Data/ModerationWorkflow.cs, MarketConnect.App/Discovery.cs, MarketConnect.App/RequestClock.cs, MarketConnect.App/Pages/Requests/, MarketConnect.App/Pages/Report.cshtml.cs, MarketConnect.Admin/Program.cs, MarketConnect.Admin/Pages/Moderation/
+**Coverage:** Partial review of the merged M6 request workflow and pages, moderation reporting, the suspension notifier and the account-deletion state. No runtime or live database inspection.
+
+- **M6:** `US-0061` is merged on local `main` at `86a7f8b`.
+  - Migration `20261216155153_ListingRequests`.
+  - `RequestState.Accepted = 4` is reserved for M7.
+  - `RequestWorkflow` is the `Atomic` and `UPDLOCK` workflow precedent, with `RequestActionOutcome` results and version tokens.
+  - `ActivityTarget` values run 0–7 (`Request = 7`).
+  - `Requests/Details.cshtml` uses a confirm-by-link (`confirmDecline`) pattern rather than modals.
+- **Suspension:** `MarketConnect.Admin/Program.cs:36` registers `RequestSuspensionNotifier` as the only `ICounterpartySuspensionNotifier`. `RequestClock` is the one-minute sweep hosted in `MarketConnect.App/Program.cs:14`.
+- **Moderation:**
+  - `ReportSubjectKind.Conversation = 2` exists, but `Report.cshtml.cs` `TryParseKind` and `ModerationWorkflow.SubmitReportAsync` accept only Listing and Profile.
+  - `LockEscalationAsync` requires a Profile case.
+  - `ModerationAudit` has no retention purge, and no page reads it.
+- **Account deletion:** M2 (`US-0057`) has a plan with T-3 to T-5 not started, so the member app has no deletion code yet. The member app also has no listing deletion.
+- **Tests:** `ProfileDatabase` SQL fixture, `RequestSiteCollection` shared page-test host, `RequestTests`, `RequestPageTests`, `RequestClockTests`, `MarketConnect.Admin.Tests/Moderation/SuspensionNotifierRegistrationTests.cs`, and `request.e2e.cjs`.
 
 ## M6 planning supplement
 

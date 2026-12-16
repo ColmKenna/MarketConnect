@@ -103,4 +103,5 @@ Local planning IDs group existing checklist entries without adding to the roadma
 | US-0059 | [Verify a Member and notify them](04-verify/story.md) · [Plan](04-verify/implementation-plan.md) · [Evidence](04-verify/traceability.md) | member | In progress | sharing | 2026-12-16 |
 | US-0060 | [Report a problem and resolve it](05-moderate/story.md) · [Plan](05-moderate/implementation-plan.md) · [Evidence](05-moderate/traceability.md) | member | Planned | sharing | 2026-12-16 |
 | US-0061 | [Request a listing and manage expiry](06-request/story.md) · [Plan](06-request/implementation-plan.md) · [Evidence](06-request/traceability.md) | member | Planned | sharing | 2026-12-16 |
+| US-0062 | [Accept, negotiate or cancel an exchange](07-agree/story.md) · [Plan](07-agree/implementation-plan.md) · [Evidence](07-agree/traceability.md) | member | Planned | sharing | 2026-12-16 |
 <!-- aspire-story-planner:index:end -->

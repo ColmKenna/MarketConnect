@@ -4,6 +4,8 @@
 
 **Two Members can agree terms privately or end the arrangement before handover.**
 
+[US-0062 · UX and scenarios](07-agree/story.md) · [Implementation plan](07-agree/implementation-plan.md) · [Traceability](07-agree/traceability.md)
+
 ## Starting point
 
 Requires M6 requests. Open the conversation only when the Sharer accepts. Connect the existing moderation, deletion and suspension rules to the new exchange immediately.

@@ -27,3 +27,11 @@ Sharing owns listings and discovery. Each listing keeps its own pickup locality.
 **M5 extension** · [US-0060](05-moderate/story.md) adds listing and profile reporting, grouped moderation cases with 15-minute Moderator claims and severity ordering, permanent vs. soft listing removal (with edit-and-resubmit), formal warnings, `SysAdmin` suspension/reinstatement (restricted `/Suspended` view and `SuspensionHidden` listing visibility), configurable seven-year case and suspension retention, and generalized Activity alert navigation.
 
 **M6 extension** · [US-0061](06-request/story.md) adds listing requests (Open, Declined, Expired, Closed, with Accepted reserved for M7), Seeker-set expiry windows with a 24-hour nudge and seven-day extension, condition-driven pinned Activity alerts, material-change alerts, and closure of requests when a listing becomes unavailable or a party is suspended (implementing the M5 counterparty hook). *Closed* request is distinct from a closed moderation case, and request expiry is distinct from produce spoil-by expiry.
+
+**M7 extension** · [US-0062](07-agree/story.md) adds **exchanges**:
+- An exchange opens when a Sharer accepts a request. Its states are Negotiating, Agreed, Abandoned, Cancelled and Closed, and M8 adds the handover states.
+- A **hold** is one active exchange per listing. It hides the listing from discovery and new requests while leaving other open requests open. A hold is distinct from `Paused` and from `WhereCurrent` visibility.
+- Exchanges carry structured **terms** (handover date, return-by date, quantity, what is given in return). At most one proposal is pending at a time, and a change to agreed terms takes effect only when accepted.
+- Exchanges have a private **conversation**. A party abandons before agreement, or cancels with a reason after it. Suspension or listing removal closes the exchange through the M5 counterparty hook.
+- Sharing supplies active exchanges to Identity & Access as account-deletion blockers. Moderators read a reported conversation only after an explicit, audited open.
+- *Cancelled* exchange (a party's decision after agreement) is distinct from *Closed* exchange (suspension or removal) and from a closed request.

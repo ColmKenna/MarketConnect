@@ -1,0 +1,49 @@
+# US-0062 — Exchange traceability
+
+[Story](story.md) revision 2 · [Plan](implementation-plan.md) revision 2 · **Planned** · 16 December 2026
+
+Generated snapshot at planning time. Inspected local `main` at `86a7f8b`. Only `planning-docs/iterations/mvp/02-account*` was dirty. The remote default branch wasn't fetched. This snapshot comes from the plan only. No tests or git evidence for this story exist yet, and tests were not run.
+
+## Task evidence
+
+| Task | Deliverable | Dependencies | Implementation commit or PR | Merge evidence | State |
+|---|---|---|---|---|---|
+| T-1 | Exchange schema, accept, hold, `/Exchanges` read views | M6 | Increments 1–2 and the held details page on `feature/us-0062-agree` (commits to be recorded at Sync). `ExchangeTests` (10 tests, 18 cases) and `ExchangePageTests` (4 tests, 7 cases) pass. Increment 3 (Accept UI, exchange pages, Activity, nav) not started | Not merged | In progress |
+| T-2 | Conversation, proposals, agreed terms and changes | T-1 | None recorded | No evidence | Not started |
+| T-3 | Abandon, cancel with reason, review rule | T-2 | None recorded | No evidence | Not started |
+| T-4 | Closure on suspension or listing removal, composite notifier, clock | T-3 | None recorded | No evidence | Not started |
+| T-5 | Conversation reports and audited Moderator access | T-2 (link after T-3) | None recorded | No evidence | Not started |
+| T-6 | Active exchanges as deletion blockers | T-3 | None recorded | No evidence | Not started |
+| T-7 | `agree.e2e.cjs` demonstrations | T-1 to T-5 | None recorded | No evidence | Not started |
+
+## Criteria
+
+| Criterion | Source | Tasks | Planned verification | Status |
+|---|---|---|---|---|
+| AC-1 | US-014 AC2 | T-1, T-7 | M7-1, M7-2, M7-15 | Not started |
+| AC-2 | US-015 AC1 | T-1, T-2, T-7 | M7-2, M7-4, M7-5, M7-15 | Not started |
+| AC-3 | US-015 AC2 | T-2, T-7 | M7-4, M7-5, M7-15 | Not started |
+| AC-4 | US-015 AC3 | T-2, T-7 | M7-4, M7-5, M7-15 | Not started |
+| AC-5 | US-015 AC4 | T-3, T-7 | M7-7, M7-9, M7-15 | Not started |
+| AC-6 | US-021 AC1 | T-3, T-7 | M7-7, M7-9, M7-15 | Not started |
+| AC-7 | US-021 AC2, US-019 AC2 | T-3, T-7 | M7-7, M7-8, M7-9, M7-15. Recheck in M8 | Not started |
+| AC-8 | US-009 AC2 | T-6 | M7-14. End-to-end manual check after M2 T-5 | Not started. Blocked end to end on M2 |
+| AC-9 | US-043 AC2 | T-5, T-7 | M7-12, M7-13, M7-15 | Not started |
+| AC-10 | Hold safeguard | T-1, T-3, T-7 | M7-1, M7-2, M7-7, M7-15 | Not started |
+| AC-11 | Access and concurrency | T-1, T-2, T-3 | M7-1, M7-2, M7-4, M7-7 | Not started |
+| AC-12 | Suspension and removal | T-4, T-7 | M7-10, M7-11, M7-15 | Not started |
+| AC-13 | Storage failure | T-1 to T-4 | M7-3, M7-6, M7-9, M7-10 | Not started |
+
+## Verification
+
+Not run. Planning only.
+
+## Drift
+
+None yet.
+
+## Follow-up checks
+
+1. AC-8 end to end once M2 `US-0057` T-5 ships the deletion page.
+2. M8: cancel after one handover confirmation, refuse after both (`US-021 AC3`), and the review rule against the real review form.
+3. M2 erasure: former-member attribution on exchange pages and conversations (`US-009 AC3`).
