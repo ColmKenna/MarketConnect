@@ -12,6 +12,10 @@
     <article>
         <h2>@offer.Title</h2>
         <p>@offer.Kind · @offer.Status(Model.Today) · @MarketConnect.App.Localities.Get(offer.PickupId)?.Name</p>
+        @if (Model.HeldIds.Contains(offer.Id))
+        {
+            <p><strong>Held for an exchange</strong> · <a asp-page="/Exchanges/Index">Exchanges</a></p>
+        }
         @if (Model.OpenRequests.TryGetValue(offer.Id, out var open))
         {
             <p><a asp-page="/Requests/Index">@open open request@(open == 1 ? "" : "s")</a></p>

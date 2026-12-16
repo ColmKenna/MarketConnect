@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages.Requests;
 
-public enum RequestAction { Decline, KeepOpen }
+public enum RequestAction { Decline, KeepOpen, Accept }
 
 public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow requests, ILogger<DetailsModel> logger)
     : PageModel
@@ -18,12 +18,16 @@ public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow reque
     public RequestAction? FailedAction { get; private set; }
     public bool SaveFailed => FailedAction != null;
     [BindProperty(SupportsGet = true)] public bool ConfirmDecline { get; set; }
+    [BindProperty(SupportsGet = true)] public bool ConfirmAccept { get; set; }
     // The request version the party acted on. After a failed save it stays the one they submitted.
     [BindProperty] public Guid Version { get; set; }
 
     public DateTimeOffset Now { get; } = requests.Now;
     public bool IsOpen => Summary is { State: RequestState.Open } open && open.ExpiresAt > Now;
     public bool CanDecline => IsSharer && IsOpen;
+    // Another request's exchange holds the listing, so this one waits.
+    public bool OnHold => IsOpen && Summary!.HeldByAnother;
+    public bool CanAccept => IsSharer && IsOpen && !Summary!.HeldByAnother;
     public bool CanKeepOpen => !IsSharer && Summary is { State: RequestState.Open } open
         && RequestRules.InKeepOpenWindow(open.ExpiresAt, Now);
 
@@ -34,23 +38,29 @@ public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow reque
         if (!await LoadAsync(member, id, ct)) return NotFound();
         Version = Summary!.Version;
         ConfirmDecline &= CanDecline;
+        ConfirmAccept &= CanAccept;
         return Page();
     }
 
     public Task<IActionResult> OnPostDeclineAsync(Guid id, CancellationToken ct) =>
-        ActAsync(id, RequestAction.Decline, member => requests.DeclineAsync(member, id, Version, ct), ct);
+        ActAsync(id, RequestAction.Decline,
+            async member => new RequestActionResult(await requests.DeclineAsync(member, id, Version, ct)), ct);
 
     public Task<IActionResult> OnPostKeepOpenAsync(Guid id, CancellationToken ct) =>
-        ActAsync(id, RequestAction.KeepOpen, member => requests.KeepOpenAsync(member, id, Version, ct), ct);
+        ActAsync(id, RequestAction.KeepOpen,
+            async member => new RequestActionResult(await requests.KeepOpenAsync(member, id, Version, ct)), ct);
+
+    public Task<IActionResult> OnPostAcceptAsync(Guid id, CancellationToken ct) =>
+        ActAsync(id, RequestAction.Accept, member => requests.AcceptAsync(member, id, Version, ct), ct);
 
     private async Task<IActionResult> ActAsync(Guid id, RequestAction action,
-        Func<Guid, Task<RequestActionOutcome>> act, CancellationToken ct)
+        Func<Guid, Task<RequestActionResult>> act, CancellationToken ct)
     {
         if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
-        RequestActionOutcome outcome;
+        RequestActionResult result;
         try
         {
-            outcome = await act(member.Id);
+            result = await act(member.Id);
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {
@@ -59,11 +69,18 @@ public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow reque
             catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Summary = null; }
             FailedAction = action;
             ConfirmDecline = action == RequestAction.Decline;
+            ConfirmAccept = action == RequestAction.Accept;
             Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return Page();
         }
 
+        var outcome = result.Outcome;
         if (outcome == RequestActionOutcome.NotFound) return NotFound();
+        if (result.ExchangeId is { } exchangeId)
+        {
+            TempData["Notice"] = "Request accepted. Agree the terms in your exchange.";
+            return RedirectToPage("/Exchanges/Details", new { id = exchangeId });
+        }
         if (outcome == RequestActionOutcome.Done && action == RequestAction.KeepOpen)
         {
             // The save has committed, so a failed read only loses the date from the confirmation.
@@ -74,10 +91,12 @@ public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow reque
         TempData["Notice"] = (outcome, action) switch
         {
             (RequestActionOutcome.Done, _) => "Request declined.",
+            (RequestActionOutcome.Held, _) => "This listing is held for another exchange. You can accept this request once that exchange ends.",
             (RequestActionOutcome.Expired, _) => "This request has already expired.",
             (RequestActionOutcome.NoLongerActive, _) => "This request is no longer active.",
             (RequestActionOutcome.TooEarly, _) => "You can keep a request open once it has 24 hours or less left.",
             (_, RequestAction.Decline) => "This request changed. Check it before declining.",
+            (_, RequestAction.Accept) => "This request changed. Check it before accepting.",
             _ => "This request changed. Check it and try again."
         };
         return RedirectToPage("/Requests/Details", new { id });

@@ -14,6 +14,16 @@
 <h1>Request for @request.ListingTitle</h1>
 @if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
 <p><strong>@RequestDisplay.State(request.State, request.ExpiresAt, Model.Now)</strong></p>
+@if (request.ExchangeId is { } exchangeId)
+{
+    <p><a asp-page="/Exchanges/Details" asp-route-id="@exchangeId">Go to the exchange</a></p>
+}
+@if (Model.OnHold)
+{
+    <p role="status">@(Model.IsSharer
+        ? $"{request.ListingTitle} is held for another exchange. You can accept this request if that exchange ends."
+        : "On hold: the Sharer is arranging this listing with someone else.")</p>
+}
 @if (Model.Seeker is { } seeker)
 {
     <h2>Requested by</h2>
@@ -53,6 +63,28 @@
             <button type="submit">@(Model.SaveFailed ? "Try again" : "Keep open")</button>
         </form>
     </section>
+}
+@if (Model.CanAccept || Model.FailedAction == RequestAction.Accept)
+{
+    if (Model.ConfirmAccept)
+    {
+        <section id="accept" aria-labelledby="accept-heading">
+            <h2 id="accept-heading">Accept this request?</h2>
+            <p>You and @request.SeekerName can then agree the terms. @request.ListingTitle is held for this exchange,
+                so no one else can request it until the exchange ends. Other open requests stay open.</p>
+            @if (Model.FailedAction == RequestAction.Accept) { <p role="alert">We couldn't save that. Try again.</p> }
+            <form method="post" asp-page-handler="Accept" asp-route-id="@request.Id">
+                <input type="hidden" asp-for="Version" />
+                <button type="submit">@(Model.SaveFailed ? "Try again" : "Accept request")</button>
+            </form>
+            <p><a asp-page="/Requests/Details" asp-route-id="@request.Id">Cancel</a></p>
+        </section>
+    }
+    else
+    {
+        <p><a asp-page="/Requests/Details" asp-route-id="@request.Id" asp-route-confirmAccept="true"
+              asp-fragment="accept">Accept this request</a></p>
+    }
 }
 @if (Model.CanDecline || Model.FailedAction == RequestAction.Decline)
 {

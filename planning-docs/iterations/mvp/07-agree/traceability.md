@@ -8,7 +8,7 @@ Generated snapshot at planning time. Inspected local `main` at `86a7f8b`. Only `
 
 | Task | Deliverable | Dependencies | Implementation commit or PR | Merge evidence | State |
 |---|---|---|---|---|---|
-| T-1 | Exchange schema, accept, hold, `/Exchanges` read views | M6 | Increments 1–2 and the held details page on `feature/us-0062-agree` (commits to be recorded at Sync). `ExchangeTests` (10 tests, 18 cases) and `ExchangePageTests` (4 tests, 7 cases) pass. Increment 3 (Accept UI, exchange pages, Activity, nav) not started | Not merged | In progress |
+| T-1 | Exchange schema, accept, hold, `/Exchanges` read views | M6 | Commits 4b9df6e and 20d95cd, then increment 3 (the Accept confirm step, on-hold notes, `/Exchanges` list and read-only exchange page, the Activity `Exchange` target, the nav link, the held status on My listings) on `feature/us-0062-agree`. `ExchangeTests` (10 tests, 18 cases) and `ExchangePageTests` (13 tests, 16 cases) pass, covering M7-1 to M7-3. Messages and terms on the exchange page arrive with T-2 | Not merged | In progress |
 | T-2 | Conversation, proposals, agreed terms and changes | T-1 | None recorded | No evidence | Not started |
 | T-3 | Abandon, cancel with reason, review rule | T-2 | None recorded | No evidence | Not started |
 | T-4 | Closure on suspension or listing removal, composite notifier, clock | T-3 | None recorded | No evidence | Not started |

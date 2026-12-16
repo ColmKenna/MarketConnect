@@ -36,13 +36,17 @@ public sealed record RequestSummary
     // Public trust signals and the residence used only for an approximate Member distance.
     public required Trust SeekerTrust { get; init; }
     public int? SeekerResidence { get; init; }
+    // The exchange this request opened, once accepted.
+    public Guid? ExchangeId { get; init; }
+    // Whether another request's active exchange holds the listing, so this one can't be accepted yet.
+    public bool HeldByAnother { get; init; }
 }
 
 // The result of an action on an existing request. NotFound covers anyone who may not take the action.
 public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive, TooEarly, Held }
 
-// The result of accepting a request. ExchangeId is set only when the exchange opened.
-public sealed record AcceptResult(RequestActionOutcome Outcome, Guid? ExchangeId = null);
+// The result of an action on a request. ExchangeId is set only when an acceptance opened an exchange.
+public sealed record RequestActionResult(RequestActionOutcome Outcome, Guid? ExchangeId = null);
 
 public sealed record RequestLists(IReadOnlyList<RequestSummary> Received, IReadOnlyList<RequestSummary> Sent);
 
@@ -177,20 +181,25 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
             .Where(r => r.SeekerId == seekerId && r.ListingId == listingId && r.State == RequestState.Open)
             .Select(r => (Guid?)r.Id).SingleOrDefaultAsync(ct);
 
-    private IQueryable<RequestSummary> Summaries() =>
-        from r in db.ListingRequests.AsNoTracking()
-        join l in db.Listings on r.ListingId equals l.Id
-        join seeker in db.Profiles on r.SeekerId equals seeker.Id
-        join sharer in db.Profiles on r.SharerId equals sharer.Id
-        select new RequestSummary
-        {
-            Id = r.Id, ListingId = r.ListingId, ListingTitle = l.Title, Kind = l.Kind,
-            SeekerId = r.SeekerId, SeekerName = seeker.ProfileName, SharerId = r.SharerId, SharerName = sharer.ProfileName,
-            Purpose = r.Purpose, From = r.From, Until = r.Until, WindowDays = r.WindowDays,
-            CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State, Version = r.Version,
-            SeekerTrust = new Trust(seeker.IdentityApproved, seeker.AddressApproved, seeker.PreviousAddress),
-            SeekerResidence = seeker.ResidentialLocalityId
-        };
+    private IQueryable<RequestSummary> Summaries()
+    {
+        var active = db.Exchanges.Where(ExchangeRules.IsActive);
+        return from r in db.ListingRequests.AsNoTracking()
+            join l in db.Listings on r.ListingId equals l.Id
+            join seeker in db.Profiles on r.SeekerId equals seeker.Id
+            join sharer in db.Profiles on r.SharerId equals sharer.Id
+            select new RequestSummary
+            {
+                Id = r.Id, ListingId = r.ListingId, ListingTitle = l.Title, Kind = l.Kind,
+                SeekerId = r.SeekerId, SeekerName = seeker.ProfileName, SharerId = r.SharerId, SharerName = sharer.ProfileName,
+                Purpose = r.Purpose, From = r.From, Until = r.Until, WindowDays = r.WindowDays,
+                CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State, Version = r.Version,
+                SeekerTrust = new Trust(seeker.IdentityApproved, seeker.AddressApproved, seeker.PreviousAddress),
+                SeekerResidence = seeker.ResidentialLocalityId,
+                ExchangeId = db.Exchanges.Where(e => e.RequestId == r.Id).Select(e => (Guid?)e.Id).FirstOrDefault(),
+                HeldByAnother = active.Any(e => e.ListingId == r.ListingId && e.RequestId != r.Id)
+            };
+    }
 
     // An open request whose expiry time has passed counts as expired before the clock records it.
     private RequestActionOutcome? Resolved(ListingRequest request) => request.State switch
@@ -235,16 +244,16 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
     // Only the Sharer may accept, and only the version they reviewed. Accepting opens a Negotiating exchange that holds
     // the listing. The listing and request rows are locked, so a second acceptance on the same listing sees the hold.
     // The filtered unique index on active exchanges is the backstop for anything that gets past the lock.
-    public async Task<AcceptResult> AcceptAsync(Guid sharerId, Guid requestId, Guid version, CancellationToken ct = default)
+    public async Task<RequestActionResult> AcceptAsync(Guid sharerId, Guid requestId, Guid version, CancellationToken ct = default)
     {
         try
         {
             return await Atomic(async () =>
             {
                 var request = await LockRequestAsync(requestId, ct);
-                if (request == null || request.SharerId != sharerId) return new AcceptResult(RequestActionOutcome.NotFound);
-                if (Resolved(request) is { } resolved) return new AcceptResult(resolved);
-                if (request.Version != version) return new AcceptResult(RequestActionOutcome.Changed);
+                if (request == null || request.SharerId != sharerId) return new RequestActionResult(RequestActionOutcome.NotFound);
+                if (Resolved(request) is { } resolved) return new RequestActionResult(resolved);
+                if (request.Version != version) return new RequestActionResult(RequestActionOutcome.Changed);
 
                 // A paused listing may still be accepted: the Sharer is answering a request made while it was available.
                 var listing = await db.Listings
@@ -255,9 +264,9 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                     .Where(p => p.Id == request.SeekerId || p.Id == request.SharerId)
                     .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
                 if (listing == null || parties.Count != 2 || parties.Any(p => p.Suspended))
-                    return new AcceptResult(RequestActionOutcome.NoLongerActive);
+                    return new RequestActionResult(RequestActionOutcome.NoLongerActive);
                 if (await db.Exchanges.Where(ExchangeRules.IsActive).AnyAsync(e => e.ListingId == request.ListingId, ct))
-                    return new AcceptResult(RequestActionOutcome.Held);
+                    return new RequestActionResult(RequestActionOutcome.Held);
 
                 request.State = RequestState.Accepted;
                 request.ResolvedAt = Now;
@@ -278,18 +287,18 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                     $"{sharerName} accepted your request for “{listing.Title}”", Now, seen: false));
                 db.Add(Alert(request.SharerId, ActivityTarget.Exchange, exchange.Id,
                     $"You accepted {seekerName}’s request for “{listing.Title}”", Now, seen: true));
-                return new AcceptResult(RequestActionOutcome.Done, exchange.Id);
+                return new RequestActionResult(RequestActionOutcome.Done, exchange.Id);
             });
         }
         catch (DbUpdateConcurrencyException)
         {
-            return new AcceptResult(RequestActionOutcome.Changed);
+            return new RequestActionResult(RequestActionOutcome.Changed);
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
         {
             // Another acceptance on the same listing committed first.
             db.ChangeTracker.Clear();
-            return new AcceptResult(RequestActionOutcome.Held);
+            return new RequestActionResult(RequestActionOutcome.Held);
         }
     }
 

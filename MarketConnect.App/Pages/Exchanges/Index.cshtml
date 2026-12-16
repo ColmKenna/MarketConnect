@@ -1,0 +1,14 @@
+@page
+@using MarketConnect.App
+@model MarketConnect.App.Pages.Exchanges.IndexModel
+@{ ViewData["Title"] = "Exchanges"; }
+<h1>Exchanges</h1>
+@if (Model.Exchanges.Count == 0) { <p>When you accept a request, or one of yours is accepted, the exchange appears here.</p> }
+@foreach (var exchange in Model.Exchanges)
+{
+    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
+    <article>
+        <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id">@exchange.ListingTitle · with @counterparty.Name</a>
+        <p>@ExchangeDisplay.State(exchange.State) · Opened @RequestDisplay.IrishTime(exchange.OpenedAt)</p>
+    </article>
+}

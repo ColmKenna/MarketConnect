@@ -1,0 +1,20 @@
+@page "{id:guid}"
+@using MarketConnect.App
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange;
+    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
+    ViewData["Title"] = $"Exchange for {exchange.ListingTitle}";
+}
+<a asp-page="/Exchanges/Index">All exchanges</a>
+<h1>Exchange for @exchange.ListingTitle</h1>
+@if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
+<p><strong>@ExchangeDisplay.State(exchange.State)</strong></p>
+<dl>
+    <dt>@(Model.IsSharer ? "With" : "Shared by")</dt>
+    <dd>@if (counterparty.IsFormerMember) { @counterparty.Name }
+        else { <a asp-page="/Profile" asp-route-id="@counterparty.Id">@counterparty.Name</a> }</dd>
+    <dt>Opened</dt>
+    <dd>@RequestDisplay.IrishTime(exchange.OpenedAt)</dd>
+</dl>
+<p><a asp-page="/Requests/Details" asp-route-id="@exchange.RequestId">View the request</a></p>
