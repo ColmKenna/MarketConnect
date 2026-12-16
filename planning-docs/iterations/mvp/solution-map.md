@@ -1,10 +1,23 @@
 ---
 generated_by: aspire-story-planner
 map_version: 1
-updated: 2026-12-16T10:56
+updated: 2026-12-16T15:30
 ---
 
 # Solution map
+
+## M6 planning supplement
+
+**Scanned at:** 60c05fe · 2026-12-16
+**Watch:** MarketConnect.App/Program.cs, MarketConnect.App/MemberAuthentication.cs, MarketConnect.App/Evidence.cs, MarketConnect.App/OfferEditor.cs, MarketConnect.App/Pages/, MarketConnect.Data/ListingVisibility.cs, MarketConnect.Data/ModerationWorkflow.Suspensions.cs, MarketConnect.Data/MarketConnectDbContext.cs, MarketConnect.Domain/Verification.cs, MarketConnect.Admin/Program.cs, MarketConnect.Admin/Pages/Account/, MarketConnect.App.Tests/
+**Coverage:** partial review of the member app pages, the OIDC events, the M5 suspension hook and the identity-host member sign-in and registration pages. No runtime or live database inspection.
+
+- M5 (`US-0060`) is merged on local `main` at `60c05fe`. Migration `20261216111939_ModerationFoundation`. `MarketConnect.Data/ListingVisibility.cs` `WhereCurrent(today)` is the shared visibility rule (expired, moderated, suspension-hidden, suspended owner). `MarketConnect.App/Program.cs` redirects suspended Members to `/Suspended` on every page except `/Logout`.
+- `ActivityTarget` (values 0–6) and `ActivityEntry.Target/TargetId/Summary` live in `MarketConnect.Domain/Verification.cs`. `MarketConnect.App/Pages/ActivityDetail.cshtml.cs` routes alerts by target. `ModerationWorkflow.Notify` (`MarketConnect.Data/ModerationWorkflow.cs`) is the alert-writing precedent.
+- `ICounterpartySuspensionNotifier` and `NoCounterparties` are in `MarketConnect.Data/ModerationWorkflow.Suspensions.cs`. They are registered in `MarketConnect.Admin/Program.cs`, and `SuspendMemberAsync` calls the notifier after commit.
+- `MarketConnect.App/Evidence.cs` `ReviewClock` is the one-minute `PeriodicTimer` and `TimeProvider` background precedent. `MarketConnect.App/OfferEditor.cs` has the contact-detail regex and `RequiresPreview`.
+- `MarketConnect.Admin/Pages/Account/MemberLogin.cshtml` links to Register without a return URL. `ConfirmEmail.cshtml` sends members to `Clients:MemberUri` home. `RegisterModel.RegistrationEnabled` is limited to Development or Testing. `MarketConnect.App/MemberAuthentication.cs` forces the redirect to `/` for non-GET challenges.
+- Tests: `MarketConnect.App.Tests/ActivityNavigationTests.cs` (WebApplicationFactory with test authentication), `SuspensionTests.cs`, `moderate.e2e.cjs`. `run-profile.cjs` starts SQL Server and Mailpit with registration enabled.
 
 ## M5 planning supplement
 

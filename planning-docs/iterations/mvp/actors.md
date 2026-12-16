@@ -1,12 +1,14 @@
 # MVP actors
 
-This register covers [joining](01-join/story.md), [account recovery and deletion](02-account/story.md), [discovery](03-discover/story.md), [verification](04-verify/story.md) and [moderation](05-moderate/story.md).
+This register covers [joining](01-join/story.md), [account recovery and deletion](02-account/story.md), [discovery](03-discover/story.md), [verification](04-verify/story.md) , [moderation](05-moderate/story.md) and [requests](06-request/story.md).
 
 ## visitor — Visitor
 
 **Status** Active · **Kind** Assignable · **Recognised by** No authenticated member session.
 **Evidence** [US-002](../00-mvp.md#us-002) and [US-051](../00-mvp.md#us-051).
 **Acts in** identity-access, sharing · **Stories** US-0056, [US-0057](02-account/story.md) (public reset request), [US-0058](03-discover/story.md) (anonymous discovery)
+
+In [US-0061](06-request/story.md), a Visitor who tries to request sees a join prompt and returns to the request form after sign-in or registration in the same browser. Visitors cannot submit requests.
 
 In [US-0059](04-verify/story.md), Visitors receive no verification data. In [US-0060](05-moderate/story.md), Visitors cannot submit reports and never see removed or suspension-hidden listings.
 
@@ -22,6 +24,8 @@ Recovery can start before email confirmation. Deletion requires a confirmed owne
 In [US-0059](04-verify/story.md), Members submit their own evidence and read their private history and Activity. Other Members see only approved types, dates and any previous-address qualification.
 
 In [US-0060](05-moderate/story.md), active Members can report other Members' listings or profiles and follow Activity alerts directly to the affected item. Suspended Members remain signed in on a restricted `/Suspended` account view showing their reason and support link, blocked from browsing, listing management and reporting.
+
+In [US-0061](06-request/story.md), an active Member requests other Members' listings as Seeker and reviews or declines requests on their own listings as Sharer. Only the two parties can see a request. Suspended Members cannot request, and their open requests close.
 
 ## verification-reviewer — Verification Reviewer
 
