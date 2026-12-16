@@ -38,6 +38,24 @@ Generated snapshot at planning time. Inspected local `main` at `86a7f8b`. Only `
 
 On 16 December 2026, on `feature/us-0062-agree`: `dotnet build MarketConnect.slnx` succeeded. `MarketConnect.App.Tests` passed 322 of 322. `MarketConnect.Admin.Tests` passed 1023 of 1023, run after the App suite and not alongside it. `npm run test:e2e` passed every journey. Coverage was measured per task with dotnet-coverage. Remaining gaps are concurrency backstops, the recheck under a lock that finds nothing to close, and the "Former member" fallbacks, which need M2 erasure. The keyboard and screen-reader pass in the plan's manual checks hasn't been done.
 
+### Review follow-up, 16 December 2026
+
+- `227cefd` separates reports by reported member, protects held listings from concurrent edits and preserves the original unit. The additive `ExchangeSafeguards` migration uses the current listing unit for existing exchanges. Previously combined reports need manual review.
+- `5883ce4` blocks actions on removed listings before the sweep, validates produce quantities, keeps retry forms available during outages, corrects held labels and radio styling, and marks only the viewer's displayed message alert as seen.
+
+The solution built successfully. All 342 app tests and 1,023 admin tests passed on a sequential rerun after a SQL container startup failure and an IdentityServer teardown failure. All automated browser journeys passed. The AC-8 deletion step remains deferred to M2.
+
+The app suite measured the following coverage with Coverlet. The counts show covered lines or branches over total lines or branches.
+
+| File | Lines | Branches |
+|---|---:|---:|
+| ExchangeWorkflow.cs | 325/335 | 162/172 |
+| ModerationWorkflow.cs | 701/776 | 163/192 |
+| RequestWorkflow.cs | 309/324 | 109/116 |
+| Exchanges/Details.cshtml.cs | 139/140 | 95/107 |
+| Exchanges/Details.cshtml | 172/174 | 255/306 |
+| Listings/Edit.cshtml.cs | 166/171 | 102/126 |
+
 ## Drift
 
 None yet.
