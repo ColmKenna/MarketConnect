@@ -79,7 +79,11 @@ public sealed class ExchangeTermsTests(RequestSite site)
         TermsInput terms)
     {
         Assert.Equal(ExchangeActionOutcome.Done, (await ProposeAsync(db, by, exchangeId, terms)).Outcome);
-        return (await ProposalsAsync(db, exchangeId)).Last();
+        // A new proposal is the only pending one. The clock moves on so later proposals sort after it.
+        var proposed = await db.TermsProposals.AsNoTracking()
+            .SingleAsync(p => p.ExchangeId == exchangeId && p.State == ProposalState.Pending);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        return proposed;
     }
 
     private static Task<List<ActivityEntry>> MessageAlertsAsync(MarketConnectDbContext db, Guid owner) =>
