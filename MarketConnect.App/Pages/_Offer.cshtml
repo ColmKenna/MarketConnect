@@ -29,12 +29,6 @@
         @if (date == Model.Today) { <strong>Expires today</strong> }</p>
     }
     <p>Shared by
-    @if (Model.Viewer != null)
-    {
-        <a asp-page="/Profile" asp-route-id="@offer.OwnerId">@offer.Owner.ProfileName</a>
-        <span> · @offer.Owner.Trust · No vouches yet</span>
-        @if (home != null && ownerHome != null) { <span> · Member distance · @ownerHome.From(home)</span> }
-    }
-    else { @offer.Owner.ProfileName }
-    · No ratings yet</p>
+    <partial name="_MemberSummary"
+             model="new MemberSummaryView(offer.OwnerId, offer.Owner.ProfileName, offer.Owner.Trust, ownerHome, home, Model.Viewer != null)" /></p>
 </article>

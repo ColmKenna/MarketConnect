@@ -1,0 +1,11 @@
+@using MarketConnect.App
+@model MemberSummaryView
+@if (Model.SignedIn)
+{
+    <a asp-page="/Profile" asp-route-id="@Model.Id">@Model.ProfileName</a>
+    <span> · @Model.Trust · No vouches yet</span>
+    @if (Model.MemberHome != null && Model.ViewerHome != null) { <span> · Member distance · @Model.MemberHome.From(Model.ViewerHome)</span> }
+    else if (Model.ExplainMissingDistance) { <span> · Distance unavailable</span> }
+}
+else { @Model.ProfileName }
+    · No ratings yet

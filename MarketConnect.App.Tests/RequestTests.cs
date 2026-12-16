@@ -256,4 +256,138 @@ public sealed class RequestTests(ProfileDatabase database) : IClassFixture<Profi
         Assert.Equal([open, declined], niamh.Sent.Select(r => (Guid?)r.Id));
         Assert.Empty(niamh.Received);
     }
+
+    private async Task<SharingProfile> MemberAsync(MarketConnectDbContext db, string name)
+    {
+        var member = new SharingProfile { Issuer = issuer, Subject = $"{name}-{Guid.NewGuid():N}", ProfileName = name };
+        db.Profiles.Add(member);
+        await db.SaveChangesAsync();
+        return member;
+    }
+
+    private static Task<ListingRequest> RequestAsync(MarketConnectDbContext db, Guid? id) =>
+        db.ListingRequests.AsNoTracking().SingleAsync(r => r.Id == id);
+
+    [Fact, Trait("AC", "AC-7")]
+    public async Task DeclineBySharerAlertsSeekerAndKeepsListingDiscoverable()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var flow = Flow(db);
+        var submitted = await flow.SubmitAsync(s.Niamh.Id, s.Ladder.Id, s.Ladder.Version, Valid());
+        var open = await RequestAsync(db, submitted.RequestId);
+        clock.Advance(TimeSpan.FromHours(2));
+
+        var outcome = await flow.DeclineAsync(s.Dara.Id, open.Id, open.Version);
+
+        Assert.Equal(RequestActionOutcome.Done, outcome);
+        var declined = await RequestAsync(db, open.Id);
+        Assert.Equal(RequestState.Declined, declined.State);
+        Assert.Equal(clock.GetUtcNow(), declined.ResolvedAt);
+        Assert.NotEqual(open.Version, declined.Version);
+
+        var alert = Assert.Single(await AlertsFor(db, s.Niamh.Id), a => !a.Seen);
+        Assert.Equal(ActivityTarget.Request, alert.Target);
+        Assert.Equal(open.Id, alert.TargetId);
+        Assert.Equal("Your request for “Ladder” was declined", alert.Summary);
+        // Only the receipt and the new-request alert from submission: declining sends the Sharer nothing.
+        Assert.Single(await AlertsFor(db, s.Dara.Id));
+
+        var listing = await db.Listings.AsNoTracking().WhereCurrent(Today).SingleAsync(l => l.Id == s.Ladder.Id);
+        Assert.False(listing.Paused);
+        Assert.Equal(s.Ladder.Version, listing.Version);
+    }
+
+    [Fact, Trait("AC", "AC-12")]
+    public async Task OnlySharerCanDecline()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var outsider = await MemberAsync(db, "Eoin");
+        var flow = Flow(db);
+        var open = await RequestAsync(db, (await flow.SubmitAsync(s.Niamh.Id, s.Ladder.Id, s.Ladder.Version, Valid())).RequestId);
+
+        Assert.Equal(RequestActionOutcome.NotFound, await flow.DeclineAsync(s.Niamh.Id, open.Id, open.Version));
+        Assert.Equal(RequestActionOutcome.NotFound, await flow.DeclineAsync(outsider.Id, open.Id, open.Version));
+        Assert.Equal(RequestActionOutcome.NotFound, await flow.DeclineAsync(s.Dara.Id, Guid.NewGuid(), open.Version));
+
+        Assert.Equivalent(open, await RequestAsync(db, open.Id), strict: true);
+        Assert.DoesNotContain(await AlertsFor(db, s.Niamh.Id), a => !a.Seen);
+    }
+
+    [Fact, Trait("AC", "AC-7")]
+    public async Task DeclineLeavesOtherRequestsOpen()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var ciara = await MemberAsync(db, "Ciara");
+        var flow = Flow(db);
+        var niamhs = await RequestAsync(db, (await flow.SubmitAsync(s.Niamh.Id, s.Ladder.Id, s.Ladder.Version, Valid())).RequestId);
+        var ciaras = await RequestAsync(db, (await flow.SubmitAsync(ciara.Id, s.Ladder.Id, s.Ladder.Version, Valid())).RequestId);
+
+        Assert.Equal(RequestActionOutcome.Done, await flow.DeclineAsync(s.Dara.Id, niamhs.Id, niamhs.Version));
+
+        Assert.Equivalent(ciaras, await RequestAsync(db, ciaras.Id), strict: true);
+        Assert.DoesNotContain(await AlertsFor(db, ciara.Id), a => !a.Seen);
+    }
+
+    public static TheoryData<string, RequestActionOutcome> UnresolvableDeclines => new()
+    {
+        { "expiry time passed before the clock ran", RequestActionOutcome.Expired },
+        { "expired", RequestActionOutcome.Expired },
+        { "declined", RequestActionOutcome.NoLongerActive },
+        { "closed", RequestActionOutcome.NoLongerActive },
+        { "changed since the Sharer opened it", RequestActionOutcome.Changed },
+    };
+
+    [Theory, Trait("AC", "AC-7"), Trait("AC", "AC-8")]
+    [MemberData(nameof(UnresolvableDeclines))]
+    public async Task DeclineRejectsResolvedOrChangedRequests(string scenario, RequestActionOutcome expected)
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var flow = Flow(db);
+        var open = await RequestAsync(db, (await flow.SubmitAsync(s.Niamh.Id, s.Ladder.Id, s.Ladder.Version, Valid(window: 3))).RequestId);
+        var reviewed = open.Version;
+        switch (scenario)
+        {
+            case "expiry time passed before the clock ran": clock.Advance(TimeSpan.FromDays(3)); break;
+            case "changed since the Sharer opened it": reviewed = Guid.NewGuid(); break;
+            default:
+                var state = scenario switch
+                {
+                    "expired" => RequestState.Expired,
+                    "declined" => RequestState.Declined,
+                    _ => RequestState.Closed
+                };
+                await db.ListingRequests.Where(r => r.Id == open.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(r => r.State, state));
+                break;
+        }
+        var before = await RequestAsync(db, open.Id);
+
+        Assert.Equal(expected, await flow.DeclineAsync(s.Dara.Id, open.Id, reviewed));
+
+        Assert.Equivalent(before, await RequestAsync(db, open.Id), strict: true);
+        Assert.DoesNotContain(await AlertsFor(db, s.Niamh.Id), a => !a.Seen);
+    }
+
+    [Fact, Trait("AC", "AC-7")]
+    public async Task ConcurrentDeclinesSendOneAlert()
+    {
+        await using var seedDb = database.Open();
+        var s = await SeedAsync(seedDb);
+        var open = await RequestAsync(seedDb,
+            (await Flow(seedDb).SubmitAsync(s.Niamh.Id, s.Ladder.Id, s.Ladder.Version, Valid())).RequestId);
+        await using var a = database.Open();
+        await using var b = database.Open();
+
+        var outcomes = await Task.WhenAll(
+            Flow(a).DeclineAsync(s.Dara.Id, open.Id, open.Version),
+            Flow(b).DeclineAsync(s.Dara.Id, open.Id, open.Version));
+
+        Assert.Single(outcomes, o => o == RequestActionOutcome.Done);
+        Assert.Single(outcomes, o => o == RequestActionOutcome.NoLongerActive);
+        Assert.Single(await AlertsFor(seedDb, s.Niamh.Id), x => !x.Seen);
+    }
 }

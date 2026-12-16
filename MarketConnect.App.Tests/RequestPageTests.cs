@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using MarketConnect.App.Pages.Listings;
+using RequestDetailsModel = MarketConnect.App.Pages.Requests.DetailsModel;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Authentication;
@@ -303,6 +304,17 @@ public sealed partial class RequestPageTests(RequestSite site) : IClassFixture<R
         Assert.False(await db.ListingRequests.AnyAsync(r => r.ListingId == s.Ladder.Id));
     }
 
+    private PageContext MemberContext(string subject) => new()
+    {
+        HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("iss", site.Issuer), new Claim("sub", subject),
+                new Claim("member", "true"), new Claim("email_verified", "true")
+            ], "test"))
+        }
+    };
+
     private sealed class FailRequestSaves : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
@@ -325,16 +337,7 @@ public sealed partial class RequestPageTests(RequestSite site) : IClassFixture<R
         var page = new RequestModel(new SharingProfiles(failing), new Discovery(failing, clock),
             new RequestWorkflow(failing, clock), failing, NullLogger<RequestModel>.Instance)
         {
-            PageContext = new PageContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([
-                        new Claim("iss", site.Issuer), new Claim("sub", s.Niamh.Subject),
-                        new Claim("member", "true"), new Claim("email_verified", "true")
-                    ], "test"))
-                }
-            },
+            PageContext = MemberContext(s.Niamh.Subject),
             Purpose = "Clearing gutters on a bungalow",
             From = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2),
             WindowDays = 14,
@@ -351,5 +354,181 @@ public sealed partial class RequestPageTests(RequestSite site) : IClassFixture<R
         await using var db = site.Database.Open();
         Assert.False(await db.ListingRequests.AnyAsync(r => r.ListingId == s.Ladder.Id));
         Assert.False(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == s.Dara.Id || a.OwnerId == s.Niamh.Id));
+    }
+
+    [GeneratedRegex("name=\"Version\" value=\"([^\"]+)\"")]
+    private static partial Regex RequestVersionField();
+
+    private async Task<Guid> SubmittedRequestAsync(Seeded s)
+    {
+        using var niamh = site.Client(s.Niamh.Subject);
+        var posted = await PostRequestAsync(niamh, s.Ladder.Id, "Clearing gutters on a bungalow");
+        return Guid.Parse(posted.Headers.Location!.OriginalString["/Requests/Details/".Length..]);
+    }
+
+    private async Task SetProfileAsync(Guid id, DateTimeOffset? identityApproved, int? residence)
+    {
+        await using var db = site.Database.Open();
+        await db.Profiles.Where(p => p.Id == id).ExecuteUpdateAsync(set => set
+            .SetProperty(p => p.IdentityApproved, identityApproved)
+            .SetProperty(p => p.ResidentialLocalityId, residence));
+    }
+
+    [Fact, Trait("AC", "AC-6")]
+    public async Task SharerSeesTrustSummaryWithoutPrivateFields()
+    {
+        var s = await SeedAsync();
+        var ballina = Localities.All.First(x => x.Name.StartsWith("Ballina", StringComparison.Ordinal));
+        await SetProfileAsync(s.Niamh.Id, new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero), ballina.Id);
+        await SetProfileAsync(s.Dara.Id, null, Maynooth.Id);
+        var id = await SubmittedRequestAsync(s);
+        using var dara = site.Client(s.Dara.Subject);
+        using var niamh = site.Client(s.Niamh.Subject);
+
+        var html = WebUtility.HtmlDecode(await dara.GetStringAsync($"/Requests/Details/{id}"));
+
+        var summary = html[html.IndexOf("<h2>Requested by</h2>", StringComparison.Ordinal)..html.IndexOf("<dl>", StringComparison.Ordinal)];
+        Assert.Contains($"href=\"/profiles/{s.Niamh.Id}\">Niamh</a>", summary);
+        Assert.Contains("Identity verified · 3 Dec 2026 · No vouches yet", summary);
+        Assert.Contains($"Member distance · {ballina.From(Maynooth)}", summary);
+        Assert.Contains("No ratings yet", summary);
+        Assert.Contains("Clearing gutters on a bungalow", html);
+        Assert.Contains("<dt>Expires</dt>", html);
+        Assert.Contains("Decline this request", html);
+        Assert.DoesNotContain(s.Niamh.Subject, html);
+        Assert.DoesNotContain("Email address", html);
+        Assert.DoesNotContain("Full name", html);
+
+        var seekerView = await niamh.GetStringAsync($"/Requests/Details/{id}");
+        Assert.DoesNotContain("Requested by", seekerView);
+        Assert.DoesNotContain("Decline", seekerView);
+    }
+
+    [Fact, Trait("AC", "AC-6")]
+    public async Task DistanceUnavailableWithoutResidences()
+    {
+        var s = await SeedAsync();
+        await SetProfileAsync(s.Dara.Id, null, Maynooth.Id);
+        var id = await SubmittedRequestAsync(s);
+        using var dara = site.Client(s.Dara.Subject);
+
+        var html = WebUtility.HtmlDecode(await dara.GetStringAsync($"/Requests/Details/{id}"));
+
+        Assert.Contains("Not yet verified · No vouches yet", html);
+        Assert.Contains("Distance unavailable", html);
+        Assert.DoesNotContain("Member distance", html);
+    }
+
+    [Fact, Trait("AC", "AC-7")]
+    public async Task SharerConfirmsDeclineAndListingStaysAvailable()
+    {
+        var s = await SeedAsync();
+        var id = await SubmittedRequestAsync(s);
+        using var dara = site.Client(s.Dara.Subject);
+        using var niamh = site.Client(s.Niamh.Subject);
+        using var eoin = site.Client(s.Eoin.Subject);
+
+        var review = await dara.GetStringAsync($"/Requests/Details/{id}");
+        Assert.Contains($"href=\"/Requests/Details/{id}?confirmDecline=true#decline\">Decline this request</a>", review);
+        Assert.DoesNotContain("<button type=\"submit\">Decline request</button>", review);
+
+        var confirm = await dara.GetStringAsync($"/Requests/Details/{id}?confirmDecline=true");
+        Assert.Contains("Decline this request?", confirm);
+        Assert.Contains("Niamh will be told the request was declined.", confirm);
+        var declined = await dara.PostAsync($"/Requests/Details/{id}?handler=Decline", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(confirm).Groups[1].Value),
+            new("Version", RequestVersionField().Match(confirm).Groups[1].Value)
+        ]));
+
+        Assert.Equal(HttpStatusCode.Redirect, declined.StatusCode);
+        var after = await dara.GetStringAsync(declined.Headers.Location!.OriginalString);
+        Assert.Contains("Request declined.", after);
+        Assert.Contains("<strong>Declined</strong>", after);
+        Assert.DoesNotContain("Decline this request", after);
+        Assert.Contains("<strong>Declined</strong>", await niamh.GetStringAsync($"/Requests/Details/{id}"));
+        Assert.Equal(HttpStatusCode.OK, (await eoin.GetAsync($"/Listings/Details/{s.Ladder.Id}")).StatusCode);
+        Assert.Contains("Send request", await eoin.GetStringAsync($"/Listings/Request/{s.Ladder.Id}"));
+    }
+
+    [Fact, Trait("AC", "AC-12")]
+    public async Task SeekerCannotDeclineTheirOwnRequest()
+    {
+        var s = await SeedAsync();
+        var id = await SubmittedRequestAsync(s);
+        using var niamh = site.Client(s.Niamh.Subject);
+        await using var db = site.Database.Open();
+        var version = await db.ListingRequests.Where(r => r.Id == id).Select(r => r.Version).SingleAsync();
+
+        var page = await niamh.GetStringAsync($"/Requests/Details/{id}?confirmDecline=true");
+        Assert.DoesNotContain("Decline", page);
+        var posted = await niamh.PostAsync($"/Requests/Details/{id}?handler=Decline", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(page).Groups[1].Value),
+            new("Version", version.ToString())
+        ]));
+
+        Assert.Equal(HttpStatusCode.NotFound, posted.StatusCode);
+        Assert.Equal(RequestState.Open, await db.ListingRequests.Where(r => r.Id == id).Select(r => r.State).SingleAsync());
+    }
+
+    [Fact, Trait("AC", "AC-14")]
+    public async Task DeclineShowsRetryWhenStorageFails()
+    {
+        var s = await SeedAsync();
+        var id = await SubmittedRequestAsync(s);
+        await using var db = site.Database.Open();
+        var version = await db.ListingRequests.Where(r => r.Id == id).Select(r => r.Version).SingleAsync();
+        var options = new DbContextOptionsBuilder<MarketConnectDbContext>(site.Database.Options())
+            .AddInterceptors(new FailRequestSaves()).Options;
+        await using var failing = new MarketConnectDbContext(options);
+        var page = new RequestDetailsModel(new SharingProfiles(failing), new RequestWorkflow(failing, TimeProvider.System),
+            NullLogger<RequestDetailsModel>.Instance)
+        {
+            PageContext = MemberContext(s.Dara.Subject),
+            Version = version
+        };
+
+        Assert.IsType<PageResult>(await page.OnPostDeclineAsync(id, CancellationToken.None));
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, page.Response.StatusCode);
+        Assert.True(page.SaveFailed);
+        Assert.True(page.ConfirmDecline);
+        Assert.Equal(version, page.Version);
+        Assert.NotNull(page.Summary);
+        Assert.Equal(RequestState.Open, await db.ListingRequests.Where(r => r.Id == id).Select(r => r.State).SingleAsync());
+        Assert.DoesNotContain(await db.Set<ActivityEntry>().Where(a => a.OwnerId == s.Niamh.Id).ToListAsync(), a => !a.Seen);
+    }
+
+    [Theory, Trait("AC", "AC-7"), Trait("AC", "AC-8")]
+    [InlineData("expired", "This request has already expired.")]
+    [InlineData("declined", "This request is no longer active.")]
+    [InlineData("changed", "This request changed. Check it before declining.")]
+    public async Task StaleDeclineExplainsWhyNothingChanged(string staleBecause, string message)
+    {
+        var s = await SeedAsync();
+        var id = await SubmittedRequestAsync(s);
+        using var dara = site.Client(s.Dara.Subject);
+        var confirm = await dara.GetStringAsync($"/Requests/Details/{id}?confirmDecline=true");
+        await using var db = site.Database.Open();
+        var requests = db.ListingRequests.Where(r => r.Id == id);
+        await (staleBecause switch
+        {
+            "expired" => requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1))),
+            "declined" => requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.State, RequestState.Declined)),
+            _ => requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.Version, Guid.NewGuid()))
+        });
+        var before = await requests.AsNoTracking().SingleAsync();
+
+        var posted = await dara.PostAsync($"/Requests/Details/{id}?handler=Decline", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(confirm).Groups[1].Value),
+            new("Version", RequestVersionField().Match(confirm).Groups[1].Value)
+        ]));
+
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Contains(message, await dara.GetStringAsync(posted.Headers.Location!.OriginalString));
+        Assert.Equivalent(before, await requests.AsNoTracking().SingleAsync(), strict: true);
+        Assert.DoesNotContain(await db.Set<ActivityEntry>().Where(a => a.OwnerId == s.Niamh.Id).ToListAsync(), a => !a.Seen);
     }
 }

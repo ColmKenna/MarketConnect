@@ -8,6 +8,11 @@ namespace MarketConnect.App;
 public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
     SharingProfile? Viewer, bool Detail = false, bool Preview = false);
 
+// The public trust signals one Member sees about another. Signed-out viewers see the profile name only.
+// ExplainMissingDistance says "Distance unavailable" instead of leaving distance out when a residence is missing.
+public sealed record MemberSummaryView(Guid Id, string ProfileName, Trust Trust, Locality? MemberHome,
+    Locality? ViewerHome, bool SignedIn, bool ExplainMissingDistance = false);
+
 public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 {
     public DateOnly Today => ListingVisibility.Today(clock);

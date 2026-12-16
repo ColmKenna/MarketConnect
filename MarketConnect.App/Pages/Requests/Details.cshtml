@@ -1,17 +1,29 @@
 @page "{id:guid}"
 @using MarketConnect.App
 @model MarketConnect.App.Pages.Requests.DetailsModel
-@{
-    var request = Model.Summary;
-    ViewData["Title"] = $"Request for {request.ListingTitle}";
-}
+@{ ViewData["Title"] = Model.Summary is { } loaded ? $"Request for {loaded.ListingTitle}" : "Request"; }
 <a asp-page="/Requests/Index">All requests</a>
+@if (Model.Summary is not { } request)
+{
+    <h1>Request</h1>
+    <p role="alert">We couldn't save that. Try again.</p>
+    <a asp-page="/Requests/Details" asp-route-id="@RouteData.Values["id"]" asp-route-confirmDecline="true">Try again</a>
+    return;
+}
 <h1>Request for @request.ListingTitle</h1>
 @if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
 <p><strong>@RequestDisplay.State(request.State)</strong></p>
+@if (Model.Seeker is { } seeker)
+{
+    <h2>Requested by</h2>
+    <p><partial name="_MemberSummary" model="seeker" /></p>
+}
 <dl>
-    <dt>@(Model.IsSharer ? "From" : "To")</dt>
-    <dd><a asp-page="/Profile" asp-route-id="@(Model.IsSharer ? request.SeekerId : request.SharerId)">@(Model.IsSharer ? request.SeekerName : request.SharerName)</a></dd>
+    @if (!Model.IsSharer)
+    {
+        <dt>To</dt>
+        <dd><a asp-page="/Profile" asp-route-id="@request.SharerId">@request.SharerName</a></dd>
+    }
     <dt>Purpose</dt>
     <dd>@request.Purpose</dd>
     <dt>From</dt>
@@ -29,3 +41,25 @@
         <dd>@RequestDisplay.IrishTime(request.ExpiresAt)</dd>
     }
 </dl>
+@if (Model.CanDecline || Model.SaveFailed)
+{
+    if (Model.ConfirmDecline)
+    {
+        <section id="decline" aria-labelledby="decline-heading">
+            <h2 id="decline-heading">Decline this request?</h2>
+            <p>@request.SeekerName will be told the request was declined. No reason is shared, and the listing
+                stays available to others.</p>
+            @if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+            <form method="post" asp-page-handler="Decline" asp-route-id="@request.Id">
+                <input type="hidden" asp-for="Version" />
+                <button type="submit">@(Model.SaveFailed ? "Try again" : "Decline request")</button>
+            </form>
+            <p><a asp-page="/Requests/Details" asp-route-id="@request.Id">Cancel</a></p>
+        </section>
+    }
+    else
+    {
+        <p><a asp-page="/Requests/Details" asp-route-id="@request.Id" asp-route-confirmDecline="true"
+              asp-fragment="decline">Decline this request</a></p>
+    }
+}

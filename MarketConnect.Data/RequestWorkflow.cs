@@ -32,7 +32,14 @@ public sealed record RequestSummary
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset ExpiresAt { get; init; }
     public RequestState State { get; init; }
+    public Guid Version { get; init; }
+    // Public trust signals and the residence used only for an approximate Member distance.
+    public required Trust SeekerTrust { get; init; }
+    public int? SeekerResidence { get; init; }
 }
+
+// The result of an action on an existing request. NotFound covers anyone who may not take the action.
+public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive }
 
 public sealed record RequestLists(IReadOnlyList<RequestSummary> Received, IReadOnlyList<RequestSummary> Sent);
 
@@ -159,8 +166,50 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
             Id = r.Id, ListingId = r.ListingId, ListingTitle = l.Title, Kind = l.Kind,
             SeekerId = r.SeekerId, SeekerName = seeker.ProfileName, SharerId = r.SharerId, SharerName = sharer.ProfileName,
             Purpose = r.Purpose, From = r.From, Until = r.Until, WindowDays = r.WindowDays,
-            CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State
+            CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State, Version = r.Version,
+            SeekerTrust = new Trust(seeker.IdentityApproved, seeker.AddressApproved, seeker.PreviousAddress),
+            SeekerResidence = seeker.ResidentialLocalityId
         };
+
+    // An open request whose expiry time has passed counts as expired before the clock records it.
+    private RequestActionOutcome? Resolved(ListingRequest request) => request.State switch
+    {
+        RequestState.Open when request.ExpiresAt <= Now => RequestActionOutcome.Expired,
+        RequestState.Open => null,
+        RequestState.Expired => RequestActionOutcome.Expired,
+        _ => RequestActionOutcome.NoLongerActive
+    };
+
+    private Task<ListingRequest?> LockRequestAsync(Guid requestId, CancellationToken ct) =>
+        db.ListingRequests.FromSql($"SELECT * FROM ListingRequests WITH (UPDLOCK) WHERE Id = {requestId}")
+            .SingleOrDefaultAsync(ct);
+
+    // Only the Sharer may decline, and only the version they reviewed. The listing is left as it is.
+    public async Task<RequestActionOutcome> DeclineAsync(Guid sharerId, Guid requestId, Guid version,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                var request = await LockRequestAsync(requestId, ct);
+                if (request == null || request.SharerId != sharerId) return RequestActionOutcome.NotFound;
+                if (Resolved(request) is { } resolved) return resolved;
+                if (request.Version != version) return RequestActionOutcome.Changed;
+
+                request.State = RequestState.Declined;
+                request.ResolvedAt = Now;
+                request.Version = Guid.NewGuid();
+                var title = await db.Listings.Where(l => l.Id == request.ListingId).Select(l => l.Title).SingleAsync(ct);
+                Notify(request.SeekerId, request.Id, $"Your request for “{title}” was declined", seen: false);
+                return RequestActionOutcome.Done;
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return RequestActionOutcome.Changed;
+        }
+    }
 
     // Only the Seeker and the Sharer may see a request. Everyone else gets nothing.
     public Task<RequestSummary?> LoadForPartyAsync(Guid memberId, Guid requestId, CancellationToken ct = default) =>
