@@ -89,6 +89,12 @@ async function run() {
         { env, stdio:'inherit' });
     const [freshnessCode] = await once(freshness, 'exit');
     if (freshnessCode !== 0) throw Error('Session freshness journey failed');
+
+    const request = spawn(process.execPath,
+        ['request.e2e.cjs', app, 'http://127.0.0.1:' + inbox, containers[0], password],
+        { env, stdio:'inherit' });
+    const [requestCode] = await once(request, 'exit');
+    if (requestCode !== 0) throw Error('Request journey failed');
 }
 
 run().catch(error => {
