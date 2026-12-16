@@ -11,8 +11,10 @@ namespace MarketConnect.App.Pages.Listings;
 
 [RequestSizeLimit(34 * 1024 * 1024)]
 public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profiles, Discovery discovery,
-    ProfileDenialWriter audit, IDataProtectionProvider protection, TimeProvider clock) : PageModel
+    ProfileDenialWriter audit, IDataProtectionProvider protection, TimeProvider clock,
+    ModerationWorkflow? moderation = null) : PageModel
 {
+    private readonly ModerationWorkflow _moderation = moderation ?? new ModerationWorkflow(db, clock);
     private readonly IDataProtector _review = protection.CreateProtector("Listing.VisitorPreview.v1");
     [BindProperty] public OfferEditor Input { get; set; } = new();
     [BindProperty] public Guid Version { get; set; }
@@ -20,6 +22,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
     [BindProperty] public OfferKind Kind { get; set; }
     [BindProperty] public string? Confirmation { get; set; }
     public OfferView? Preview { get; private set; }
+    public string? SoftRemovalReason { get; private set; }
     public DateOnly Today => discovery.Today;
 
     public async Task<IActionResult> OnGetAsync(Guid? id, OfferKind kind, CancellationToken ct)
@@ -34,7 +37,24 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         var offer = await Discovery.Summaries(db.Listings.Where(x => x.Id == id && x.OwnerId == owner.Id))
             .SingleOrDefaultAsync(ct);
         if (offer == null) return NotFound();
+        if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+            return RedirectToPage("Removed", new { id = offer.Id });
         if (offer.Expired(Today)) return RedirectToPage("Mine");
+        if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
+        {
+            bool awaitingReview = await db.ModerationCases.AnyAsync(x =>
+                x.SubjectKind == ReportSubjectKind.Listing &&
+                x.SubjectId == offer.Id &&
+                (x.State == ModerationCaseState.Open ||
+                 x.State == ModerationCaseState.Escalated ||
+                 x.State == ModerationCaseState.PendingResubmissionReview), ct);
+            if (awaitingReview)
+            {
+                TempData["Notice"] = "This listing is already awaiting Moderator review.";
+                return RedirectToPage("Mine");
+            }
+            SoftRemovalReason = offer.ModerationReason;
+        }
         Kind = offer.Kind;
         PublicationId = offer.Id;
         Version = offer.Version;
@@ -63,6 +83,10 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 await audit.RecordAsync(owner.Id, prior.OwnerId);
                 return StatusCode(403);
             }
+            if (prior != null && prior.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+                return StatusCode(403);
+            if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
+                SoftRemovalReason = prior.ModerationReason;
             if (id.HasValue != (prior != null) || (prior != null &&
                 (prior.Kind != Kind || prior.Version != Version || prior.Expired(Today))))
                 return Changed();
@@ -100,7 +124,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             foreach (var error in Input.Errors(Kind, Today)) ModelState.AddModelError("", error);
             if (!ModelState.IsValid) return Page();
 
-            if (prior == null || Input.RequiresPreview(prior))
+            if (prior == null || prior.ModerationStatus == ListingModerationStatus.SoftRemoved || Input.RequiresPreview(prior))
             {
                 var content = JsonSerializer.Serialize(new { owner.Id, owner.ProfileName, PublicationId, Version, Kind, Input });
                 if (action != "confirm" || !Reviewed(content))
@@ -113,6 +137,21 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                     Confirmation = _review.Protect(content);
                     return Page();
                 }
+            }
+
+            if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
+            {
+                if (Input.SpoilBy < Today) return Changed();
+                bool resubmitted = await _moderation.ResubmitSoftRemovedListingAsync(
+                    owner.Id,
+                    prior.Id,
+                    Today,
+                    (target, _) => Input.Apply(target),
+                    photos.Select(x => x.Id).ToArray(),
+                    ct);
+                if (!resubmitted) return Changed();
+                TempData["Notice"] = "Listing resubmitted for Moderator review.";
+                return RedirectToPage("Mine");
             }
 
             var offer = prior ?? new Listing { Id = PublicationId, OwnerId = owner.Id, Kind = Kind };

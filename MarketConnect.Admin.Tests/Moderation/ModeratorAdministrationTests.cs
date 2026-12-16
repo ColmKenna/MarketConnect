@@ -2,9 +2,11 @@ using System.Net;
 using System.Security.Claims;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Pages.Admin;
+using MarketConnect.Admin.Pages.Moderation;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Data;
+using MarketConnect.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -13,6 +15,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Testcontainers.MsSql;
@@ -154,6 +157,86 @@ public sealed class ModeratorAdministrationTests(
         Assert.Equal(AuditOutcome.Failed, auditEvent.Outcome);
         Assert.Equal("ModeratorPermissionFailed", auditEvent.ReasonCode.Value);
         Assert.Equal(staff.Id, auditEvent.TargetId);
+    }
+
+    [Fact]
+    [Trait("AC", "AC-3")]
+    [Trait("AC", "AC-4")]
+    [Trait("AC", "AC-5")]
+    [Trait("AC", "AC-6")]
+    [Trait("AC", "AC-7")]
+    public async Task ModerationPages_EnforceModeratorGrant_AndExecuteTriageAndResolutions()
+    {
+        using HttpClient anonClient = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        anonClient.DefaultRequestHeaders.Add("X-Test-Auth", "anonymous");
+        HttpResponseMessage anonResp = await anonClient.GetAsync("/Moderation");
+        Assert.Equal(HttpStatusCode.Redirect, anonResp.StatusCode);
+
+        await using MarketConnectDbContext sharingDb = sharingDatabase.Open();
+        await using TestHarness harness = await TestHarness.CreateAsync(sharingDb, _clock);
+        ApplicationUser sysAdmin = await harness.CreateUserAsync("mod-page-sysadmin");
+        ApplicationUser moderator = await harness.CreateUserAsync("mod-page-staff");
+        ClaimsPrincipal sysAdminPrincipal = PrincipalFor(sysAdmin, isSysAdmin: true);
+        ClaimsPrincipal modPrincipal = PrincipalFor(moderator, isSysAdmin: false);
+
+        IConfiguration config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Registration:Authority"] = "https://modpages.example.test" })
+            .Build();
+
+        T Bind<T>(T page, ClaimsPrincipal principal) where T : PageModel
+        {
+            DefaultHttpContext http = new() { User = principal };
+            page.PageContext = new PageContext { HttpContext = http };
+            page.TempData = new TempDataDictionary(http, new StubTempDataProvider());
+            return page;
+        }
+
+        // SysAdmin without ModeratorGrant gets 403 on Index, Case, and History
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new MarketConnect.Admin.Pages.Moderation.IndexModel(harness.Users, harness.Workflow, config), sysAdminPrincipal).OnGetAsync(CancellationToken.None)).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new CaseModel(harness.Users, harness.Workflow, config), sysAdminPrincipal).OnGetAsync(Guid.NewGuid(), null, CancellationToken.None)).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new HistoryModel(harness.Users, harness.Workflow), sysAdminPrincipal).OnGetAsync(CancellationToken.None)).StatusCode);
+
+        // Grant Moderator access
+        Assert.True(await harness.Administration.ChangeAsync(sysAdminPrincipal, moderator.UserName, true));
+
+        SharingProfile sharer = new() { Id = Guid.NewGuid(), Issuer = "https://modpages.example.test", Subject = "sharer-mp", ProfileName = "Dara" };
+        SharingProfile reporter = new() { Id = Guid.NewGuid(), Issuer = "https://modpages.example.test", Subject = "rep-mp", ProfileName = "Aoife" };
+        Listing listing = new() { Id = Guid.NewGuid(), Owner = sharer, OwnerId = sharer.Id, Kind = OfferKind.Item, Title = "Unsafe Heater", Description = "Broken", PickupId = 1 };
+        sharingDb.Profiles.AddRange(sharer, reporter);
+        sharingDb.Listings.Add(listing);
+        await sharingDb.SaveChangesAsync();
+
+        var rListing = await harness.Workflow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.UnsafeOrProhibited, "Sparks");
+        var rProfile = await harness.Workflow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.HarassmentOrAbuse, "Abusive");
+
+        var indexPage = Bind(new MarketConnect.Admin.Pages.Moderation.IndexModel(harness.Users, harness.Workflow, config), modPrincipal);
+        Assert.IsType<PageResult>(await indexPage.OnGetAsync(CancellationToken.None));
+        Assert.Contains(indexPage.Queue, q => q.CaseId == rListing.CaseId);
+
+        // Claim listing case, pulse, update severity, validation error on blank reason, then soft-remove
+        var casePage = Bind(new CaseModel(harness.Users, harness.Workflow, config), modPrincipal);
+        var claimRedirect = Assert.IsType<RedirectToPageResult>(await casePage.OnPostClaimAsync(rListing.CaseId!.Value, CancellationToken.None));
+        Guid token = (Guid)claimRedirect.RouteValues!["token"]!;
+
+        Assert.IsType<PageResult>(await casePage.OnGetAsync(rListing.CaseId.Value, token, CancellationToken.None));
+        Assert.IsType<NoContentResult>(await casePage.OnPostPulseAsync(rListing.CaseId.Value, token, CancellationToken.None));
+        Assert.IsType<RedirectToPageResult>(await casePage.OnPostSeverityAsync(rListing.CaseId.Value, token, ModerationSeverity.High, CancellationToken.None));
+        Assert.IsType<PageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "invalid", "Reason", CancellationToken.None));
+        Assert.IsType<PageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "soft", "", CancellationToken.None));
+        Assert.IsType<RedirectToPageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "soft", "Add safety guard photo", CancellationToken.None));
+
+        // Claim profile case, test warn validation, then escalate
+        var pClaim = Assert.IsType<RedirectToPageResult>(await casePage.OnPostClaimAsync(rProfile.CaseId!.Value, CancellationToken.None));
+        Guid pToken = (Guid)pClaim.RouteValues!["token"]!;
+        Assert.IsType<PageResult>(await casePage.OnPostWarnAsync(rProfile.CaseId.Value, pToken, "", CancellationToken.None));
+        Assert.IsType<PageResult>(await casePage.OnPostEscalateAsync(rProfile.CaseId.Value, pToken, "", CancellationToken.None));
+        Assert.IsType<RedirectToPageResult>(await casePage.OnPostEscalateAsync(rProfile.CaseId.Value, pToken, "Repeated safety violations", CancellationToken.None));
+
+        // History page shows both resolved/escalated cases
+        var historyPage = Bind(new HistoryModel(harness.Users, harness.Workflow), modPrincipal);
+        Assert.IsType<PageResult>(await historyPage.OnGetAsync(CancellationToken.None));
+        Assert.Contains(historyPage.History, h => h.CaseId == rListing.CaseId);
+        Assert.Contains(historyPage.History, h => h.CaseId == rProfile.CaseId);
     }
 
     private static ClaimsPrincipal PrincipalFor(ApplicationUser user, bool isSysAdmin)

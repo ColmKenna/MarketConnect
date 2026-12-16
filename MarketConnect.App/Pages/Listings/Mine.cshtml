@@ -1,4 +1,5 @@
 @page
+@using MarketConnect.Domain
 @model MarketConnect.App.Pages.Listings.MineModel
 @{ ViewData["Title"] = "My listings"; }
 <h1>My listings</h1>
@@ -16,7 +17,24 @@
             <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
             @if (date == Model.Today) { <strong>Expires today</strong> }</p>
         }
-        @if (offer.Expired(Model.Today))
+        @if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+        {
+            @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Removed: @offer.ModerationReason</p> }
+            <a asp-page="Removed" asp-route-id="@offer.Id">View removal notice</a>
+        }
+        else if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
+        {
+            @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Revision needed: @offer.ModerationReason</p> }
+            @if (Model.PendingResubmissionIds.Contains(offer.Id))
+            {
+                <p>Resubmitted — awaiting Moderator review</p>
+            }
+            else if (!offer.Expired(Model.Today))
+            {
+                <a asp-page="Edit" asp-route-id="@offer.Id">Edit and resubmit</a>
+            }
+        }
+        else if (offer.Expired(Model.Today))
         {
             <p>@offer.Description</p>
             <a asp-page="Edit" asp-route-kind="Produce">Create a new listing</a>

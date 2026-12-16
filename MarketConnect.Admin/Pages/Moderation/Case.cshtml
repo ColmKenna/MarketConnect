@@ -1,0 +1,144 @@
+@page "{id:guid}"
+@using MarketConnect.Domain
+@model MarketConnect.Admin.Pages.Moderation.CaseModel
+@{ ViewData["Title"] = "Moderation case"; }
+
+@if (Model.Detail is { } item)
+{
+    <h1>@item.SubjectKind case · @item.SubjectTitle</h1>
+    <p>
+        <strong>Severity: @item.Severity</strong> ·
+        <span>State: @(item.State == ModerationCaseState.PendingResubmissionReview ? "Resubmission review" : "Open")</span> ·
+        <span>Subject Member: @item.SubjectOwnerName</span> ·
+        <span>Claim active until @item.ClaimUntil.ToString("u")</span>
+    </p>
+
+    @if (TempData["Notice"] is string notice)
+    {
+        <p role="status">@notice</p>
+    }
+    @if (Model.Error != null)
+    {
+        <p role="alert">@Model.Error</p>
+    }
+
+    @if (!string.IsNullOrEmpty(item.SubjectDescription))
+    {
+        <section>
+            <h2>Listing description</h2>
+            <p>@item.SubjectDescription</p>
+        </section>
+    }
+
+    <section>
+        <h2>Attached reports (@item.Reports.Count)</h2>
+        @if (item.Reports.Count == 0)
+        {
+            <p>Sharer resubmitted a previously soft-removed listing for review.</p>
+        }
+        @foreach (var report in item.Reports)
+        {
+            <article>
+                <p><strong>@report.Reason</strong> · Reported by @report.ReporterName · @report.SubmittedAt.ToString("u")</p>
+                @if (!string.IsNullOrEmpty(report.Detail))
+                {
+                    <p>@report.Detail</p>
+                }
+            </article>
+        }
+    </section>
+
+    <section>
+        <h2>Triage severity</h2>
+        <form method="post" asp-page-handler="Severity">
+            <input type="hidden" name="token" value="@item.ClaimToken" />
+            <label>Severity
+                <select name="severity">
+                    @foreach (var sev in Enum.GetValues<ModerationSeverity>())
+                    {
+                        <option value="@sev" selected="@(sev == item.Severity)">@sev</option>
+                    }
+                </select>
+            </label>
+            <button type="submit">Update severity</button>
+        </form>
+    </section>
+
+    @if (item.State == ModerationCaseState.PendingResubmissionReview)
+    {
+        <section>
+            <h2>Review revised listing</h2>
+            <form method="post" asp-page-handler="ReviewResubmission">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <button type="submit" name="approve" value="true">Approve and restore listing</button>
+                <div>
+                    <label>Permanent removal reason (required if rejecting)
+                        <textarea name="reason" maxlength="500" rows="3"></textarea>
+                    </label>
+                </div>
+                <button type="submit" name="approve" value="false">Reject and permanently remove</button>
+            </form>
+        </section>
+    }
+    else
+    {
+        @if (item.SubjectKind == ReportSubjectKind.Listing)
+        {
+            <section>
+                <h2>Uphold listing report</h2>
+                <form method="post" asp-page-handler="UpholdListing">
+                    <input type="hidden" name="token" value="@item.ClaimToken" />
+                    <fieldset>
+                        <legend>Removal type</legend>
+                        <label><input type="radio" name="removalMode" value="permanent" checked /> Permanent removal (cannot be republished)</label>
+                        <label><input type="radio" name="removalMode" value="soft" /> Soft removal (Sharer may edit and resubmit for review)</label>
+                    </fieldset>
+                    <label>Removal reason (sent to Sharer)
+                        <textarea name="reason" maxlength="500" rows="3" required></textarea>
+                    </label>
+                    <button type="submit">Remove listing</button>
+                </form>
+            </section>
+        }
+        else if (item.SubjectKind == ReportSubjectKind.Profile)
+        {
+            <section>
+                <h2>Uphold Member report — Formal warning</h2>
+                <form method="post" asp-page-handler="Warn">
+                    <input type="hidden" name="token" value="@item.ClaimToken" />
+                    <label>Warning reason (sent to Member)
+                        <textarea name="reason" maxlength="500" rows="3" required></textarea>
+                    </label>
+                    <button type="submit">Record formal warning</button>
+                </form>
+            </section>
+
+            <section>
+                <h2>Escalate to Administrator for suspension</h2>
+                <form method="post" asp-page-handler="Escalate">
+                    <input type="hidden" name="token" value="@item.ClaimToken" />
+                    <label>Escalation note for Administrator
+                        <textarea name="escalationNote" maxlength="500" rows="3" required></textarea>
+                    </label>
+                    <button type="submit">Escalate for suspension</button>
+                </form>
+            </section>
+        }
+
+        <section>
+            <h2>Dismiss report</h2>
+            <form method="post" asp-page-handler="Dismiss">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <label>Dismissal reason (recorded in case history)
+                    <textarea name="reason" maxlength="500" rows="2" required></textarea>
+                </label>
+                <button type="submit">Dismiss report</button>
+            </form>
+        </section>
+    }
+
+    <form method="post" asp-page-handler="Release">
+        <input type="hidden" name="token" value="@item.ClaimToken" />
+        <button type="submit">Release claim and return to queue</button>
+    </form>
+}

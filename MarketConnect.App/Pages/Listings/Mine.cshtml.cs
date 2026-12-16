@@ -10,6 +10,7 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
     ProfileDenialWriter audit) : PageModel
 {
     public List<Listing> Offers { get; private set; } = [];
+    public HashSet<Guid> PendingResubmissionIds { get; private set; } = [];
     public DateOnly Today => discovery.Today;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
@@ -18,6 +19,12 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
         if (owner == null) return Forbid();
         Offers = await Discovery.Summaries(db.Listings.AsNoTracking().Where(x => x.OwnerId == owner.Id)
             .OrderBy(x => x.Title)).ToListAsync(ct);
+        PendingResubmissionIds = (await db.ModerationCases.AsNoTracking()
+            .Where(x => x.SubjectOwnerId == owner.Id &&
+                        x.SubjectKind == ReportSubjectKind.Listing &&
+                        x.State == ModerationCaseState.PendingResubmissionReview)
+            .Select(x => x.SubjectId)
+            .ToListAsync(ct)).ToHashSet();
         return Page();
     }
 
@@ -32,7 +39,9 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
             await audit.RecordAsync(owner.Id, offer.OwnerId);
             return StatusCode(403);
         }
-        if (offer.Expired(Today) || version != offer.Version)
+        if (offer.ModerationStatus != ListingModerationStatus.None || offer.SuspensionHidden)
+            TempData["Notice"] = "This offer cannot be changed while under moderation or suspension.";
+        else if (offer.Expired(Today) || version != offer.Version)
             TempData["Notice"] = "This offer changed or expired. Check its current status.";
         else
         {

@@ -1,0 +1,52 @@
+@page
+@using MarketConnect.Domain
+@model MarketConnect.Admin.Pages.Moderation.IndexModel
+@{ ViewData["Title"] = "Moderation queue"; }
+
+<h1>Moderation queue</h1>
+<p><a asp-page="History">View 7-year case history</a></p>
+
+@if (TempData["Notice"] is string notice)
+{
+    <p role="status">@notice</p>
+}
+
+@if (Model.Queue.Count == 0)
+{
+    <p>No open moderation cases.</p>
+}
+else
+{
+    @foreach (var item in Model.Queue)
+    {
+        var age = Model.Now - item.CreatedAt;
+        var stateLabel = item.State == ModerationCaseState.PendingResubmissionReview ? "Resubmission review" : "Open report";
+        <article>
+            <h2>@item.SubjectKind · @item.SubjectTitle</h2>
+            <p>
+                <strong>Severity: @item.Severity</strong> ·
+                <span>State: @stateLabel</span> ·
+                <span>Subject Member: @item.SubjectOwnerName</span> ·
+                <span>Age: @((int)age.TotalHours) h @age.Minutes min</span>
+            </p>
+            @if (item.ReportCount > 0)
+            {
+                <p>
+                    Reports: @item.ReportCount ·
+                    Reasons: @string.Join(", ", item.Reasons) ·
+                    Reporters: @string.Join(", ", item.Reporters)
+                </p>
+            }
+            @if (item.ClaimUntil > Model.Now && item.ClaimedBy != Model.CurrentStaffId)
+            {
+                <p>In review by another Moderator until @item.ClaimUntil.Value.ToString("u")</p>
+            }
+            else
+            {
+                <form method="post" asp-page="Case" asp-page-handler="Claim" asp-route-id="@item.CaseId">
+                    <button type="submit">@(item.ClaimUntil > Model.Now ? "Resume case" : "Claim and review case")</button>
+                </form>
+            }
+        </article>
+    }
+}

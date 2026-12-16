@@ -7,6 +7,10 @@
     ViewData["Title"] = Model.Preview != null ? "Visitor preview" : creating ? "Create listing" : "Edit listing";
 }
 <h1>@ViewData["Title"]</h1>
+@if (Model.SoftRemovalReason != null)
+{
+    <p role="status">Moderator revision requested: @Model.SoftRemovalReason</p>
+}
 <div asp-validation-summary="All" role="alert"></div>
 <form method="post" enctype="multipart/form-data">
     <input type="hidden" asp-for="Kind" />

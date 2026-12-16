@@ -3,11 +3,13 @@ using MarketConnect.App.Pages;
 using MarketConnect.App.Pages.Listings;
 using MarketConnect.Data;
 using MarketConnect.Domain;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -480,6 +482,391 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
 
         // Subsequent GET renders neutral confirmation without disclosing case or prior reporters
         Assert.IsType<PageResult>(await reporterPage.OnGetAsync("listing", listing.Id, "/discover", CancellationToken.None));
+    }
+
+    [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-4"), Trait("AC", "AC-12")]
+    public async Task QueueGroupingSelfExclusionClaimRaceAndSeverityReordering()
+    {
+        await using var db1 = database.Open($"QueueM5_{Guid.NewGuid():N}");
+        await db1.Database.MigrateAsync();
+        var options = db1.Database.GetConnectionString()!;
+        MarketConnectDbContext OpenSecond() =>
+            new(new DbContextOptionsBuilder<MarketConnectDbContext>().UseSqlServer(options).Options);
+        await using var db2 = OpenSecond();
+
+        var flow1 = new ModerationWorkflow(db1, clock);
+        var flow2 = new ModerationWorkflow(db2, clock);
+
+        string admin = "admin-q";
+        string mod1 = "mod-q1";
+        string mod2 = "mod-q2";
+        await flow1.PermissionAsync(admin, mod1, true);
+        await flow1.PermissionAsync(admin, mod2, true);
+
+        // Non-moderator (SysAdmin without ModeratorGrant) cannot read queue
+        Assert.Null(await flow1.GetQueueAsync(admin, issuer));
+
+        var mod1Profile = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = mod1, ProfileName = "ModOneMember" };
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "sharer-q", ProfileName = "Dara" };
+        var rep1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-q1", ProfileName = "Aoife" };
+        var rep2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-q2", ProfileName = "Niamh" };
+        db1.Profiles.AddRange(mod1Profile, sharer, rep1, rep2);
+
+        Listing NewListing(SharingProfile owner, string title) => new()
+        {
+            Id = Guid.NewGuid(),
+            Owner = owner,
+            OwnerId = owner.Id,
+            Kind = OfferKind.Item,
+            Title = title,
+            Description = "Item",
+            PickupId = Maynooth.Id
+        };
+
+        var mod1OwnListing = NewListing(mod1Profile, "Mod1 Own Offer");
+        var mod1ReportedListing = NewListing(sharer, "Mod1 Reported Offer");
+        var listLow = NewListing(sharer, "Low Offer");
+        var listUnassignedOld = NewListing(sharer, "Unassigned Old");
+        var listUnassignedNew = NewListing(sharer, "Unassigned New");
+        var listMedium = NewListing(sharer, "Medium Offer");
+        var listHigh = NewListing(sharer, "High Offer");
+        var listCritical = NewListing(sharer, "Critical Offer");
+        db1.Listings.AddRange(mod1OwnListing, mod1ReportedListing, listLow, listUnassignedOld, listUnassignedNew, listMedium, listHigh, listCritical);
+        await db1.SaveChangesAsync();
+
+        // Cases involving mod1 as owner or reporter must be excluded from mod1's queue and claim
+        var ownCase = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, mod1OwnListing.Id, ReportReason.Misleading, null);
+        var reportedByMod1 = await flow1.SubmitReportAsync(mod1Profile.Id, ReportSubjectKind.Listing, mod1ReportedListing.Id, ReportReason.SpamOrScam, null);
+
+        // Grouped reports on Unassigned Old
+        var cUnassignedOld = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listUnassignedOld.Id, ReportReason.Misleading, "First");
+        await flow1.SubmitReportAsync(rep2.Id, ReportSubjectKind.Listing, listUnassignedOld.Id, ReportReason.UnsafeOrProhibited, "Second");
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var cLow = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listLow.Id, ReportReason.SpamOrScam, null);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var cUnassignedNew = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listUnassignedNew.Id, ReportReason.Misleading, null);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var cMedium = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listMedium.Id, ReportReason.Misleading, null);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var cHigh = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listHigh.Id, ReportReason.UnsafeOrProhibited, null);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var cCritical = await flow1.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listCritical.Id, ReportReason.UnsafeOrProhibited, null);
+
+        // Self-exclusion checks on mod1
+        Assert.Null(await flow1.ClaimCaseAsync(mod1, issuer, ownCase.CaseId!.Value));
+        Assert.Null(await flow1.ClaimCaseAsync(mod1, issuer, reportedByMod1.CaseId!.Value));
+
+        // Triage severities and verify automatic queue order: Critical > High > Medium > Unassigned (old, new) > Low
+        async Task TriageAsync(Guid caseId, ModerationSeverity sev)
+        {
+            var claimed = (await flow1.ClaimCaseAsync(mod1, issuer, caseId))!;
+            Assert.True(await flow1.AssignSeverityAsync(mod1, issuer, caseId, claimed.ClaimToken, sev));
+            Assert.True(await flow1.ReleaseClaimAsync(mod1, issuer, caseId, claimed.ClaimToken));
+        }
+
+        await TriageAsync(cLow.CaseId!.Value, ModerationSeverity.Low);
+        await TriageAsync(cMedium.CaseId!.Value, ModerationSeverity.Medium);
+        await TriageAsync(cHigh.CaseId!.Value, ModerationSeverity.High);
+        await TriageAsync(cCritical.CaseId!.Value, ModerationSeverity.Critical);
+
+        var mod1Queue = (await flow1.GetQueueAsync(mod1, issuer))!;
+        Assert.DoesNotContain(mod1Queue, x => x.CaseId == ownCase.CaseId || x.CaseId == reportedByMod1.CaseId);
+        Assert.Equal(
+            [
+                cCritical.CaseId!.Value,
+                cHigh.CaseId!.Value,
+                cMedium.CaseId!.Value,
+                cUnassignedOld.CaseId!.Value,
+                cUnassignedNew.CaseId!.Value,
+                cLow.CaseId!.Value
+            ],
+            mod1Queue.Select(x => x.CaseId).ToArray());
+
+        var grouped = mod1Queue.Single(x => x.CaseId == cUnassignedOld.CaseId);
+        Assert.Equal(2, grouped.ReportCount);
+        Assert.Equal(2, grouped.Reasons.Count);
+        Assert.Contains("Aoife", grouped.Reporters);
+        Assert.Contains("Niamh", grouped.Reporters);
+
+        // Two-Moderator claim race, renewal, expiry and grant revocation
+        var claimRace = await Task.WhenAll(
+            flow1.ClaimCaseAsync(mod1, issuer, cCritical.CaseId!.Value),
+            flow2.ClaimCaseAsync(mod2, issuer, cCritical.CaseId!.Value));
+        var winner = Assert.Single(claimRace, x => x != null)!;
+        string winningMod = claimRace[0] != null ? mod1 : mod2;
+        string losingMod = winningMod == mod1 ? mod2 : mod1;
+
+        Assert.False(await flow1.AssignSeverityAsync(losingMod, issuer, cCritical.CaseId!.Value, winner.ClaimToken, ModerationSeverity.Low));
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.True(await flow1.RenewClaimAsync(winningMod, issuer, cCritical.CaseId!.Value, winner.ClaimToken));
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Null(await flow2.ClaimCaseAsync(losingMod, issuer, cCritical.CaseId!.Value));
+
+        // After 15 minutes from renewal, claim expires and losingMod can claim it
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var takenOver = await flow2.ClaimCaseAsync(losingMod, issuer, cCritical.CaseId!.Value);
+        Assert.NotNull(takenOver);
+
+        // Revoking Moderator grant immediately blocks mutations
+        await flow1.PermissionAsync(admin, losingMod, false);
+        Assert.False(await flow2.AssignSeverityAsync(losingMod, issuer, cCritical.CaseId!.Value, takenOver!.ClaimToken, ModerationSeverity.Low));
+    }
+
+    [Fact, Trait("AC", "AC-5"), Trait("AC", "AC-8")]
+    public async Task DismissalRecordsSevenYearHistoryAlertsAllReportersAndRollsBackOnAuditFailure()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+
+        string admin = "admin-d";
+        string mod = "mod-d";
+        await flow.PermissionAsync(admin, mod, true);
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "sharer-d", ProfileName = "Dara" };
+        var rep1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-d1", ProfileName = "Aoife" };
+        var rep2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-d2", ProfileName = "Niamh" };
+        db.Profiles.AddRange(sharer, rep1, rep2);
+
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(),
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Item,
+            Title = "Clean Lawnchair",
+            Description = "Fine chair",
+            PickupId = Maynooth.Id
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+
+        var r1 = await flow.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.SpamOrScam, null);
+        await flow.SubmitReportAsync(rep1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, "Repeat");
+        await flow.SubmitReportAsync(rep2.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.SpamOrScam, null);
+
+        Guid caseId = r1.CaseId!.Value;
+        var claimed = (await flow.ClaimCaseAsync(mod, issuer, caseId))!;
+
+        // Blank dismissal reason is rejected
+        Assert.False(await flow.DismissCaseAsync(mod, issuer, caseId, claimed.ClaimToken, "   "));
+
+        // Audit failure rolls back dismissal and alerts
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER FailDismissAudit ON ModerationAudits AFTER INSERT AS
+            THROW 51002, 'Synthetic audit failure', 1;
+            """);
+        try
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(
+                () => flow.DismissCaseAsync(mod, issuer, caseId, claimed.ClaimToken, "Frivolous report"));
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailDismissAudit");
+        }
+
+        Assert.Equal(ModerationCaseState.Open, (await db.ModerationCases.AsNoTracking().SingleAsync(x => x.Id == caseId)).State);
+        Assert.Equal(0, await db.Set<ActivityEntry>().CountAsync(x => x.Target == ActivityTarget.ReportOutcome && x.TargetId == caseId));
+
+        // Valid dismissal records 7-year RetainUntilUtc and alerts each distinct reporter once
+        Assert.True(await flow.DismissCaseAsync(mod, issuer, caseId, claimed.ClaimToken, "Duplicate and no policy breach"));
+
+        var saved = await db.ModerationCases.AsNoTracking().SingleAsync(x => x.Id == caseId);
+        Assert.Equal(ModerationCaseState.Dismissed, saved.State);
+        Assert.Equal(clock.GetUtcNow().AddYears(7), saved.RetainUntilUtc);
+
+        var alerts = await db.Set<ActivityEntry>().Where(x => x.Target == ActivityTarget.ReportOutcome && x.TargetId == caseId).ToListAsync();
+        Assert.Equal(2, alerts.Count);
+        Assert.Contains(alerts, a => a.OwnerId == rep1.Id && !a.Seen);
+        Assert.Contains(alerts, a => a.OwnerId == rep2.Id && !a.Seen);
+
+        var history = (await flow.GetCaseHistoryAsync(mod))!;
+        Assert.Contains(history, h => h.CaseId == caseId && h.State == ModerationCaseState.Dismissed && h.RetainUntilUtc == clock.GetUtcNow().AddYears(7));
+    }
+
+    [Fact, Trait("AC", "AC-6"), Trait("AC", "AC-8")]
+    public async Task UpholdListingPermanentAndSoftRemovalWithEditAndResubmitLoop()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        var discovery = new Discovery(db, clock);
+        var keys = new EphemeralDataProtectionProvider();
+
+        string admin = "admin-l";
+        string mod = "mod-l";
+        await flow.PermissionAsync(admin, mod, true);
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "sharer-l", ProfileName = "Dara", LocalityId = Maynooth.Id };
+        var rep = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-l", ProfileName = "Aoife" };
+        db.Profiles.AddRange(sharer, rep);
+
+        Guid permId = Guid.NewGuid();
+        var permListing = new Listing
+        {
+            Id = permId,
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Produce,
+            Title = "Illegal Remedy",
+            Description = "Prohibited",
+            PickupId = Maynooth.Id,
+            Quantity = 1,
+            Unit = "kg",
+            SpoilBy = new DateOnly(2026, 12, 20)
+        };
+        Guid softId = Guid.NewGuid();
+        var softListing = new Listing
+        {
+            Id = softId,
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Produce,
+            Title = "Garden Apples",
+            Description = "Call me on 087-0000000",
+            PickupId = Maynooth.Id,
+            Quantity = 2,
+            Unit = "kg",
+            SpoilBy = new DateOnly(2026, 12, 20)
+        };
+        db.Listings.AddRange(permListing, softListing);
+        await db.SaveChangesAsync();
+
+        T AsMember<T>(T page, string sub) where T : PageModel
+        {
+            DefaultHttpContext http = new() { User = MemberPrincipal(issuer, sub) };
+            page.PageContext = new PageContext { HttpContext = http };
+            page.TempData = new TempDataDictionary(http, new StubTempData());
+            return page;
+        }
+
+        // 1. Permanent removal
+        var permReport = await flow.SubmitReportAsync(rep.Id, ReportSubjectKind.Listing, permId, ReportReason.UnsafeOrProhibited, null);
+        var permClaim = (await flow.ClaimCaseAsync(mod, issuer, permReport.CaseId!.Value))!;
+        Assert.True(await flow.UpholdListingAsync(mod, issuer, permReport.CaseId.Value, permClaim.ClaimToken, permanent: true, "Prohibited medical item"));
+
+        Assert.DoesNotContain(await discovery.SearchAsync(Maynooth, 25, null, null, 0, CancellationToken.None), x => x.Id == permId);
+        Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == sharer.Id && a.Target == ActivityTarget.ListingRemoval && a.TargetId == permId));
+        Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == rep.Id && a.Target == ActivityTarget.ReportOutcome && a.TargetId == permReport.CaseId));
+
+        // Sharer cannot unpause or edit permanently removed listing; RemovedModel renders read-only notice for owner only
+        var mine = AsMember(new MineModel(new SharingProfiles(db), discovery, db, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance)), sharer.Subject);
+        await mine.OnPostAsync(permId, permListing.Version, CancellationToken.None);
+        Assert.False((await db.Listings.AsNoTracking().SingleAsync(x => x.Id == permId)).Paused);
+
+        var editPerm = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        var redirectRemoved = Assert.IsType<RedirectToPageResult>(await editPerm.OnGetAsync(permId, OfferKind.Produce, CancellationToken.None));
+        Assert.Equal("Removed", redirectRemoved.PageName);
+        editPerm.PublicationId = permId;
+        editPerm.Kind = OfferKind.Produce;
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await editPerm.OnPostAsync(permId, "save", [], [], CancellationToken.None)).StatusCode);
+
+        var removedForOther = AsMember(new RemovedModel(db, new SharingProfiles(db), discovery), rep.Subject);
+        Assert.IsType<ForbidResult>(await removedForOther.OnGetAsync(permId, CancellationToken.None));
+        var removedForOwner = AsMember(new RemovedModel(db, new SharingProfiles(db), discovery), sharer.Subject);
+        Assert.IsType<PageResult>(await removedForOwner.OnGetAsync(permId, CancellationToken.None));
+        Assert.Equal("Prohibited medical item", removedForOwner.Offer!.ModerationReason);
+
+        // 2. Soft removal -> Sharer edit & resubmit -> Moderator approves resubmission
+        var softReport = await flow.SubmitReportAsync(rep.Id, ReportSubjectKind.Listing, softId, ReportReason.Misleading, "Phone number in text");
+        var softClaim = (await flow.ClaimCaseAsync(mod, issuer, softReport.CaseId!.Value))!;
+        Assert.True(await flow.UpholdListingAsync(mod, issuer, softReport.CaseId.Value, softClaim.ClaimToken, permanent: false, "Remove phone number from description"));
+
+        Assert.DoesNotContain(await discovery.SearchAsync(Maynooth, 25, null, null, 0, CancellationToken.None), x => x.Id == softId);
+        Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == sharer.Id && a.Target == ActivityTarget.ListingResubmit && a.TargetId == softId));
+
+        var editSoft = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        Assert.IsType<PageResult>(await editSoft.OnGetAsync(softId, OfferKind.Produce, CancellationToken.None));
+        Assert.Equal("Remove phone number from description", editSoft.SoftRemovalReason);
+
+        editSoft.Input.Description = "Crisp cooking apples from back garden";
+        // First save triggers Visitor preview
+        Assert.IsType<PageResult>(await editSoft.OnPostAsync(softId, "save", [], [], CancellationToken.None));
+        Assert.NotNull(editSoft.Preview);
+        Assert.NotNull(editSoft.Confirmation);
+
+        // Confirm submits resubmission into Moderator queue
+        var resubRedirect = Assert.IsType<RedirectToPageResult>(await editSoft.OnPostAsync(softId, "confirm", [], [], CancellationToken.None));
+        Assert.Equal("Mine", resubRedirect.PageName);
+
+        // Opening Edit again while awaiting review redirects to Mine
+        var editWhilePending = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        Assert.Equal("Mine", Assert.IsType<RedirectToPageResult>(await editWhilePending.OnGetAsync(softId, OfferKind.Produce, CancellationToken.None)).PageName);
+
+        // Moderator sees PendingResubmissionReview in queue and approves it
+        var queue = (await flow.GetQueueAsync(mod, issuer))!;
+        var resubItem = Assert.Single(queue, x => x.SubjectId == softId && x.State == ModerationCaseState.PendingResubmissionReview);
+        var resubClaim = (await flow.ClaimCaseAsync(mod, issuer, resubItem.CaseId))!;
+        Assert.True(await flow.ReviewResubmissionAsync(mod, issuer, resubItem.CaseId, resubClaim.ClaimToken, approve: true, null));
+
+        // Listing is back in Discovery with updated description!
+        var restored = await discovery.SearchAsync(Maynooth, 25, null, null, 0, CancellationToken.None);
+        Assert.Contains(restored, x => x.Id == softId && x.Description == "Crisp cooking apples from back garden");
+        Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == sharer.Id && a.Target == ActivityTarget.Listing && a.TargetId == softId));
+
+        // Soft-remove again, resubmit, and reject resubmission -> permanent removal
+        var secondReport = await flow.SubmitReportAsync(rep.Id, ReportSubjectKind.Listing, softId, ReportReason.Other, "Still problematic");
+        var secondClaim = (await flow.ClaimCaseAsync(mod, issuer, secondReport.CaseId!.Value))!;
+        Assert.True(await flow.UpholdListingAsync(mod, issuer, secondReport.CaseId.Value, secondClaim.ClaimToken, permanent: false, "Please clarify"));
+        Assert.True(await flow.ResubmitSoftRemovedListingAsync(sharer.Id, softId, discovery.Today, (l, _) => l.Description = "Unchanged bad text", []));
+        var secondResub = (await flow.GetQueueAsync(mod, issuer))!.Single(x => x.SubjectId == softId);
+        var rejectClaim = (await flow.ClaimCaseAsync(mod, issuer, secondResub.CaseId))!;
+        Assert.False(await flow.ReviewResubmissionAsync(mod, issuer, secondResub.CaseId, rejectClaim.ClaimToken, approve: false, ""));
+        Assert.True(await flow.ReviewResubmissionAsync(mod, issuer, secondResub.CaseId, rejectClaim.ClaimToken, approve: false, "Failed to fix violation"));
+        Assert.Equal(ListingModerationStatus.ModerationRemoved, (await db.Listings.AsNoTracking().SingleAsync(x => x.Id == softId)).ModerationStatus);
+    }
+
+    [Fact, Trait("AC", "AC-7"), Trait("AC", "AC-8")]
+    public async Task UpholdMemberReportIssuesFormalWarningOrEscalatesToAdministrator()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+
+        string admin = "admin-m";
+        string mod = "mod-m";
+        await flow.PermissionAsync(admin, mod, true);
+
+        var member1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "mem-w1", ProfileName = "WarnedMember" };
+        var member2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "mem-w2", ProfileName = "EscalatedMember" };
+        var rep1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-w1", ProfileName = "Aoife" };
+        var rep2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep-w2", ProfileName = "Niamh" };
+        db.Profiles.AddRange(member1, member2, rep1, rep2);
+        await db.SaveChangesAsync();
+
+        // 1. Formal warning
+        var warnCase = await flow.SubmitReportAsync(rep1.Id, ReportSubjectKind.Profile, member1.Id, ReportReason.HarassmentOrAbuse, "Unfriendly tone");
+        await flow.SubmitReportAsync(rep2.Id, ReportSubjectKind.Profile, member1.Id, ReportReason.HarassmentOrAbuse, "Second report");
+        var warnClaim = (await flow.ClaimCaseAsync(mod, issuer, warnCase.CaseId!.Value))!;
+        Assert.False(await flow.IssueWarningAsync(mod, issuer, warnCase.CaseId.Value, warnClaim.ClaimToken, ""));
+        Assert.True(await flow.IssueWarningAsync(mod, issuer, warnCase.CaseId.Value, warnClaim.ClaimToken, "Keep community interactions respectful"));
+
+        var warning = await db.ModerationWarnings.SingleAsync(x => x.CaseId == warnCase.CaseId.Value);
+        Assert.Equal(member1.Id, warning.MemberProfileId);
+        Assert.Equal(clock.GetUtcNow().AddYears(7), warning.RetainUntilUtc);
+
+        var memberAlert = await db.Set<ActivityEntry>().SingleAsync(a => a.OwnerId == member1.Id && a.Target == ActivityTarget.Warning);
+        Assert.Contains("Keep community interactions respectful", memberAlert.Summary);
+
+        var reporterAlerts = await db.Set<ActivityEntry>().Where(a => a.Target == ActivityTarget.ReportOutcome && a.TargetId == warnCase.CaseId).ToListAsync();
+        Assert.Equal(2, reporterAlerts.Count);
+        Assert.All(reporterAlerts, a =>
+        {
+            Assert.Equal("Your report was upheld and action was taken.", a.Summary);
+            Assert.DoesNotContain("warning", a.Summary, StringComparison.OrdinalIgnoreCase);
+        });
+
+        // 2. Escalation to Administrator
+        var escCase = await flow.SubmitReportAsync(rep1.Id, ReportSubjectKind.Profile, member2.Id, ReportReason.HarassmentOrAbuse, "Severe threats");
+        var escClaim = (await flow.ClaimCaseAsync(mod, issuer, escCase.CaseId!.Value))!;
+        Assert.False(await flow.EscalateCaseAsync(mod, issuer, escCase.CaseId.Value, escClaim.ClaimToken, "  "));
+        Assert.True(await flow.EscalateCaseAsync(mod, issuer, escCase.CaseId.Value, escClaim.ClaimToken, "Recommend immediate account suspension"));
+
+        var escalated = await db.ModerationCases.AsNoTracking().SingleAsync(x => x.Id == escCase.CaseId.Value);
+        Assert.Equal(ModerationCaseState.Escalated, escalated.State);
+        Assert.Null(escalated.ClaimToken);
+        Assert.DoesNotContain((await flow.GetQueueAsync(mod, issuer))!, q => q.CaseId == escCase.CaseId.Value);
+        // Reporters are NOT alerted prematurely before SysAdmin finalises the escalation
+        Assert.False(await db.Set<ActivityEntry>().AnyAsync(a => a.Target == ActivityTarget.ReportOutcome && a.TargetId == escCase.CaseId.Value));
     }
 
     private sealed class StubTempData : ITempDataProvider

@@ -1,0 +1,34 @@
+@page "{id:guid}"
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Listings.RemovedModel
+@{ ViewData["Title"] = "Listing moderation notice"; }
+
+@if (Model.Offer is { } offer)
+{
+    <h1>@offer.Title</h1>
+    <p><strong>@offer.Kind · @offer.Status(Model.Today)</strong></p>
+
+    @if (!string.IsNullOrEmpty(offer.ModerationReason))
+    {
+        <p role="status">Moderator reason: @offer.ModerationReason</p>
+    }
+
+    @if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+    {
+        <p>This listing was permanently removed by a Moderator and cannot be edited or republished.</p>
+    }
+    else if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
+    {
+        @if (Model.PendingResubmission)
+        {
+            <p>Your revised listing has been resubmitted and is awaiting Moderator review.</p>
+        }
+        else if (!offer.Expired(Model.Today))
+        {
+            <p>This listing is hidden from Discovery until you update it to address the reason above and resubmit it for Moderator review.</p>
+            <p><a class="action" asp-page="Edit" asp-route-id="@offer.Id">Edit and resubmit for review</a></p>
+        }
+    }
+
+    <p><a asp-page="Mine">Back to my listings</a></p>
+}
