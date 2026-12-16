@@ -1,22 +1,159 @@
 using MarketConnect.Data;
+using MarketConnect.Domain;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages.Exchanges;
 
-public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exchanges) : PageModel
+public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw }
+
+// One line of the conversation: a message with its author, or a proposal event told in words.
+public sealed record ConversationLine(DateTimeOffset At, string? Author, string Text);
+
+public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exchanges, ILogger<DetailsModel> logger)
+    : PageModel
 {
-    public ExchangeSummary Exchange { get; private set; } = null!;
+    // Null only when a failed save is followed by a failed reload.
+    public ExchangeSummary? Exchange { get; private set; }
     public Guid MemberId { get; private set; }
-    public bool IsSharer => Exchange.SharerId == MemberId;
+    public TermsProposal? Agreed { get; private set; }
+    public TermsProposal? Pending { get; private set; }
+    public IReadOnlyList<ConversationLine> Conversation { get; private set; } = [];
+    // The action whose save failed, or whose input was refused, so the page offers it again.
+    public ExchangeAction? FailedAction { get; private set; }
+    public bool SaveFailed { get; private set; }
+    public bool IsSharer => Exchange?.SharerId == MemberId;
+    public bool CanAct => Exchange is { IsActive: true };
+    public bool ShowProposalForm => CanAct && (ProposeOpen || FailedAction == ExchangeAction.Propose);
+
+    [BindProperty(SupportsGet = true)] public bool ProposeOpen { get; set; }
+    // The exchange version the party proposed against. After a failed save it stays the one they submitted.
+    [BindProperty] public Guid Version { get; set; }
+    [BindProperty] public Guid ProposalId { get; set; }
+    [BindProperty] public string? Body { get; set; }
+    [BindProperty] public DateOnly? HandoverOn { get; set; }
+    [BindProperty] public DateOnly? ReturnBy { get; set; }
+    [BindProperty] public decimal? Quantity { get; set; }
+    [BindProperty] public string? InReturn { get; set; }
+
+    public DateOnly Today => exchanges.Today;
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
         if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
         // Anyone other than the two parties sees the same 404 as an exchange that doesn't exist.
-        if (await exchanges.LoadForPartyAsync(member.Id, id, ct) is not { } exchange) return NotFound();
-        Exchange = exchange;
-        MemberId = member.Id;
+        if (!await LoadAsync(member.Id, id, ct)) return NotFound();
+        Version = Exchange!.Version;
+        if (ProposeOpen) Prefill();
         return Page();
+    }
+
+    public Task<IActionResult> OnPostMessageAsync(Guid id, CancellationToken ct) =>
+        ActAsync(id, ExchangeAction.Message, member => exchanges.SendMessageAsync(member, id, Body, ct), ct);
+
+    public Task<IActionResult> OnPostProposeAsync(Guid id, CancellationToken ct) =>
+        ActAsync(id, ExchangeAction.Propose, member => exchanges.ProposeAsync(member, id, Version,
+            new TermsInput(HandoverOn, ReturnBy, Quantity, InReturn), ct), ct);
+
+    public Task<IActionResult> OnPostRespondAsync(Guid id, bool accept, CancellationToken ct) =>
+        ActAsync(id, accept ? ExchangeAction.Accept : ExchangeAction.Decline,
+            member => exchanges.RespondAsync(member, ProposalId, accept, ct), ct);
+
+    public Task<IActionResult> OnPostWithdrawAsync(Guid id, CancellationToken ct) =>
+        ActAsync(id, ExchangeAction.Withdraw, member => exchanges.WithdrawAsync(member, ProposalId, ct), ct);
+
+    private async Task<IActionResult> ActAsync(Guid id, ExchangeAction action,
+        Func<Guid, Task<ExchangeActionResult>> act, CancellationToken ct)
+    {
+        if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
+        ExchangeActionResult result;
+        try
+        {
+            result = await act(member.Id);
+        }
+        catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
+        {
+            logger.LogError(ex, "Could not save an exchange action {Action}", action);
+            try { await LoadAsync(member.Id, id, ct); }
+            catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
+            FailedAction = action;
+            SaveFailed = true;
+            Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return Page();
+        }
+
+        switch (result.Outcome)
+        {
+            case ExchangeActionOutcome.NotFound:
+                return NotFound();
+            case ExchangeActionOutcome.Invalid:
+                if (!await LoadAsync(member.Id, id, ct)) return NotFound();
+                foreach (var error in result.Errors) ModelState.AddModelError("", error);
+                FailedAction = action;
+                return Page();
+        }
+        TempData["Notice"] = (result.Outcome, action) switch
+        {
+            (ExchangeActionOutcome.Done, ExchangeAction.Message) => null,
+            (ExchangeActionOutcome.Done, ExchangeAction.Propose) => "Terms proposed.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Accept) => "Terms agreed.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
+            (ExchangeActionOutcome.Done, _) => "Proposal withdrawn.",
+            (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
+            (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
+            (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
+            _ => "The terms changed. Check the latest terms before proposing."
+        };
+        return RedirectToPage("/Exchanges/Details", null, new { id },
+            action == ExchangeAction.Message ? "latest" : "terms");
+    }
+
+    // The proposal form starts from the pending proposal, then the agreed terms, then the request's dates.
+    private void Prefill()
+    {
+        var from = Pending ?? Agreed;
+        HandoverOn = from?.HandoverOn ?? Exchange!.RequestFrom;
+        ReturnBy = from is null ? Exchange!.RequestUntil : from.ReturnBy;
+        Quantity = from?.Quantity;
+        InReturn = from?.InReturn;
+    }
+
+    private async Task<bool> LoadAsync(Guid memberId, Guid id, CancellationToken ct)
+    {
+        if (await exchanges.LoadForPartyAsync(memberId, id, ct) is not { } exchange) return false;
+        Exchange = exchange;
+        MemberId = memberId;
+        var history = await exchanges.HistoryAsync(id, ct);
+        Agreed = history.Proposals.SingleOrDefault(p => p.Id == exchange.AgreedProposalId);
+        Pending = history.Proposals.SingleOrDefault(p => p.State == ProposalState.Pending);
+        Conversation = Lines(exchange, history);
+        return true;
+    }
+
+    public string NameOf(Guid partyId) =>
+        ExchangeDisplay.Party(partyId == Exchange!.SeekerId ? Exchange.SeekerName : Exchange.SharerName);
+
+    // Messages and proposal events, oldest first. A replaced proposal needs no line: the proposal that replaced it has one.
+    private IReadOnlyList<ConversationLine> Lines(ExchangeSummary exchange, ExchangeHistory history)
+    {
+        List<ConversationLine> lines = [.. history.Messages.Select(m => new ConversationLine(m.SentAt, NameOf(m.AuthorId), m.Body))];
+        foreach (var p in history.Proposals)
+        {
+            var proposer = NameOf(p.ProposedById);
+            var responder = NameOf(p.ProposedById == exchange.SeekerId ? exchange.SharerId : exchange.SeekerId);
+            var terms = ExchangeDisplay.Line(p, exchange.Kind, exchange.ListingUnit);
+            lines.Add(new(p.CreatedAt, null, $"{proposer} proposed {(p.IsChange ? "a change to the terms" : "terms")}: {terms}"));
+            if (p.RespondedAt is not { } at) continue;
+            var what = p.IsChange ? "the change" : "the terms";
+            string? said = p.State switch
+            {
+                ProposalState.Accepted => $"{responder} {(p.IsChange ? "accepted the change" : "agreed the terms")}",
+                ProposalState.Declined => $"{responder} declined {what}",
+                ProposalState.Withdrawn => $"{proposer} withdrew {(p.IsChange ? "the change" : "the proposal")}",
+                _ => null
+            };
+            if (said != null) lines.Add(new(at, null, said));
+        }
+        return [.. lines.OrderBy(l => l.At)];
     }
 }

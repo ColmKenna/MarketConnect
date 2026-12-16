@@ -1,12 +1,25 @@
 @page "{id:guid}"
+@using System.Globalization
 @using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
 @model MarketConnect.App.Pages.Exchanges.DetailsModel
-@{
-    var exchange = Model.Exchange;
-    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
-    ViewData["Title"] = $"Exchange for {exchange.ListingTitle}";
-}
+@{ ViewData["Title"] = Model.Exchange is { } loaded ? $"Exchange for {loaded.ListingTitle}" : "Exchange"; }
 <a asp-page="/Exchanges/Index">All exchanges</a>
+@if (Model.Exchange is not { } exchange)
+{
+    <h1>Exchange</h1>
+    <p role="alert">We couldn't save that. Try again.</p>
+    <a asp-page="/Exchanges/Details" asp-route-id="@RouteData.Values["id"]">Reload the exchange</a>
+    return;
+}
+@{
+    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
+    var pending = Model.Pending;
+    var mine = pending?.ProposedById == Model.MemberId;
+    // Agreed dates may already be in the past, and a change may keep them, so only first proposals set a minimum.
+    var minDate = Model.Agreed is null ? Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+}
 <h1>Exchange for @exchange.ListingTitle</h1>
 @if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
 <p><strong>@ExchangeDisplay.State(exchange.State)</strong></p>
@@ -18,3 +31,141 @@
     <dd>@RequestDisplay.IrishTime(exchange.OpenedAt)</dd>
 </dl>
 <p><a asp-page="/Requests/Details" asp-route-id="@exchange.RequestId">View the request</a></p>
+@if (!Model.CanAct) { <p role="status">This exchange has ended. The conversation and terms are kept for reference.</p> }
+
+<section id="terms" aria-labelledby="terms-heading">
+    <h2 id="terms-heading">@(Model.Agreed is null ? "Terms" : "Agreed terms")</h2>
+    @if (Model.Agreed is { } agreed)
+    {
+        <dl>
+            @foreach (var (label, value) in ExchangeDisplay.Terms(agreed, exchange.Kind, exchange.ListingUnit))
+            {
+                <dt>@label</dt>
+                <dd>@value</dd>
+            }
+        </dl>
+        <p>Proposed by @Model.NameOf(agreed.ProposedById) · agreed @RequestDisplay.IrishTime(exchange.AgreedAt!.Value)</p>
+    }
+    else
+    {
+        <p>No terms agreed yet.</p>
+    }
+    @if (pending is not null)
+    {
+        <h3>@(pending.IsChange ? "Proposed change" : "Proposed terms")</h3>
+        if (pending.IsChange && Model.Agreed is { } current)
+        {
+            <ul>
+                @foreach (var change in ExchangeDisplay.Changes(current, pending, exchange.Kind, exchange.ListingUnit))
+                {
+                    <li>@change</li>
+                }
+            </ul>
+        }
+        else
+        {
+            <dl>
+                @foreach (var (label, value) in ExchangeDisplay.Terms(pending, exchange.Kind, exchange.ListingUnit))
+                {
+                    <dt>@label</dt>
+                    <dd>@value</dd>
+                }
+            </dl>
+        }
+        <p>Proposed by @Model.NameOf(pending.ProposedById) · @RequestDisplay.IrishTime(pending.CreatedAt)@(mine ? $" · waiting for {counterparty.Name}" : "")</p>
+        if (Model.CanAct)
+        {
+            if (Model.SaveFailed && Model.FailedAction is ExchangeAction.Accept or ExchangeAction.Decline or ExchangeAction.Withdraw)
+            {
+                <p role="alert">We couldn't save that. Try again.</p>
+            }
+            if (mine)
+            {
+                <form method="post" asp-page-handler="Withdraw" asp-route-id="@exchange.Id">
+                    <input type="hidden" name="ProposalId" value="@pending.Id" />
+                    <button type="submit">@(pending.IsChange ? "Withdraw change" : "Withdraw proposal")</button>
+                </form>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="Respond" asp-route-id="@exchange.Id">
+                    <input type="hidden" name="ProposalId" value="@pending.Id" />
+                    <button type="submit" name="accept" value="true">@(pending.IsChange ? "Accept change" : "Accept terms")</button>
+                    <button type="submit" name="accept" value="false">@(pending.IsChange ? "Decline change" : "Decline")</button>
+                </form>
+            }
+        }
+    }
+    @if (Model.ShowProposalForm)
+    {
+        <form id="propose" method="post" asp-page-handler="Propose" asp-route-id="@exchange.Id">
+            <h3>@(Model.Agreed is null ? "Propose terms" : "Propose a change")</h3>
+            @if (Model.FailedAction == ExchangeAction.Propose)
+            {
+                if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+                <div asp-validation-summary="ModelOnly" role="alert"></div>
+            }
+            <input type="hidden" asp-for="Version" />
+            <label asp-for="HandoverOn">Handover on</label>
+            <input asp-for="HandoverOn" type="date" required min="@minDate" />
+            @if (exchange.Kind == OfferKind.Item)
+            {
+                <label asp-for="ReturnBy">Return by</label>
+                <input asp-for="ReturnBy" type="date" required min="@minDate" />
+            }
+            else
+            {
+                <label asp-for="Quantity">Quantity@(exchange.ListingUnit is { } unit ? $" ({unit})" : "")</label>
+                <input asp-for="Quantity" type="number" step="any" min="0" max="@exchange.ListingQuantity?.ToString("0.###", CultureInfo.InvariantCulture)"
+                       required="@(exchange.ListingQuantity != null)" />
+            }
+            <label asp-for="InReturn">In return (optional)</label>
+            <input asp-for="InReturn" maxlength="@ExchangeRules.InReturnMaxLength" />
+            <button type="submit">@(Model.SaveFailed ? "Try again" : Model.Agreed is null ? "Propose terms" : "Propose change")</button>
+            <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="terms">Cancel</a></p>
+        </form>
+    }
+    else if (Model.CanAct)
+    {
+        <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-route-proposeOpen="true"
+              asp-fragment="propose">@(Model.Agreed is null ? pending is null ? "Propose terms" : "Propose different terms" : "Propose a change")</a></p>
+    }
+</section>
+
+<section aria-labelledby="conversation-heading">
+    <h2 id="conversation-heading">Conversation</h2>
+    @if (Model.Conversation.Count == 0) { <p>No messages yet. Messages are only seen by you and @counterparty.Name.</p> }
+    else
+    {
+        <ol>
+            @for (var i = 0; i < Model.Conversation.Count; i++)
+            {
+                var line = Model.Conversation[i];
+                <li id="@(i == Model.Conversation.Count - 1 ? "latest" : null)">
+                    @if (line.Author is { } author)
+                    {
+                        <p><strong>@author</strong> · <time datetime="@line.At.ToString("O")">@RequestDisplay.IrishTime(line.At)</time></p>
+                        <p>@line.Text</p>
+                    }
+                    else
+                    {
+                        <p><em>@line.Text</em> · <time datetime="@line.At.ToString("O")">@RequestDisplay.IrishTime(line.At)</time></p>
+                    }
+                </li>
+            }
+        </ol>
+    }
+    @if (Model.CanAct)
+    {
+        <form method="post" asp-page-handler="Message" asp-route-id="@exchange.Id">
+            @if (Model.FailedAction == ExchangeAction.Message)
+            {
+                if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+                <div asp-validation-summary="ModelOnly" role="alert"></div>
+            }
+            <label asp-for="Body">Message</label>
+            <textarea asp-for="Body" rows="3" required maxlength="@ExchangeRules.MessageMaxLength"></textarea>
+            <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Message ? "Try again" : "Send")</button>
+        </form>
+    }
+</section>

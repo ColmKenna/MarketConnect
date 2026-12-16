@@ -58,6 +58,7 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider tim
     public const string MessageAlertPrefix = "New messages from ";
 
     public DateTimeOffset Now => time.GetUtcNow();
+    public DateOnly Today => ListingVisibility.Today(time);
 
     private IQueryable<ExchangeSummary> Summaries() =>
         from e in db.Exchanges.AsNoTracking()

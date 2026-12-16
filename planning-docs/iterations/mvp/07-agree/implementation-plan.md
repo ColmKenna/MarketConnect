@@ -293,7 +293,7 @@ Reused regression evidence: `RequestTests`, `RequestPageTests`, `RequestClockTes
 **Depends on:** T-1
 **Design constraints:**
 - `SendMessageAsync(memberId, exchangeId, body)`: 1–2,000 characters, trimmed, active exchanges only, contact details allowed.
-- Message alert: one unseen `New messages from {name}` alert per recipient per exchange. If an unseen one exists for that exchange and recipient, refresh its `At` instead of adding another.
+- Message alert: one unseen `New messages from {name}` alert per recipient per exchange. If an unseen one exists for that exchange and recipient, replace it with a new one, so it moves to the top of Activity, which is ordered by id (Scenario Review).
 - `ProposeAsync(memberId, exchangeId, terms, exchangeVersion)`:
   - Validates the terms rules.
   - Any Pending proposal becomes Replaced.
@@ -304,7 +304,7 @@ Reused regression evidence: `RequestTests`, `RequestPageTests`, `RequestClockTes
   - Accept sets `AgreedProposalId` and `AgreedAt`, and `State = Agreed` on the first agreement. It alerts the proposer with `{name} agreed the terms for “{title}”`.
   - Decline alerts the proposer with `{name} declined your proposed terms for “{title}”`.
 - `WithdrawAsync(memberId, proposalId)`: proposer only, no alert.
-- Every action bumps the exchange `Version` and runs in `Atomic` with `UPDLOCK` on the exchange.
+- Every action runs in `Atomic` with `UPDLOCK` on the exchange. Proposals, responses and withdrawals bump the exchange `Version`. Messages don't check or bump it, so chatting never makes an open proposal form stale (Scenario Review).
 - Page layout:
   - Header (listing, counterparty, state), then the terms panel ("Agreed terms" and any "Proposed change" with text diffs such as "Return by: 21 Dec → 23 Dec", or "No terms agreed yet"), then the conversation as an ordered list, then the message form.
   - The proposal form is pre-filled from the request on first use and from the agreed terms for a change.

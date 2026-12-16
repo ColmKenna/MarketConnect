@@ -185,6 +185,17 @@ public sealed class ExchangeTermsTests(RequestSite site)
         Assert.Empty(await TermsAlertsAsync(db, s.Dara.Id));
     }
 
+    [Fact, Trait("AC", "AC-3")]
+    public void ProduceWithoutListedQuantityTakesBlankOrPositiveQuantity()
+    {
+        IReadOnlyList<string> Errors(decimal? quantity) => ExchangeWorkflow.ValidateTerms(
+            new TermsInput(Dec20, null, quantity, null), OfferKind.Produce, listedQuantity: null, unit: null, Today, null);
+
+        Assert.Empty(Errors(null));
+        Assert.Empty(Errors(12));
+        Assert.Equal(["Enter a quantity more than 0, or leave it blank."], Errors(0));
+    }
+
     [Fact, Trait("AC", "AC-2")]
     public async Task CounterProposalReplacesPending()
     {
