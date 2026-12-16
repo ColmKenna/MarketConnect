@@ -75,13 +75,12 @@ public sealed class SharingProfileTests : IClassFixture<ProfileDatabase>
         var summary = await new SharingProfiles(reader).ReadAsync(profile.Id, default);
         Assert.NotNull(summary);
         Assert.Equal(profile.ProfileName, summary.ProfileName);
-        Assert.Equal(profile.IsVerified, summary.IsVerified);
 
         // A new DTO field must be explicitly mapped to a visibility rule before shipping.
         var currentFields = new Dictionary<ProfileField, string[]>
         {
             [ProfileField.ProfileName] = [nameof(ProfileSummary.ProfileName)],
-            [ProfileField.Verification] = [nameof(ProfileSummary.IsVerified), nameof(ProfileSummary.Status)]
+            [ProfileField.Verification] = [nameof(ProfileSummary.Status)]
         };
         Assert.Equal(profile.Trust, summary.Status);
         Assert.Equal(["Address", "Identity", "Previous"], typeof(Trust).GetProperties().Select(p => p.Name).Order());

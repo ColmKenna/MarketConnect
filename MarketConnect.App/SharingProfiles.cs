@@ -36,8 +36,8 @@ public sealed class SharingProfiles(MarketConnectDbContext db)
 
     public Task<ProfileSummary?> ReadAsync(Guid id, CancellationToken ct) =>
         db.Profiles.Where(p => p.Id == id)
-            .Select(p => new ProfileSummary(p.ProfileName, p.IsVerified, new Trust(p.IdentityApproved, p.AddressApproved, p.PreviousAddress)))
+            .Select(p => new ProfileSummary(p.ProfileName, new Trust(p.IdentityApproved, p.AddressApproved, p.PreviousAddress)))
             .SingleOrDefaultAsync(ct);
 }
 
-public sealed record ProfileSummary(string ProfileName, bool IsVerified, Trust? Status = null);
+public sealed record ProfileSummary(string ProfileName, Trust Status);

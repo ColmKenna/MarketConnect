@@ -65,7 +65,7 @@ public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privac
         Viewer = owner;
         IsPrivate = IsOwner && owner.IsPrivate;
         Profile = IsOwner
-            ? new ProfileSummary(owner.ProfileName, owner.IsVerified)
+            ? new ProfileSummary(owner.ProfileName, owner.Trust)
             : await profiles.ReadAsync(id, ct);
         if (Profile == null) return NotFound();
         return Page();

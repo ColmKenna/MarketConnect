@@ -35,10 +35,15 @@ public sealed class VerificationModel(UserManager<ApplicationUser> users, Verifi
         var held = await workflow.Review(Actor, Issuer, id, null, ReviewAction.Claim);
         if (held == null) return ConflictResult();
         Review = await workflow.Review(Actor, Issuer, id, held.Item.Claim, ReviewAction.View);
-        if (Review == null || await users.FindByIdAsync(Review.Subject) is not
-            { RegistrationConsentUtc: not null, FullName: { } name }) return ConflictResult();
-        RegisteredName = name;
-        return Page();
+        if (Review != null && await users.FindByIdAsync(Review.Subject) is
+            { RegistrationConsentUtc: not null, FullName: { } name })
+        {
+            RegisteredName = name;
+            return Page();
+        }
+        // Nothing will render to exit this claim, so release it rather than lock the case for 15 minutes.
+        await workflow.Review(Actor, Issuer, id, held.Item.Claim, ReviewAction.Exit);
+        return ConflictResult();
     }
 
     private ContentResult ConflictResult() => new() { StatusCode = 409, ContentType = "text/html",

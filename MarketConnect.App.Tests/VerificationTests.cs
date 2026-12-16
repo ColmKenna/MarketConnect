@@ -87,7 +87,7 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
         clock.Advance(TimeSpan.FromMinutes(10));
         Assert.NotNull(await flow.Review(who, issuer, id, token, ReviewAction.Renew));
         clock.Advance(TimeSpan.FromMinutes(14));
-        Assert.Null(await flow.Review(Staff, issuer, id, null, ReviewAction.Claim));
+        Assert.Null(await flow.Review(who == Staff ? "other" : Staff, issuer, id, null, ReviewAction.Claim));
         Assert.Equal(new byte[] { 1 }, (await flow.Review(who, issuer, id, token, ReviewAction.Read))!.Image);
         Assert.True(await a.Set<ReviewAudit>().AnyAsync(x => x.CaseId == id && x.Action == "Read page 0" && x.Actor == who));
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -100,6 +100,23 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
             Assert.Null(await flow.Review(Staff, issuer, id, final, action, confirmed: true));
         await flow.Permission("admin", Staff, true);
         Assert.Null(await flow.Review(Staff, issuer, id, final, ReviewAction.Check));
+    }
+
+    [Fact]
+    public async Task HolderReclaimRetiresOldTokenWithoutLockingOthersOut()
+    {
+        await using var a = database.Open();
+        var flow = await Start(a);
+        await flow.Permission("admin", "other", true);
+        var id = await Submit(flow);
+        var first = await Claim(flow, id);
+        var second = await Claim(flow, id);
+        Assert.NotEqual(first, second);
+        Assert.Null(await flow.Review("other", issuer, id, null, ReviewAction.Claim));
+        Assert.Null(await flow.Review(Staff, issuer, id, first, ReviewAction.Exit));
+        Assert.NotNull(await flow.Review(Staff, issuer, id, second, ReviewAction.Read));
+        Assert.NotNull(await flow.Review(Staff, issuer, id, second, ReviewAction.Exit));
+        Assert.NotNull(await flow.Review("other", issuer, id, null, ReviewAction.Claim));
     }
 
     [Fact]

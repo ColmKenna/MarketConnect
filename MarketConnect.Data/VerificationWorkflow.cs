@@ -170,8 +170,10 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         var p = await Lock(owner.Value);
         var item = await Cases.SingleAsync(x => x.Id == id);
         var active = item.Until > Now;
+        // A reviewer may reclaim their own live case (double-click, refresh); the new token
+        // retires the old page so its late Exit beacon cannot release the new claim.
         if (p.Issuer != issuer || p.Subject == actor || string.IsNullOrWhiteSpace(p.Subject) ||
-            item.State != Outcome.Pending || (action == ReviewAction.Claim ? active :
+            item.State != Outcome.Pending || (action == ReviewAction.Claim ? active && item.Reviewer != actor :
                 !active || token == null || item.Claim != token || item.Reviewer != actor))
         {
             Audit(actor, $"Denied {action}", item);
