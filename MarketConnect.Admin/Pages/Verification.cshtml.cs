@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.Admin.Pages;
 
-[Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[Authorize, RequiresSharingSchema, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class VerificationModel(UserManager<ApplicationUser> users, VerificationWorkflow workflow,
     IConfiguration config) : PageModel
 {

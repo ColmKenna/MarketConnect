@@ -33,6 +33,7 @@ builder.Services.AddScoped<ReviewerAdministration>();
 builder.Services.AddDbContext<MarketConnect.Data.MarketConnectDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("MarketConnectDb")));
 builder.Services.AddScoped<MarketConnect.Data.VerificationWorkflow>();
+builder.Services.AddSingleton<SharingSchemaGate>();
 builder.Services.AddScoped<RegistrationMailDelivery>();
 builder.Services.AddSingleton<IRegistrationMailSender, LocalRegistrationMailSender>();
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Registration:Enabled"))

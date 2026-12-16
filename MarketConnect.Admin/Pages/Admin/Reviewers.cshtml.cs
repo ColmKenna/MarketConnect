@@ -1,10 +1,11 @@
+using MarketConnect.Admin.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.Admin.Pages.Admin;
 
-[Authorize(Policy = "SysAdminOnly")]
+[Authorize(Policy = "SysAdminOnly"), RequiresSharingSchema]
 public sealed class ReviewersModel(ReviewerAdministration administration) : PageModel
 {
     [TempData] public string? Status { get; set; }

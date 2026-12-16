@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MarketConnect.Admin.Pages;
 
-[Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[Authorize, RequiresSharingSchema, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class CorrectNameModel(SignInManager<ApplicationUser> signIn, MemberAccess access,
     ApplicationDbContext identity, MarketConnectDbContext sharing, VerificationWorkflow workflow,
     IConfiguration config) : PageModel

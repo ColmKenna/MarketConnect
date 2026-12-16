@@ -112,9 +112,9 @@ sequenceDiagram
     actor M as Member
     participant App as MarketConnect.App
     participant Admin as MarketConnect.Admin
-    participant V as Verification service (proposed)
+    participant V as Verification service, proposed
     participant DB as MarketConnectDb
-    participant Files as Private evidence store (proposed)
+    participant Files as Private evidence store, proposed
     actor R as Reviewer
     M->>App: Choose identity or address and submit
     App->>Admin: Validate session and registered identity

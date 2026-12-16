@@ -176,6 +176,11 @@ public partial class _20261216094033_MemberVerification : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        // Up refuses legacy verified profiles, so clear the flag M4 approvals set before
+        // their dates are dropped; otherwise re-applying M4 would fail its own guard.
+        migrationBuilder.Sql(
+            "UPDATE Profiles SET IsVerified = 0 WHERE IdentityApproved IS NOT NULL OR AddressApproved IS NOT NULL;");
+
         migrationBuilder.DropTable(
             name: "ActivityEntry");
 

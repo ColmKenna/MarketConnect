@@ -7,11 +7,14 @@ namespace MarketConnect.App;
 public static class Evidence
 {
     public const int Limit = 10 * 1024 * 1024;
+    private const int RenderedLimit = 64 * 1024 * 1024;
 
     public static async Task<List<byte[]>> Render(IFormFileCollection files, CancellationToken ct)
     {
         if (files.Count is < 1 or > 3) throw new InvalidDataException("Choose one to three files.");
         List<byte[]> pages = [];
+        long rendered = 0;
+        var tooLarge = false;
         foreach (var file in files)
         {
             if (file.Length is <= 0 or > Limit) throw new InvalidDataException("Each file must be non-empty and at most 10 MB.");
@@ -27,6 +30,8 @@ public static class Evidence
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (tooLarge)
+                    throw new InvalidDataException("These files are too large to review together. Upload fewer pages or smaller files.");
                 throw new InvalidDataException("Replace the unreadable file. Use JPEG, PNG (up to 32 megapixels) or an unlocked PDF up to 30 pages.");
             }
         }
@@ -35,7 +40,12 @@ public static class Evidence
         void Add(SKBitmap bitmap)
         {
             using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-            if (pages.Sum(x => x.Length) + jpeg.Size > 64 * 1024 * 1024) throw new InvalidDataException();
+            rendered += jpeg.Size;
+            if (rendered > RenderedLimit)
+            {
+                tooLarge = true;
+                throw new InvalidDataException();
+            }
             pages.Add(jpeg.ToArray());
         }
     }
@@ -70,7 +80,38 @@ public static class Evidence
             || (long)codec.Info.Width * codec.Info.Height > 32_000_000) throw new InvalidDataException();
         using var bitmap = new SKBitmap(codec.Info.Width, codec.Info.Height);
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success) throw new InvalidDataException();
-        add(bitmap);
+        if (codec.EncodedOrigin == SKEncodedOrigin.TopLeft)
+        {
+            add(bitmap);
+            return;
+        }
+        // The JPEG is re-encoded without EXIF, so apply the camera's orientation to the pixels now.
+        using var upright = Orient(bitmap, codec.EncodedOrigin);
+        add(upright);
+    }
+
+    private static SKBitmap Orient(SKBitmap source, SKEncodedOrigin origin)
+    {
+        float w = source.Width, h = source.Height;
+        var transform = origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),
+            SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightTop => new SKMatrix(0, -1, h, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, h, -1, 0, w, 0, 0, 1),
+            SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1),
+            _ => SKMatrix.Identity
+        };
+        var swapsAxes = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var upright = swapsAxes ? new SKBitmap(source.Height, source.Width) : new SKBitmap(source.Width, source.Height);
+        using var canvas = new SKCanvas(upright);
+        canvas.SetMatrix(transform);
+        using var image = SKImage.FromBitmap(source);
+        canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
+        return upright;
     }
 }
 

@@ -59,9 +59,14 @@ public record Trust(DateTimeOffset? Identity, DateTimeOffset? Address, bool Prev
     public override string ToString()
     {
         List<string> labels = [];
-        if (Identity is { } date) labels.Add($"Identity verified · {date:d MMM yyyy}");
+        if (Identity is { } date) labels.Add($"Identity verified · {IrishDate(date)}");
         if (Address is { } grant)
-            labels.Add($"{(Previous ? "Verified (previous address)" : "Address verified")} · {grant:d MMM yyyy}");
+            labels.Add($"{(Previous ? "Verified (previous address)" : "Address verified")} · {IrishDate(grant)}");
         return labels.Count == 0 ? "Not yet verified" : string.Join(" · ", labels);
     }
+
+    private static readonly TimeZoneInfo Ireland = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
+
+    private static string IrishDate(DateTimeOffset at) =>
+        TimeZoneInfo.ConvertTime(at, Ireland).ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 }

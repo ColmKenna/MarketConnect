@@ -2,6 +2,8 @@ using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -310,6 +312,58 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
         var result = await Evidence.Render(files, default);
         Assert.Equal(3, result.Count);
         Assert.All(result, bytes => Assert.True(bytes.AsSpan().StartsWith(new byte[] { 255, 216, 255 })));
+    }
+
+    [Fact]
+    public async Task CameraOrientationIsAppliedBeforeExifIsDropped()
+    {
+        // 60x40 landscape pixels, red along the top edge, tagged "rotate 90 degrees clockwise to view".
+        using var bitmap = new SkiaSharp.SKBitmap(60, 40);
+        bitmap.Erase(SkiaSharp.SKColors.Green);
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap))
+            canvas.DrawRect(0, 0, 60, 10, new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Red });
+        using var encoded = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 95);
+        var jpeg = WithExifOrientation(encoded.ToArray(), 6);
+        var result = await Evidence.Render(new FormFileCollection { new FormFile(new MemoryStream(jpeg), 0, jpeg.Length, "files", "photo.jpg") }, default);
+
+        using var page = SkiaSharp.SKBitmap.Decode(Assert.Single(result));
+        Assert.Equal((40, 60), (page.Width, page.Height));
+        Assert.True(page.GetPixel(37, 30).Red > 200, "top edge should now be on the right");
+        Assert.True(page.GetPixel(2, 30).Red < 80, "left edge should be the green body");
+    }
+
+    private static byte[] WithExifOrientation(byte[] jpeg, ushort orientation)
+    {
+        // Minimal little-endian TIFF IFD with a single Orientation (0x0112) SHORT entry.
+        byte[] exif = [.."Exif\0\0"u8, (byte)'I', (byte)'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0,
+            (byte)orientation, 0, 0, 0, 0, 0, 0, 0];
+        var length = exif.Length + 2;
+        return [jpeg[0], jpeg[1], 0xFF, 0xE1, (byte)(length >> 8), (byte)length, ..exif, ..jpeg.AsSpan(2)];
+    }
+
+    [Fact]
+    public void ApprovalDatesUseTheIrishCalendarDay()
+    {
+        var lateUtc = new DateTimeOffset(2026, 6, 1, 23, 30, 0, TimeSpan.Zero);
+        Assert.Equal("Identity verified · 2 Jun 2026", new Trust(lateUtc, null, false).ToString());
+    }
+
+    [Fact]
+    public async Task VerificationMigrationCanBeRolledBackAfterApprovalsAndReapplied()
+    {
+        await using var db = database.Open($"Rollback{Guid.NewGuid():N}");
+        try
+        {
+            await db.Database.MigrateAsync();
+            db.Profiles.Add(new SharingProfile { Issuer = issuer, Subject = "member", ProfileName = "Test",
+                IsVerified = true, IdentityApproved = clock.GetUtcNow() });
+            await db.SaveChangesAsync();
+            var migrator = db.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261215161232_DiscoverListings");
+            await migrator.MigrateAsync();
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        }
+        finally { await db.Database.EnsureDeletedAsync(); }
     }
 
     [Fact]
