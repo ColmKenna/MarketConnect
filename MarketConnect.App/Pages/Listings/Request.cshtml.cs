@@ -85,7 +85,7 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
     // Returns false when the listing can't be requested, leaving the "no longer available" state.
     private async Task<bool> LoadAsync(Guid id, SharingProfile seeker, CancellationToken ct)
     {
-        var offer = await Discovery.Summaries(discovery.Current.Where(x => !x.Paused && x.Id == id))
+        var offer = await Discovery.Summaries(discovery.Requestable.Where(x => x.Id == id))
             .SingleOrDefaultAsync(ct);
         if (offer == null)
         {

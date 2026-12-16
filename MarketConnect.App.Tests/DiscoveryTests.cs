@@ -311,7 +311,7 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         await db.SaveChangesAsync();
         var discovery = new Discovery(db, clock);
         var image = As(new PhotoModel(db, discovery, profiles, clock), "other");
-        var detail = As(new DetailsModel(discovery, profiles), "other");
+        var detail = As(new DetailsModel(discovery, profiles, new ExchangeWorkflow(db)), "other");
         await detail.OnGetAsync(listing.Id, Home.Id, null, default);
         Assert.Equal(listing.Id, detail.Result!.Offer.Id);
         image.HttpContext.User = new ClaimsPrincipal();
@@ -319,7 +319,7 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         listing.Paused = true;
         await db.SaveChangesAsync();
         Assert.IsType<NotFoundResult>(await image.OnGetAsync(photo.Id, default));
-        var stale = As(new DetailsModel(discovery, profiles), "other");
+        var stale = As(new DetailsModel(discovery, profiles, new ExchangeWorkflow(db)), "other");
         await stale.OnGetAsync(listing.Id, Home.Id, null, default);
         Assert.Equal(404, stale.Response.StatusCode);
         image.HttpContext.User = Member("other");

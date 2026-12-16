@@ -16,4 +16,13 @@ public static class ListingVisibility
             (x.SpoilBy == null || x.SpoilBy >= today) &&
             x.ModerationStatus == ListingModerationStatus.None &&
             !x.SuspensionHidden && !x.Owner.Suspended);
+
+    // Listings a Member can find and request: current, not paused by the Sharer and not held by an active exchange.
+    // A hold isn't part of WhereCurrent, so requests already open on a held listing stay open.
+    public static IQueryable<Listing> WhereRequestable(this IQueryable<Listing> listings, DateOnly today,
+        IQueryable<Exchange> exchanges)
+    {
+        var held = exchanges.Where(ExchangeRules.IsActive).Select(e => e.ListingId);
+        return listings.WhereCurrent(today).Where(x => !x.Paused && !held.Contains(x.Id));
+    }
 }

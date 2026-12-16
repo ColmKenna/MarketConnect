@@ -19,6 +19,9 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 
     public IQueryable<Listing> Current => db.Listings.AsNoTracking().WhereCurrent(Today);
 
+    // What Members can find and request. A paused or held listing stays out of search and request forms.
+    public IQueryable<Listing> Requestable => db.Listings.AsNoTracking().WhereRequestable(Today, db.Exchanges);
+
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
         Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));
 
@@ -53,13 +56,13 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
             .Select(x => new { x.Id, x.Version }).ToListAsync(ct);
         if (page.Count == 0) return [];
         var ids = page.Select(x => x.Id).ToArray();
-        var rows = await Summaries(Current.Where(x => !x.Paused && ids.Contains(x.Id))).ToListAsync(ct);
+        var rows = await Summaries(Requestable.Where(x => ids.Contains(x.Id))).ToListAsync(ct);
         return page.Join(rows, key => key, x => new { x.Id, x.Version }, (_, offer) => offer).ToList();
     }
 
     public IQueryable<Listing> Nearby(Locality origin, int radius, OfferKind? kind, string? keyword)
     {
-        var matches = Current.Where(x => !x.Paused);
+        var matches = Requestable;
         if (kind != null) matches = matches.Where(x => x.Kind == kind);
         if (!string.IsNullOrWhiteSpace(keyword))
         {

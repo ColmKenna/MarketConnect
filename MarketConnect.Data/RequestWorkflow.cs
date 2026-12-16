@@ -39,7 +39,10 @@ public sealed record RequestSummary
 }
 
 // The result of an action on an existing request. NotFound covers anyone who may not take the action.
-public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive, TooEarly }
+public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive, TooEarly, Held }
+
+// The result of accepting a request. ExchangeId is set only when the exchange opened.
+public sealed record AcceptResult(RequestActionOutcome Outcome, Guid? ExchangeId = null);
 
 public sealed record RequestLists(IReadOnlyList<RequestSummary> Received, IReadOnlyList<RequestSummary> Sent);
 
@@ -62,18 +65,19 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
         return result;
     });
 
-    private static ActivityEntry Alert(Guid ownerId, Guid requestId, string summary, DateTimeOffset at, bool seen) => new()
+    private static ActivityEntry Alert(Guid ownerId, ActivityTarget target, Guid targetId, string summary,
+        DateTimeOffset at, bool seen) => new()
     {
         OwnerId = ownerId,
-        Target = ActivityTarget.Request,
-        TargetId = requestId,
+        Target = target,
+        TargetId = targetId,
         Summary = summary.Length <= 300 ? summary : summary[..300],
         At = at,
         Seen = seen
     };
 
     private void Notify(Guid ownerId, Guid requestId, string summary, bool seen) =>
-        db.Add(Alert(ownerId, requestId, summary, Now, seen));
+        db.Add(Alert(ownerId, ActivityTarget.Request, requestId, summary, Now, seen));
 
     // Adds one alert per open request on the listing to the caller's context without saving, so the alerts commit
     // or roll back with the listing edit that caused them. Requests past their expiry time aren't alerted.
@@ -85,7 +89,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
             .Where(r => r.ListingId == listingId && r.State == RequestState.Open && r.ExpiresAt > now)
             .Select(r => new { r.Id, r.SeekerId }).ToListAsync(ct);
         foreach (var request in open)
-            db.Add(Alert(request.SeekerId, request.Id, $"“{title}” was updated: {string.Join(", ", fields)}", now, seen: false));
+            db.Add(Alert(request.SeekerId, ActivityTarget.Request, request.Id, $"“{title}” was updated: {string.Join(", ", fields)}", now, seen: false));
     }
 
     public static IReadOnlyList<string> Validate(RequestInput input, DateOnly today)
@@ -129,7 +133,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 // Hold the listing row so a pause, edit or removal lands either before this check or after the request.
                 var listing = await db.Listings
                     .FromSql($"SELECT * FROM Listings WITH (UPDLOCK) WHERE Id = {listingId}")
-                    .WhereCurrent(today).Where(x => !x.Paused)
+                    .WhereRequestable(today, db.Exchanges)
                     .Select(x => new { x.OwnerId, x.Title, x.Version })
                     .SingleOrDefaultAsync(ct);
                 if (listing == null) return SubmitResult.Of(SubmitOutcome.Unavailable);
@@ -225,6 +229,67 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
         catch (DbUpdateConcurrencyException)
         {
             return RequestActionOutcome.Changed;
+        }
+    }
+
+    // Only the Sharer may accept, and only the version they reviewed. Accepting opens a Negotiating exchange that holds
+    // the listing. The listing and request rows are locked, so a second acceptance on the same listing sees the hold.
+    // The filtered unique index on active exchanges is the backstop for anything that gets past the lock.
+    public async Task<AcceptResult> AcceptAsync(Guid sharerId, Guid requestId, Guid version, CancellationToken ct = default)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                var request = await LockRequestAsync(requestId, ct);
+                if (request == null || request.SharerId != sharerId) return new AcceptResult(RequestActionOutcome.NotFound);
+                if (Resolved(request) is { } resolved) return new AcceptResult(resolved);
+                if (request.Version != version) return new AcceptResult(RequestActionOutcome.Changed);
+
+                // A paused listing may still be accepted: the Sharer is answering a request made while it was available.
+                var listing = await db.Listings
+                    .FromSql($"SELECT * FROM Listings WITH (UPDLOCK) WHERE Id = {request.ListingId}")
+                    .WhereCurrent(ListingVisibility.Today(time))
+                    .Select(x => new { x.Title }).SingleOrDefaultAsync(ct);
+                var parties = await db.Profiles.AsNoTracking()
+                    .Where(p => p.Id == request.SeekerId || p.Id == request.SharerId)
+                    .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
+                if (listing == null || parties.Count != 2 || parties.Any(p => p.Suspended))
+                    return new AcceptResult(RequestActionOutcome.NoLongerActive);
+                if (await db.Exchanges.Where(ExchangeRules.IsActive).AnyAsync(e => e.ListingId == request.ListingId, ct))
+                    return new AcceptResult(RequestActionOutcome.Held);
+
+                request.State = RequestState.Accepted;
+                request.ResolvedAt = Now;
+                request.Version = Guid.NewGuid();
+                var exchange = new Exchange
+                {
+                    RequestId = request.Id,
+                    ListingId = request.ListingId,
+                    SeekerId = request.SeekerId,
+                    SharerId = request.SharerId,
+                    State = ExchangeState.Negotiating,
+                    OpenedAt = Now
+                };
+                db.Exchanges.Add(exchange);
+                var seekerName = parties.Single(p => p.Id == request.SeekerId).ProfileName;
+                var sharerName = parties.Single(p => p.Id == request.SharerId).ProfileName;
+                db.Add(Alert(request.SeekerId, ActivityTarget.Exchange, exchange.Id,
+                    $"{sharerName} accepted your request for “{listing.Title}”", Now, seen: false));
+                db.Add(Alert(request.SharerId, ActivityTarget.Exchange, exchange.Id,
+                    $"You accepted {seekerName}’s request for “{listing.Title}”", Now, seen: true));
+                return new AcceptResult(RequestActionOutcome.Done, exchange.Id);
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new AcceptResult(RequestActionOutcome.Changed);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            // Another acceptance on the same listing committed first.
+            db.ChangeTracker.Clear();
+            return new AcceptResult(RequestActionOutcome.Held);
         }
     }
 

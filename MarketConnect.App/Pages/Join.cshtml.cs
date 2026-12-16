@@ -52,7 +52,7 @@ public sealed class JoinModel(Discovery discovery, JoinReturn join, IConfigurati
     {
         if (JoinReturn.IsLocal(back)) NotNow = back!;
         if (listing is { } id)
-            Title = await discovery.Current.Where(x => x.Id == id && !x.Paused).Select(x => x.Title).SingleOrDefaultAsync(ct);
+            Title = await discovery.Requestable.Where(x => x.Id == id).Select(x => x.Title).SingleOrDefaultAsync(ct);
         if (Title == null)
         {
             Response.StatusCode = StatusCodes.Status404NotFound;

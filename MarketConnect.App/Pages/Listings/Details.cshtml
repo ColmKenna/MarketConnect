@@ -1,18 +1,27 @@
 @page "{id:guid}"
+@using MarketConnect.App
 @model MarketConnect.App.Pages.Listings.DetailsModel
 @{ ViewData["Title"] = Model.Result?.Offer.Title ?? "Listing unavailable"; }
 <a href="@(Url.IsLocalUrl(Model.Back) ? Model.Back : Url.Page("/Discover"))">Back to results</a>
 @if (Model.Result is { } result)
 {
     <partial name="_Offer" model="result" />
-    @if (result.Viewer == null)
+    @if (Model.Hold is { } hold)
+    {
+        <p role="status"><strong>Held for an exchange.</strong>
+            @(hold.ExpectedBack is { } back ? $"Expected back by {RequestDisplay.Date(back)}." : "It can't be requested at the moment.")</p>
+    }
+    else if (result.Viewer == null)
     {
         <p><a class="action" asp-page="/Join" asp-route-listing="@result.Offer.Id"
               asp-route-back="@(Url.IsLocalUrl(Model.Back) ? Model.Back : HttpContext.Request.Path + HttpContext.Request.QueryString)">Request this listing</a></p>
     }
     @if (result.Viewer != null && result.Viewer.Id != result.Offer.OwnerId)
     {
-        <p><a class="action" asp-page="/Listings/Request" asp-route-id="@result.Offer.Id">Request this listing</a></p>
+        @if (Model.Hold == null)
+        {
+            <p><a class="action" asp-page="/Listings/Request" asp-route-id="@result.Offer.Id">Request this listing</a></p>
+        }
         <p><a asp-page="/Report" asp-route-kind="listing" asp-route-id="@result.Offer.Id"
               asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this listing</a></p>
     }
