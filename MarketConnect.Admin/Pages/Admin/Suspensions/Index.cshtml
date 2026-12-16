@@ -1,0 +1,28 @@
+@page
+@model MarketConnect.Admin.Pages.Admin.Suspensions.IndexModel
+@{ ViewData["Title"] = "Member suspensions"; }
+<h1>Member suspensions</h1>
+@if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
+<a asp-page="History">Suspension history</a>
+<h2>Escalated cases</h2>
+@if (Model.Queue.Count == 0) { <p>No escalations need your review.</p> }
+@foreach (var entry in Model.Queue)
+{
+    <article>
+        <h3><a asp-page="Member" asp-route-id="@entry.Id" asp-route-caseId="@entry.CaseId">@entry.Name</a></h3>
+        <p>@(entry.Suspended ? "Suspended" : "Active") · @entry.Id</p>
+        <p>@entry.Note</p>
+    </article>
+}
+<h2>Find a Member</h2>
+<form method="get">
+    <label>Profile name or profile ID <input name="search" value="@Model.Search" required /></label>
+    <button>Search</button>
+</form>
+@if (Model.Search?.Length > 0 && Model.Results.Count == 0) { <p>No matching Members.</p> }
+@if (Model.Results.Count > 25) { <p>Showing the first 25 matches. Narrow your search to see others.</p> }
+@foreach (var entry in Model.Results.Take(25))
+{
+    <p><a asp-page="Member" asp-route-id="@entry.Id">@entry.Name</a>
+        · @(entry.Suspended ? "Suspended" : "Active") · @entry.Id</p>
+}

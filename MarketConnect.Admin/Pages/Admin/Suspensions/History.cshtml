@@ -1,0 +1,22 @@
+@page
+@model MarketConnect.Admin.Pages.Admin.Suspensions.HistoryModel
+@{ ViewData["Title"] = "Suspension history"; }
+<a asp-page="Index">Back to suspensions</a>
+<h1>Suspension history</h1>
+@if (Model.Rows.Count == 0) { <p>No suspensions recorded.</p> }
+@foreach (var row in Model.Rows)
+{
+    var entry = row.Entry;
+    <article>
+        <h2><a asp-page="Member" asp-route-id="@entry.MemberProfileId">@row.Name</a></h2>
+        <p>Suspended @entry.SuspendedAt.ToString("u") by @entry.SuspendedBy</p>
+        <p>@entry.Reason</p>
+        <p>@(entry.CaseId.HasValue ? $"Case {entry.CaseId}" : "Direct suspension")</p>
+        @if (entry.ReinstatedAt.HasValue)
+        {
+            <p>Reinstated @entry.ReinstatedAt.Value.ToString("u") by @entry.ReinstatedBy</p>
+            <p>@entry.ReinstatementNote</p>
+        }
+        <p>Retain until @entry.RetainUntilUtc.ToString("u")</p>
+    </article>
+}

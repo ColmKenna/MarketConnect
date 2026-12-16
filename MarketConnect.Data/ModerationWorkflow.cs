@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace MarketConnect.Data;
 
-public sealed class ModerationWorkflow(
+public sealed partial class ModerationWorkflow(
     MarketConnectDbContext db,
     TimeProvider time,
     IOptions<ModerationOptions>? options = null)
@@ -618,29 +618,7 @@ public sealed class ModerationWorkflow(
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "IssueWarning", allowResubmission: false, ct);
                 if (item == null || item.SubjectKind != ReportSubjectKind.Profile) return false;
 
-                ModerationWarning warning = new()
-                {
-                    CaseId = item.Id,
-                    MemberProfileId = item.SubjectOwnerId,
-                    IssuedBy = actor,
-                    Reason = trimmedReason,
-                    IssuedAt = Now,
-                    RetainUntilUtc = RetainCaseUntil
-                };
-                db.ModerationWarnings.Add(warning);
-
-                item.State = ModerationCaseState.UpheldWarned;
-                item.ResolvedAt = Now;
-                item.ResolvedBy = actor;
-                item.ResolutionReason = trimmedReason;
-                item.RetainUntilUtc = RetainCaseUntil;
-                item.UpdatedAt = Now;
-                ClearClaim(item);
-
-                Notify(item.SubjectOwnerId, ActivityTarget.Warning, warning.Id, $"Formal warning: {trimmedReason}");
-                foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
-                    Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, "Your report was upheld and action was taken.");
-
+                FinaliseMemberCase(item, actor, trimmedReason, ModerationCaseState.UpheldWarned);
                 Audit(actor, "Issued formal warning", item.Id, item.SubjectOwnerId, trimmedReason);
                 return true;
             });
@@ -785,7 +763,7 @@ public sealed class ModerationWorkflow(
         Dictionary<Guid, string> listingTitles = await LoadListingTitlesAsync([item], ct);
         Dictionary<Guid, string> profileNames = await LoadProfileNamesAsync([item], ct);
 
-        string? subjectDescription = null;
+        string? subjectDescription = item.EscalationNote;
         if (item.SubjectKind == ReportSubjectKind.Listing)
         {
             subjectDescription = await db.Listings.AsNoTracking()

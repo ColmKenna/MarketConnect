@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using AngleSharp.Html.Parser;
 using MarketConnect.Data;
+using MarketConnect.Domain;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
@@ -300,6 +301,61 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
         authority.SessionCheckBodyOverride = null;
         using HttpResponseMessage recovered = await client.GetAsync($"/profiles/{profileId}");
         Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+    }
+
+    [Fact, Trait("Story", "US-0060"), Trait("AC", "AC-9"), Trait("AC", "AC-10")]
+    public async Task ExistingSessionIsRestrictedImmediatelyUntilReinstatedAndCanStillSignOut()
+    {
+        using var authority = new TestAuthorityHandler();
+        using var app = CreateAppFactory(authority).WithWebHostBuilder(builder =>
+            builder.UseSetting("Moderation:SupportContactUrl", "https://help.example.test/contact"));
+        using var client = CreateBrowserClient(app);
+        string subject = $"restricted-{Guid.NewGuid():N}";
+        authority.RegisterMember(subject);
+        Guid id = await SignInAndGetProfileIdAsync(client, authority, subject, "Dara", true);
+        string token = await GetPrivacyTokenAsync(client, id);
+        await using var db = database.Open();
+        var listing = new Listing { OwnerId = id, Title = "Cordless drill", PickupId = Localities.Find("Maynooth")!.Id };
+        var photo = new ListingPhoto { OwnerId = id, Listing = listing, Jpeg = [1, 2, 3] };
+        db.Add(photo);
+        await db.SaveChangesAsync();
+        using var visitor = CreateBrowserClient(app);
+        string photoPath = $"/Listings/Photo/{photo.Id}";
+        Assert.Equal(photo.Jpeg, await visitor.GetByteArrayAsync(photoPath));
+        var workflow = new ModerationWorkflow(db, TimeProvider.System);
+        Assert.True(await workflow.SuspendMemberAsync("sys", Authority, id, null, "Repeated harassment", new NoCounterparties()));
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync(photoPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync($"/Listings/Details/{listing.Id}")).StatusCode);
+        foreach (string path in new[] { "/", "/Discover", "/Activity", "/Listings/Mine", "/Suggestions", $"/profiles/{id}", photoPath })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal("/Suspended", response.Headers.Location?.OriginalString);
+        }
+        foreach (string path in new[] { "/Listings/Edit", $"/Listings/Edit/{listing.Id}", "/Listings/Mine",
+                     $"/report/profile/{Guid.NewGuid()}", $"/profiles/{id}", "/Activity" })
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token });
+            using var response = await client.PostAsync(path, form);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal("/Suspended", response.Headers.Location?.OriginalString);
+        }
+        var page = await new HtmlParser().ParseDocumentAsync(await client.GetStringAsync("/Suspended"));
+        Assert.Contains("Dara", page.Body!.TextContent);
+        Assert.Contains("Repeated harassment", page.Body.TextContent);
+        Assert.Equal("https://help.example.test/contact", page.QuerySelector("main a")!.GetAttribute("href"));
+        Assert.Null(page.QuerySelector("header a"));
+        var entry = await db.MemberSuspensions.SingleAsync(s => s.MemberProfileId == id);
+        Assert.True(await workflow.ReinstateMemberAsync("sys", Authority, id, entry.Id, null));
+        Assert.Equal(photo.Jpeg, await visitor.GetByteArrayAsync(photoPath));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
+        Assert.Equal("/", (await client.GetAsync("/Suspended")).Headers.Location?.OriginalString);
+        Assert.True(await workflow.SuspendMemberAsync("sys", Authority, id, null, "Second incident", new NoCounterparties()));
+        string signOut = page.QuerySelector("form[action='/Logout'] input[name=__RequestVerificationToken]")!.GetAttribute("value")!;
+        using var logout = await client.PostAsync("/Logout", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["__RequestVerificationToken"] = signOut }));
+        Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+        Assert.Equal(0, TicketCount(app));
     }
 
     private WebApplicationFactory<Program> CreateAppFactory(TestAuthorityHandler authority) =>

@@ -16,7 +16,7 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
     public IQueryable<Listing> Current => db.Listings.AsNoTracking().Where(x =>
         (x.SpoilBy == null || x.SpoilBy >= Today) &&
         x.ModerationStatus == ListingModerationStatus.None &&
-        !x.SuspensionHidden);
+        !x.SuspensionHidden && !x.Owner.Suspended);
 
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
         Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));

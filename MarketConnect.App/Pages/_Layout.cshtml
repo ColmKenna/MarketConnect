@@ -29,6 +29,13 @@
 </head>
 <body>
 <header>
+@if (ViewData["Restricted"] is true)
+{
+    <span>MarketConnect</span>
+    <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
+}
+else
+{
     <a asp-page="/Index">MarketConnect</a>
     <a asp-page="/Discover">Discover</a>
     @if (User.Identity?.IsAuthenticated == true)
@@ -39,6 +46,7 @@
         <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
     }
     else { <a asp-page="/Index">Sign in</a> }
+}
 </header>
 <main>@RenderBody()</main>
 <footer>Locality centres adapted from <a href="https://www.geonames.org/" rel="noreferrer">GeoNames</a> ·

@@ -1,0 +1,16 @@
+@page
+@model MarketConnect.App.Pages.SuspendedModel
+@{
+    ViewData["Title"] = "Account suspended";
+    ViewData["Restricted"] = true;
+}
+<h1>Account suspended</h1>
+<p>You’re signed in as <strong>@Model.Name</strong>.</p>
+@if (Model.Since.HasValue)
+{
+    <p>Suspended since @Model.Since.Value.ToString("d MMMM yyyy 'at' HH:mm 'UTC'").</p>
+}
+<h2>Reason for suspension</h2>
+<p>@Model.Reason</p>
+<p>Your active listings are hidden. You can browse and share again once your account is reinstated.</p>
+<a class="action" href="@Model.Support">Contact support</a>

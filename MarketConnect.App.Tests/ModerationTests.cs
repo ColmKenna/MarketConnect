@@ -797,7 +797,11 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         var queue = (await flow.GetQueueAsync(mod, issuer))!;
         var resubItem = Assert.Single(queue, x => x.SubjectId == softId && x.State == ModerationCaseState.PendingResubmissionReview);
         var resubClaim = (await flow.ClaimCaseAsync(mod, issuer, resubItem.CaseId))!;
+        Assert.True(await flow.SuspendMemberAsync("admin", issuer, sharer.Id, null, "Under review", new NoCounterparties()));
         Assert.True(await flow.ReviewResubmissionAsync(mod, issuer, resubItem.CaseId, resubClaim.ClaimToken, approve: true, null));
+        Assert.False(await discovery.Current.AnyAsync(x => x.Id == softId));
+        var suspension = await db.MemberSuspensions.SingleAsync(s => s.MemberProfileId == sharer.Id);
+        Assert.True(await flow.ReinstateMemberAsync("admin", issuer, sharer.Id, suspension.Id, null));
 
         // Listing is back in Discovery with updated description!
         var restored = await discovery.SearchAsync(Maynooth, 25, null, null, 0, CancellationToken.None);

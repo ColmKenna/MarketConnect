@@ -1,0 +1,50 @@
+@page "{id:guid}"
+@model MarketConnect.Admin.Pages.Admin.Suspensions.MemberModel
+@{ ViewData["Title"] = "Review Member"; }
+<a asp-page="Index">Back to suspensions</a>
+<h1>@Model.Member.ProfileName</h1>
+<p>Profile ID @Model.Member.Id</p>
+@if (Model.Member.Suspended)
+{
+    <p><strong>Suspended</strong> since @Model.Member.SuspendedAt?.ToString("u")</p>
+    <p>@Model.Member.SuspensionReason</p>
+}
+else { <p>Active Member</p> }
+@if (Model.Escalation is { } item)
+{
+    <h2>Escalation</h2>
+    <p>@item.EscalationNote</p>
+    @foreach (var report in item.Reports)
+    {
+        <p>@report.Reason · @report.Detail</p>
+    }
+}
+<form method="post">
+    <div asp-validation-summary="All" role="alert"></div>
+    @if (Model.SuspensionId is Guid current)
+    {
+        <input type="hidden" name="suspensionId" value="@current" />
+        <label asp-for="Reason">Reinstatement note (optional, staff only)</label>
+        <textarea asp-for="Reason" maxlength="500"></textarea>
+        <button name="decision" value="reinstate">Reinstate Member</button>
+    }
+    else if (!Model.Member.Suspended || Model.Escalation != null)
+    {
+        <label asp-for="Reason">@(Model.Escalation == null ? "Suspension reason shown to the Member" :
+            "Reason for the Member, or instructions for the Moderator if returning the case")</label>
+        <textarea asp-for="Reason" required maxlength="500"></textarea>
+        <p>Keep reporter identities and internal notes out of messages to the Member.</p>
+        @if (Model.Escalation != null)
+        {
+            <input type="hidden" name="caseId" value="@Model.Escalation.Id" />
+            <button name="decision" value="return">Return to Moderator</button>
+            <button name="decision" value="warn">Issue formal warning</button>
+        }
+        @if (!Model.Member.Suspended)
+        {
+            <p>Suspension hides active listings and limits the Member to their suspended account page and sign out.</p>
+            <button name="decision" value="suspend">Suspend Member</button>
+        }
+    }
+</form>
+<a asp-page="History" asp-route-id="@Model.Member.Id">View suspension history</a>

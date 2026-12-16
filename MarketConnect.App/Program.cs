@@ -16,8 +16,9 @@ builder.Services.AddScoped<ProfilePrivacy>();
 builder.Services.AddScoped<ProfileDenialWriter>();
 builder.Services.AddOptions<MarketConnect.Domain.ModerationOptions>()
     .Bind(builder.Configuration.GetSection(MarketConnect.Domain.ModerationOptions.SectionName))
-    .Validate(o => o.CaseRetentionYears >= 1 && o.SuspensionRetentionYears >= 1 && !string.IsNullOrWhiteSpace(o.SupportContactUrl),
-        "Moderation retention years must be at least 1 and SupportContactUrl must be configured.")
+    .Validate(o => o.CaseRetentionYears >= 1 && o.SuspensionRetentionYears >= 1 &&
+        Uri.TryCreate(o.SupportContactUrl, UriKind.Absolute, out var support) && support.Scheme is "https" or "mailto",
+        "Moderation retention years must be at least 1 and SupportContactUrl must use HTTPS or mailto.")
     .ValidateOnStart();
 builder.AddSqlServerDbContext<MarketConnectDbContext>("MarketConnectDb");
 
@@ -41,6 +42,23 @@ app.Use(async (context, next) =>
 });
 app.UseAuthentication();
 app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    // Check the matched page, including anonymous browsing routes, before binding any posted data.
+    var page = context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.RazorPages.PageActionDescriptor>();
+    if (page?.ViewEnginePath is not ("/Logout" or "/Suspended") &&
+        MemberAuthentication.TryGetSession(context.User, out var session))
+    {
+        var db = context.RequestServices.GetRequiredService<MarketConnectDbContext>();
+        if (await db.Profiles.AnyAsync(p => p.Issuer == session.Issuer && p.Subject == session.Subject &&
+                p.Suspended, context.RequestAborted))
+        {
+            context.Response.Redirect(context.Request.PathBase + "/Suspended");
+            return;
+        }
+    }
+    await next();
+});
 app.MapGet("/signin-unavailable", () => Results.Content(
     "<h1>Sign-in unavailable</h1><a href='/'>Try signing in again</a>", "text/html", statusCode: 503)).AllowAnonymous();
 app.MapRazorPages();
