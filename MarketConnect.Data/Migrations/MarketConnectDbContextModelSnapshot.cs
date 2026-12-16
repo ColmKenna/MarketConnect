@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216155153_ListingRequests";
+    public override string LastMigrationId => "20261216185842_Exchanges";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -89,6 +89,103 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("CaseId", "Position");
 
                 b.ToTable("EvidencePage");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.Exchange", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("AgreedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("AgreedProposalId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("CloseCause")
+                    .HasColumnType("int");
+
+                b.Property<string>("EndDetail")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
+                b.Property<int?>("EndReason")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset?>("EndedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("EndedById")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ListingId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("OpenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("RequestId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SeekerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SharerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AgreedProposalId");
+
+                b.HasIndex("ListingId")
+                    .IsUnique()
+                    .HasFilter("[State] IN (0, 1)");
+
+                b.HasIndex("RequestId")
+                    .IsUnique();
+
+                b.HasIndex("SeekerId", "State");
+
+                b.HasIndex("SharerId", "State");
+
+                b.ToTable("Exchanges");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ExchangeMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("AuthorId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Body")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("nvarchar(2000)");
+
+                b.Property<Guid>("ExchangeId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("SentAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AuthorId");
+
+                b.HasIndex("ExchangeId", "SentAt");
+
+                b.ToTable("ExchangeMessages");
             });
 
         modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
@@ -627,6 +724,57 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Profiles");
             });
 
+        modelBuilder.Entity("MarketConnect.Domain.TermsProposal", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("ExchangeId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateOnly>("HandoverOn")
+                    .HasColumnType("date");
+
+                b.Property<string>("InReturn")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<bool>("IsChange")
+                    .HasColumnType("bit");
+
+                b.Property<Guid>("ProposedById")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal?>("Quantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTimeOffset?>("RespondedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly?>("ReturnBy")
+                    .HasColumnType("date");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ExchangeId")
+                    .IsUnique()
+                    .HasFilter("[State] = 0");
+
+                b.HasIndex("ProposedById");
+
+                b.HasIndex("ExchangeId", "CreatedAt");
+
+                b.ToTable("TermsProposals");
+            });
+
         modelBuilder.Entity("MarketConnect.Domain.VerificationCase", b =>
             {
                 b.Property<Guid>("Id")
@@ -697,6 +845,53 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("CaseId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.Exchange", b =>
+            {
+                b.HasOne("MarketConnect.Domain.TermsProposal", null)
+                    .WithMany()
+                    .HasForeignKey("AgreedProposalId")
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                b.HasOne("MarketConnect.Domain.Listing", null)
+                    .WithMany()
+                    .HasForeignKey("ListingId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.ListingRequest", null)
+                    .WithMany()
+                    .HasForeignKey("RequestId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("SeekerId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("SharerId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ExchangeMessage", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("AuthorId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.Exchange", null)
+                    .WithMany()
+                    .HasForeignKey("ExchangeId")
+                    .OnDelete(DeleteBehavior.NoAction)
                     .IsRequired();
             });
 
@@ -797,6 +992,21 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("MarketConnect.Domain.SharingProfile", null)
                     .WithMany()
                     .HasForeignKey("MemberProfileId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.TermsProposal", b =>
+            {
+                b.HasOne("MarketConnect.Domain.Exchange", null)
+                    .WithMany()
+                    .HasForeignKey("ExchangeId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("ProposedById")
                     .OnDelete(DeleteBehavior.NoAction)
                     .IsRequired();
             });

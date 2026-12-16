@@ -17,6 +17,9 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
     public DbSet<MemberSuspension> MemberSuspensions => Set<MemberSuspension>();
     public DbSet<ModerationAudit> ModerationAudits => Set<ModerationAudit>();
     public DbSet<ListingRequest> ListingRequests => Set<ListingRequest>();
+    public DbSet<Exchange> Exchanges => Set<Exchange>();
+    public DbSet<TermsProposal> TermsProposals => Set<TermsProposal>();
+    public DbSet<ExchangeMessage> ExchangeMessages => Set<ExchangeMessage>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -92,5 +95,30 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         requests.HasIndex(x => new { x.State, x.ExpiresAt });
         requests.HasIndex(x => new { x.SharerId, x.State });
         requests.HasIndex(x => new { x.SeekerId, x.State });
+
+        var exchanges = builder.Entity<Exchange>();
+        exchanges.HasOne<ListingRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.NoAction);
+        exchanges.HasOne<Listing>().WithMany().HasForeignKey(x => x.ListingId).OnDelete(DeleteBehavior.NoAction);
+        exchanges.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SeekerId).OnDelete(DeleteBehavior.NoAction);
+        exchanges.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SharerId).OnDelete(DeleteBehavior.NoAction);
+        exchanges.HasOne<TermsProposal>().WithMany().HasForeignKey(x => x.AgreedProposalId).OnDelete(DeleteBehavior.NoAction);
+        exchanges.HasIndex(x => x.RequestId).IsUnique();
+        // One active exchange holds a listing, including concurrent acceptances. Matches ExchangeRules.IsActive.
+        exchanges.HasIndex(x => x.ListingId).IsUnique().HasFilter("[State] IN (0, 1)");
+        exchanges.HasIndex(x => new { x.SeekerId, x.State });
+        exchanges.HasIndex(x => new { x.SharerId, x.State });
+
+        var proposals = builder.Entity<TermsProposal>();
+        proposals.Property(x => x.Quantity).HasPrecision(12, 3);
+        proposals.HasOne<Exchange>().WithMany().HasForeignKey(x => x.ExchangeId).OnDelete(DeleteBehavior.NoAction);
+        proposals.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.ProposedById).OnDelete(DeleteBehavior.NoAction);
+        // At most one pending proposal per exchange. A newer proposal replaces it.
+        proposals.HasIndex(x => x.ExchangeId).IsUnique().HasFilter("[State] = 0");
+        proposals.HasIndex(x => new { x.ExchangeId, x.CreatedAt });
+
+        var messages = builder.Entity<ExchangeMessage>();
+        messages.HasOne<Exchange>().WithMany().HasForeignKey(x => x.ExchangeId).OnDelete(DeleteBehavior.NoAction);
+        messages.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
+        messages.HasIndex(x => new { x.ExchangeId, x.SentAt });
     }
 }

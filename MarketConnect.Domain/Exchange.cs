@@ -1,0 +1,73 @@
+using System.ComponentModel.DataAnnotations;
+using System.Linq.Expressions;
+
+namespace MarketConnect.Domain;
+
+// Negotiating and Agreed are active and hold the listing. M8 adds the handover states.
+public enum ExchangeState { Negotiating = 0, Agreed = 1, Abandoned = 2, Cancelled = 3, Closed = 4 }
+
+public enum ExchangeEndReason { PlansChanged = 0, NoLongerAvailable = 1, CouldNotAgree = 2, Other = 3 }
+
+public enum ExchangeCloseCause { ListingUnavailable = 0, SeekerSuspended = 1, SharerSuspended = 2 }
+
+public enum ProposalState { Pending = 0, Accepted = 1, Declined = 2, Withdrawn = 3, Replaced = 4 }
+
+// The private arrangement a Sharer opens by accepting one request.
+public sealed class Exchange
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid RequestId { get; set; }
+    public Guid ListingId { get; set; }
+    public Guid SeekerId { get; set; }
+    public Guid SharerId { get; set; }
+    public ExchangeState State { get; set; }
+    public DateTimeOffset OpenedAt { get; set; }
+    public Guid? AgreedProposalId { get; set; }
+    public DateTimeOffset? AgreedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public Guid? EndedById { get; set; }
+    public ExchangeEndReason? EndReason { get; set; }
+    [MaxLength(ExchangeRules.EndDetailMaxLength)] public string? EndDetail { get; set; }
+    public ExchangeCloseCause? CloseCause { get; set; }
+    [ConcurrencyCheck] public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+// One party's offered terms. Agreed terms are the last proposal the counterparty accepted.
+public sealed class TermsProposal
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ExchangeId { get; set; }
+    public Guid ProposedById { get; set; }
+    public DateOnly HandoverOn { get; set; }
+    public DateOnly? ReturnBy { get; set; }
+    public decimal? Quantity { get; set; }
+    [MaxLength(ExchangeRules.InReturnMaxLength)] public string? InReturn { get; set; }
+    // True when proposed after agreement, so it changes terms already in force.
+    public bool IsChange { get; set; }
+    public ProposalState State { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? RespondedAt { get; set; }
+}
+
+public sealed class ExchangeMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ExchangeId { get; set; }
+    public Guid AuthorId { get; set; }
+    [MaxLength(ExchangeRules.MessageMaxLength)] public required string Body { get; set; }
+    public DateTimeOffset SentAt { get; set; }
+}
+
+// Product rules agreed for M7. They don't vary by environment, so they aren't options.
+public static class ExchangeRules
+{
+    public const int MessageMaxLength = 2000;
+    public const int InReturnMaxLength = 200;
+    public const int EndDetailMaxLength = 300;
+
+    // An active exchange holds its listing. The filtered unique index on Exchanges.ListingId must use the same states.
+    public static IReadOnlyCollection<ExchangeState> ActiveStates { get; } =
+        [ExchangeState.Negotiating, ExchangeState.Agreed];
+
+    public static Expression<Func<Exchange, bool>> IsActive { get; } = e => ActiveStates.Contains(e.State);
+}
