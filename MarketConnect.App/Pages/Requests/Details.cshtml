@@ -1,5 +1,6 @@
 @page "{id:guid}"
 @using MarketConnect.App
+@using MarketConnect.App.Pages.Requests
 @model MarketConnect.App.Pages.Requests.DetailsModel
 @{ ViewData["Title"] = Model.Summary is { } loaded ? $"Request for {loaded.ListingTitle}" : "Request"; }
 <a asp-page="/Requests/Index">All requests</a>
@@ -7,12 +8,12 @@
 {
     <h1>Request</h1>
     <p role="alert">We couldn't save that. Try again.</p>
-    <a asp-page="/Requests/Details" asp-route-id="@RouteData.Values["id"]" asp-route-confirmDecline="true">Try again</a>
+    <a asp-page="/Requests/Details" asp-route-id="@RouteData.Values["id"]">Reload the request</a>
     return;
 }
 <h1>Request for @request.ListingTitle</h1>
 @if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
-<p><strong>@RequestDisplay.State(request.State)</strong></p>
+<p><strong>@RequestDisplay.State(request.State, request.ExpiresAt, Model.Now)</strong></p>
 @if (Model.Seeker is { } seeker)
 {
     <h2>Requested by</h2>
@@ -35,13 +36,25 @@
     }
     <dt>Sent</dt>
     <dd>@RequestDisplay.IrishTime(request.CreatedAt)</dd>
-    @if (request.State == MarketConnect.Domain.RequestState.Open)
+    @if (Model.IsOpen)
     {
         <dt>Expires</dt>
         <dd>@RequestDisplay.IrishTime(request.ExpiresAt)</dd>
     }
 </dl>
-@if (Model.CanDecline || Model.SaveFailed)
+@if (Model.CanKeepOpen || Model.FailedAction == RequestAction.KeepOpen)
+{
+    <section aria-labelledby="keep-open-heading">
+        <h2 id="keep-open-heading">@RequestDisplay.ExpiresIn(request.ExpiresAt, Model.Now)</h2>
+        <p>Keep it open for another 7 days if you still need it.</p>
+        @if (Model.FailedAction == RequestAction.KeepOpen) { <p role="alert">We couldn't save that. Try again.</p> }
+        <form method="post" asp-page-handler="KeepOpen" asp-route-id="@request.Id">
+            <input type="hidden" asp-for="Version" />
+            <button type="submit">@(Model.SaveFailed ? "Try again" : "Keep open")</button>
+        </form>
+    </section>
+}
+@if (Model.CanDecline || Model.FailedAction == RequestAction.Decline)
 {
     if (Model.ConfirmDecline)
     {
@@ -49,7 +62,7 @@
             <h2 id="decline-heading">Decline this request?</h2>
             <p>@request.SeekerName will be told the request was declined. No reason is shared, and the listing
                 stays available to others.</p>
-            @if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+            @if (Model.FailedAction == RequestAction.Decline) { <p role="alert">We couldn't save that. Try again.</p> }
             <form method="post" asp-page-handler="Decline" asp-route-id="@request.Id">
                 <input type="hidden" asp-for="Version" />
                 <button type="submit">@(Model.SaveFailed ? "Try again" : "Decline request")</button>

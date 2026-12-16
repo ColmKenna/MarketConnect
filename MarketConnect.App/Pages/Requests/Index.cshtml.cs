@@ -7,6 +7,7 @@ namespace MarketConnect.App.Pages.Requests;
 public sealed class IndexModel(SharingProfiles profiles, RequestWorkflow requests) : PageModel
 {
     public RequestLists Lists { get; private set; } = new([], []);
+    public DateTimeOffset Now { get; } = requests.Now;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {

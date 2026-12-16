@@ -10,7 +10,7 @@
 {
     <article>
         <a asp-page="/Requests/Details" asp-route-id="@request.Id">@request.ListingTitle · from @request.SeekerName</a>
-        <p>@RequestDisplay.State(request.State)@if (request.State == RequestState.Open) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
+        <p>@RequestDisplay.State(request.State, request.ExpiresAt, Model.Now)@if (request.State == RequestState.Open && request.ExpiresAt > Model.Now) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
     </article>
 }
 <h2>Sent</h2>
@@ -19,6 +19,6 @@
 {
     <article>
         <a asp-page="/Requests/Details" asp-route-id="@request.Id">@request.ListingTitle · to @request.SharerName</a>
-        <p>@RequestDisplay.State(request.State)@if (request.State == RequestState.Open) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
+        <p>@RequestDisplay.State(request.State, request.ExpiresAt, Model.Now)@if (request.State == RequestState.Open && request.ExpiresAt > Model.Now) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
     </article>
 }

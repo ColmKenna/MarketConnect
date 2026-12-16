@@ -39,4 +39,8 @@ public static class RequestRules
     public static readonly TimeSpan NudgeLead = TimeSpan.FromHours(24);
     public static readonly TimeSpan Extension = TimeSpan.FromDays(7);
     public static IReadOnlyList<int> WindowDays { get; } = [3, 7, 14, 30];
+
+    // The Seeker may keep a request open only in its last 24 hours, the same window as the nudge.
+    public static bool InKeepOpenWindow(DateTimeOffset expiresAt, DateTimeOffset now) =>
+        expiresAt > now && expiresAt - now <= NudgeLead;
 }

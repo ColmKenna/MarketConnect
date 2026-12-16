@@ -18,6 +18,17 @@ public static class RequestDisplay
         _ => state.ToString()
     };
 
+    // An open request past its expiry time reads as expired before the clock records it.
+    public static string State(RequestState state, DateTimeOffset expiresAt, DateTimeOffset now) =>
+        State(state == RequestState.Open && expiresAt <= now ? RequestState.Expired : state);
+
+    // Rounded down, so the label never promises more time than is left.
+    public static string ExpiresIn(DateTimeOffset expiresAt, DateTimeOffset now)
+    {
+        var hours = (int)Math.Floor((expiresAt - now).TotalHours);
+        return hours < 1 ? "Expires in less than an hour" : $"Expires in {hours} hour{(hours == 1 ? "" : "s")}";
+    }
+
     public static string IrishTime(DateTimeOffset at) =>
         TimeZoneInfo.ConvertTime(at, Ireland).ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
 

@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using MarketConnect.App.Pages.Listings;
+using MarketConnect.App.Pages.Requests;
 using RequestDetailsModel = MarketConnect.App.Pages.Requests.DetailsModel;
 using MarketConnect.Data;
 using MarketConnect.Domain;
@@ -44,6 +45,10 @@ public sealed class RequestSite : IAsyncLifetime
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton(new RequestTestIdentity(Issuer));
+                // Tests seed expiry times against the real clock, so the background sweep must not race them.
+                // RequestClockTests prove the sweep itself.
+                foreach (var clock in services.Where(d => d.ImplementationType == typeof(RequestClock)).ToList())
+                    services.Remove(clock);
                 // The test scheme also answers challenges, so a Visitor gets 401 instead of an OIDC round trip.
                 services.AddAuthentication(options =>
                     {
@@ -530,5 +535,206 @@ public sealed partial class RequestPageTests(RequestSite site) : IClassFixture<R
         Assert.Contains(message, await dara.GetStringAsync(posted.Headers.Location!.OriginalString));
         Assert.Equivalent(before, await requests.AsNoTracking().SingleAsync(), strict: true);
         Assert.DoesNotContain(await db.Set<ActivityEntry>().Where(a => a.OwnerId == s.Niamh.Id).ToListAsync(), a => !a.Seen);
+    }
+
+    [GeneratedRegex("name=\"receipt\" value=\"([^\"]*)\"")]
+    private static partial Regex ActivityReceipt();
+
+    // Inserts an open request directly so its expiry can sit at any distance from the real clock the host runs on.
+    private async Task<ListingRequest> OpenRequestAsync(Guid listingId, Guid seekerId, Guid sharerId, TimeSpan left,
+        bool withNudge = false)
+    {
+        await using var db = site.Database.Open();
+        var now = DateTimeOffset.UtcNow;
+        var request = new ListingRequest
+        {
+            ListingId = listingId, SeekerId = seekerId, SharerId = sharerId, Purpose = "Clearing gutters on a bungalow",
+            From = DateOnly.FromDateTime(now.UtcDateTime).AddDays(1), WindowDays = 7, CreatedAt = now.AddDays(-7),
+            ExpiresAt = now + left, State = RequestState.Open
+        };
+        db.ListingRequests.Add(request);
+        if (withNudge)
+            db.Add(new ActivityEntry { OwnerId = seekerId, Target = ActivityTarget.Request, TargetId = request.Id,
+                Summary = "Your request expires within 24 hours. Keep it open?", At = now, Seen = false });
+        await db.SaveChangesAsync();
+        return request;
+    }
+
+    private static string AttentionBlock(string activityHtml)
+    {
+        var start = activityHtml.IndexOf("<section aria-labelledby=\"attention-heading\">", StringComparison.Ordinal);
+        return start < 0 ? "" : activityHtml[start..(activityHtml.IndexOf("</section>", start, StringComparison.Ordinal) + 10)];
+    }
+
+    [Fact, Trait("AC", "AC-9")]
+    public async Task PinnedBlockShowsTextLabelAndSurvivesSeen()
+    {
+        var s = await SeedAsync();
+        var mower = new Listing { Id = Guid.NewGuid(), OwnerId = s.Niamh.Id, Kind = OfferKind.Item, Title = "Lawnmower",
+            Description = "Petrol lawnmower", PickupId = Maynooth.Id };
+        await using (var db = site.Database.Open()) { db.Listings.Add(mower); await db.SaveChangesAsync(); }
+        var expiring = await OpenRequestAsync(s.Ladder.Id, s.Niamh.Id, s.Dara.Id, TimeSpan.FromHours(23.5), withNudge: true);
+        var later = await OpenRequestAsync(s.Ladder.Id, s.Eoin.Id, s.Dara.Id, TimeSpan.FromDays(3));
+        var asSharer = await OpenRequestAsync(mower.Id, s.Eoin.Id, s.Niamh.Id, TimeSpan.FromHours(2));
+        using var niamh = site.Client(s.Niamh.Subject);
+
+        var html = await niamh.GetStringAsync("/Activity");
+
+        var afterHeading = html[(html.IndexOf("<h1>Activity</h1>", StringComparison.Ordinal) + 17)..].TrimStart();
+        Assert.StartsWith("<section aria-labelledby=\"attention-heading\">", afterHeading);
+        var block = AttentionBlock(html);
+        Assert.Contains("Needs attention", block);
+        Assert.Contains("<strong>Expires in 23 hours</strong>", block);
+        Assert.Contains($"href=\"/Requests/Details/{expiring.Id}\">Your request for {s.Ladder.Title}</a>", block);
+        Assert.Contains($"action=\"/Requests/Details/{expiring.Id}?handler=KeepOpen\"", block);
+        Assert.Contains("<button type=\"submit\">Keep open</button>", block);
+        Assert.DoesNotContain(later.Id.ToString(), block);
+        Assert.DoesNotContain(asSharer.Id.ToString(), block);
+
+        var seen = await niamh.PostAsync("/Activity", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(html).Groups[1].Value),
+            new("receipt", ActivityReceipt().Match(html).Groups[1].Value)
+        ]));
+        Assert.Equal("0", await seen.Content.ReadAsStringAsync());
+
+        var again = await niamh.GetStringAsync("/Activity");
+        Assert.DoesNotContain("New · ", again);
+        Assert.Contains($"/Requests/Details/{expiring.Id}?handler=KeepOpen", AttentionBlock(again));
+    }
+
+    [Theory, Trait("AC", "AC-9"), Trait("AC", "AC-5")]
+    [InlineData("kept open")]
+    [InlineData("declined")]
+    [InlineData("expired")]
+    [InlineData("closed")]
+    public async Task PinnedBlockClearsWhenTheRequestIsKeptOpenOrResolved(string resolution)
+    {
+        var s = await SeedAsync();
+        var request = await OpenRequestAsync(s.Ladder.Id, s.Niamh.Id, s.Dara.Id, TimeSpan.FromHours(10));
+        using var niamh = site.Client(s.Niamh.Subject);
+        using var dara = site.Client(s.Dara.Subject);
+        var activity = await niamh.GetStringAsync("/Activity");
+        Assert.Contains(request.Id.ToString(), AttentionBlock(activity));
+        await using var db = site.Database.Open();
+        var requests = db.ListingRequests.Where(r => r.Id == request.Id);
+
+        switch (resolution)
+        {
+            case "kept open":
+                var kept = await niamh.PostAsync($"/Requests/Details/{request.Id}?handler=KeepOpen", new FormUrlEncodedContent(
+                [
+                    new("__RequestVerificationToken", AntiforgeryToken().Match(activity).Groups[1].Value),
+                    new("Version", request.Version.ToString())
+                ]));
+                Assert.Equal(HttpStatusCode.Redirect, kept.StatusCode);
+                var expires = (await requests.AsNoTracking().SingleAsync()).ExpiresAt;
+                Assert.Equal(request.ExpiresAt + TimeSpan.FromDays(7), expires);
+                Assert.Contains($"Kept open until {RequestDisplay.IrishTime(expires)}.",
+                    await niamh.GetStringAsync(kept.Headers.Location!.OriginalString));
+                break;
+            case "declined":
+                var confirm = await dara.GetStringAsync($"/Requests/Details/{request.Id}?confirmDecline=true");
+                Assert.Equal(HttpStatusCode.Redirect, (await dara.PostAsync($"/Requests/Details/{request.Id}?handler=Decline",
+                    new FormUrlEncodedContent(
+                    [
+                        new("__RequestVerificationToken", AntiforgeryToken().Match(confirm).Groups[1].Value),
+                        new("Version", RequestVersionField().Match(confirm).Groups[1].Value)
+                    ]))).StatusCode);
+                break;
+            case "expired":
+                await requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+                break;
+            default:
+                await requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.State, RequestState.Closed));
+                break;
+        }
+
+        Assert.Equal("", AttentionBlock(await niamh.GetStringAsync("/Activity")));
+    }
+
+    [Fact, Trait("AC", "AC-5"), Trait("AC", "AC-8"), Trait("AC", "AC-12")]
+    public async Task RequestPageOffersKeepOpenOnlyToTheSeekerInTheLastDay()
+    {
+        var s = await SeedAsync();
+        var early = await OpenRequestAsync(s.Ladder.Id, s.Niamh.Id, s.Dara.Id, TimeSpan.FromDays(3));
+        var due = await OpenRequestAsync(s.Ladder.Id, s.Eoin.Id, s.Dara.Id, TimeSpan.FromMinutes(40));
+        using var niamh = site.Client(s.Niamh.Subject);
+        using var eoin = site.Client(s.Eoin.Subject);
+        using var dara = site.Client(s.Dara.Subject);
+
+        Assert.DoesNotContain("Keep open", await niamh.GetStringAsync($"/Requests/Details/{early.Id}"));
+        var dueForSeeker = await eoin.GetStringAsync($"/Requests/Details/{due.Id}");
+        Assert.Contains("<h2 id=\"keep-open-heading\">Expires in less than an hour</h2>", dueForSeeker);
+        Assert.Contains("<button type=\"submit\">Keep open</button>", dueForSeeker);
+        var dueForSharer = await dara.GetStringAsync($"/Requests/Details/{due.Id}");
+        Assert.DoesNotContain("Keep open", dueForSharer);
+        Assert.Contains("Decline this request", dueForSharer);
+
+        // Past its expiry time but not yet swept: shown as expired everywhere, with nothing to act on.
+        await using (var db = site.Database.Open())
+            await db.ListingRequests.Where(r => r.Id == due.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        var lapsed = await eoin.GetStringAsync($"/Requests/Details/{due.Id}");
+        Assert.Contains("<strong>Expired</strong>", lapsed);
+        Assert.DoesNotContain("Keep open", lapsed);
+        Assert.DoesNotContain("<dt>Expires</dt>", lapsed);
+        Assert.DoesNotContain("Decline this request", await dara.GetStringAsync($"/Requests/Details/{due.Id}"));
+        var list = await eoin.GetStringAsync("/Requests");
+        Assert.Contains("<p>Expired</p>", list);
+        Assert.DoesNotContain("<p>Open", list);
+    }
+
+    [Fact, Trait("AC", "AC-14")]
+    public async Task KeepOpenShowsRetryWhenStorageFails()
+    {
+        var s = await SeedAsync();
+        var request = await OpenRequestAsync(s.Ladder.Id, s.Niamh.Id, s.Dara.Id, TimeSpan.FromHours(10));
+        var options = new DbContextOptionsBuilder<MarketConnectDbContext>(site.Database.Options())
+            .AddInterceptors(new FailRequestSaves()).Options;
+        await using var failing = new MarketConnectDbContext(options);
+        var page = new RequestDetailsModel(new SharingProfiles(failing), new RequestWorkflow(failing, TimeProvider.System),
+            NullLogger<RequestDetailsModel>.Instance)
+        {
+            PageContext = MemberContext(s.Niamh.Subject),
+            Version = request.Version
+        };
+
+        Assert.IsType<PageResult>(await page.OnPostKeepOpenAsync(request.Id, CancellationToken.None));
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, page.Response.StatusCode);
+        Assert.Equal(RequestAction.KeepOpen, page.FailedAction);
+        Assert.False(page.ConfirmDecline);
+        Assert.Equal(request.Version, page.Version);
+        Assert.True(page.CanKeepOpen);
+        await using var db = site.Database.Open();
+        var stored = await db.ListingRequests.AsNoTracking().SingleAsync(r => r.Id == request.Id);
+        Assert.Equal(request.ExpiresAt, stored.ExpiresAt);
+        Assert.Equal(0, stored.Extensions);
+    }
+
+    [Theory, Trait("AC", "AC-5")]
+    [InlineData("too early", "You can keep a request open once it has 24 hours or less left.")]
+    [InlineData("changed", "This request changed. Check it and try again.")]
+    public async Task RefusedKeepOpenExplainsWhy(string refusedBecause, string message)
+    {
+        var s = await SeedAsync();
+        var left = refusedBecause == "too early" ? TimeSpan.FromDays(3) : TimeSpan.FromHours(10);
+        var request = await OpenRequestAsync(s.Ladder.Id, s.Niamh.Id, s.Dara.Id, left);
+        using var niamh = site.Client(s.Niamh.Subject);
+        var page = await niamh.GetStringAsync($"/Requests/Details/{request.Id}");
+
+        var posted = await niamh.PostAsync($"/Requests/Details/{request.Id}?handler=KeepOpen", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(page).Groups[1].Value),
+            new("Version", (refusedBecause == "changed" ? Guid.NewGuid() : request.Version).ToString())
+        ]));
+
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Contains(message, WebUtility.HtmlDecode(await niamh.GetStringAsync(posted.Headers.Location!.OriginalString)));
+        await using var db = site.Database.Open();
+        var stored = await db.ListingRequests.AsNoTracking().SingleAsync(r => r.Id == request.Id);
+        Assert.Equal(request.ExpiresAt, stored.ExpiresAt);
+        Assert.Equal(0, stored.Extensions);
     }
 }

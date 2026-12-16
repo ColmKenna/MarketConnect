@@ -39,7 +39,7 @@ public sealed record RequestSummary
 }
 
 // The result of an action on an existing request. NotFound covers anyone who may not take the action.
-public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive }
+public enum RequestActionOutcome { Done, NotFound, Changed, Expired, NoLongerActive, TooEarly }
 
 public sealed record RequestLists(IReadOnlyList<RequestSummary> Received, IReadOnlyList<RequestSummary> Sent);
 
@@ -47,6 +47,8 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
 {
     // Lists show the most recent requests only. Paging arrives if real volumes need it.
     public const int ListLimit = 100;
+    // Requests handled per clock run, soonest expiry first. Anything left over is picked up a minute later.
+    public const int SweepBatch = 200;
 
     public DateTimeOffset Now => time.GetUtcNow();
 
@@ -209,6 +211,75 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
         {
             return RequestActionOutcome.Changed;
         }
+    }
+
+    // Only the Seeker may keep a request open, and only in its last 24 hours. Each extension starts a new nudge cycle.
+    public async Task<RequestActionOutcome> KeepOpenAsync(Guid seekerId, Guid requestId, Guid version,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                var request = await LockRequestAsync(requestId, ct);
+                if (request == null || request.SeekerId != seekerId) return RequestActionOutcome.NotFound;
+                if (Resolved(request) is { } resolved) return resolved;
+                if (!RequestRules.InKeepOpenWindow(request.ExpiresAt, Now)) return RequestActionOutcome.TooEarly;
+                if (request.Version != version) return RequestActionOutcome.Changed;
+
+                request.ExpiresAt += RequestRules.Extension;
+                request.NudgedAt = null;
+                request.Extensions++;
+                request.Version = Guid.NewGuid();
+                return RequestActionOutcome.Done;
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return RequestActionOutcome.Changed;
+        }
+    }
+
+    // Run by the request clock. Each request is settled in its own transaction under a row lock, so overlapping
+    // runs and a run retried after a failure alert once. The nudge leaves the version alone: it changes nothing
+    // a party is deciding about.
+    public async Task SweepAsync(CancellationToken ct = default)
+    {
+        var now = Now;
+        var nudgeBy = now + RequestRules.NudgeLead;
+        var due = await db.ListingRequests.AsNoTracking()
+            .Where(r => r.State == RequestState.Open && (r.ExpiresAt <= now || (r.NudgedAt == null && r.ExpiresAt <= nudgeBy)))
+            .OrderBy(r => r.ExpiresAt).Select(r => r.Id).Take(SweepBatch).ToListAsync(ct);
+        foreach (var id in due)
+            await Atomic(async () =>
+            {
+                var request = await LockRequestAsync(id, ct);
+                if (request is not { State: RequestState.Open }) return false;
+                var title = await db.Listings.Where(l => l.Id == request.ListingId).Select(l => l.Title).SingleAsync(ct);
+                if (request.ExpiresAt <= Now)
+                {
+                    request.State = RequestState.Expired;
+                    request.ResolvedAt = Now;
+                    request.Version = Guid.NewGuid();
+                    Notify(request.SeekerId, request.Id, $"Your request for “{title}” expired without a response", seen: false);
+                    return true;
+                }
+                if (request.NudgedAt != null || !RequestRules.InKeepOpenWindow(request.ExpiresAt, Now)) return false;
+                request.NudgedAt = Now;
+                Notify(request.SeekerId, request.Id, $"Your request for “{title}” expires within 24 hours. Keep it open?",
+                    seen: false);
+                return true;
+            });
+    }
+
+    // The Seeker's open requests in their last 24 hours, for the pinned Activity block. Driven by state, not Seen.
+    public Task<List<RequestSummary>> ExpiringForSeekerAsync(Guid seekerId, CancellationToken ct = default)
+    {
+        var now = Now;
+        var soon = now + RequestRules.NudgeLead;
+        return Summaries()
+            .Where(r => r.SeekerId == seekerId && r.State == RequestState.Open && r.ExpiresAt > now && r.ExpiresAt <= soon)
+            .OrderBy(r => r.ExpiresAt).ThenBy(r => r.Id).ToListAsync(ct);
     }
 
     // Only the Seeker and the Sharer may see a request. Everyone else gets nothing.

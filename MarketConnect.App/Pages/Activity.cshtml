@@ -1,8 +1,28 @@
 @page
+@using MarketConnect.App
 @using MarketConnect.Domain
 @model MarketConnect.App.Pages.ActivityModel
 @{ ViewData["Title"] = "Activity"; }
 <h1>Activity</h1>
+@if (Model.Expiring.Count > 0)
+{
+    @* Driven by request state, not Seen: it stays until the request is extended or resolved. *@
+    <section aria-labelledby="attention-heading">
+        <h2 id="attention-heading">Needs attention</h2>
+        @foreach (var request in Model.Expiring)
+        {
+            <article>
+                <strong>@RequestDisplay.ExpiresIn(request.ExpiresAt, Model.Now)</strong>
+                <p><a asp-page="/Requests/Details" asp-route-id="@request.Id">Your request for @request.ListingTitle</a>
+                    · expires @RequestDisplay.IrishTime(request.ExpiresAt)</p>
+                <form method="post" asp-page="/Requests/Details" asp-page-handler="KeepOpen" asp-route-id="@request.Id">
+                    <input type="hidden" name="Version" value="@request.Version" />
+                    <button type="submit">Keep open</button>
+                </form>
+            </article>
+        }
+    </section>
+}
 @if (Model.Entries.Count == 0) { <p>No activity yet.</p> }
 @foreach (var entry in Model.Entries)
 {
