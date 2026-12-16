@@ -95,6 +95,10 @@ async function run() {
         { env, stdio:'inherit' });
     const [requestCode] = await once(request, 'exit');
     if (requestCode !== 0) throw Error('Request journey failed');
+
+    const agree = spawn(process.execPath, ['agree.e2e.cjs', app, 'http://127.0.0.1:' + inbox], { env, stdio:'inherit' });
+    const [agreeCode] = await once(agree, 'exit');
+    if (agreeCode !== 0) throw Error('Exchange journey failed');
 }
 
 run().catch(error => {
