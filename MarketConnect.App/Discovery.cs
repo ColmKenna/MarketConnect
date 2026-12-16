@@ -13,7 +13,10 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
     private static readonly TimeZoneInfo Ireland = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
     public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Ireland).DateTime);
 
-    public IQueryable<Listing> Current => db.Listings.AsNoTracking().Where(x => x.SpoilBy == null || x.SpoilBy >= Today);
+    public IQueryable<Listing> Current => db.Listings.AsNoTracking().Where(x =>
+        (x.SpoilBy == null || x.SpoilBy >= Today) &&
+        x.ModerationStatus == ListingModerationStatus.None &&
+        !x.SuspensionHidden);
 
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
         Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));
@@ -27,7 +30,8 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
         {
             Id = x.Id, OwnerId = x.OwnerId, Kind = x.Kind, Title = x.Title, Description = x.Description,
             PickupId = x.PickupId, SpoilBy = x.SpoilBy, Quantity = x.Quantity, Unit = x.Unit,
-            Paused = x.Paused, Version = x.Version,
+            Paused = x.Paused, ModerationStatus = x.ModerationStatus, ModerationReason = x.ModerationReason,
+            SuspensionHidden = x.SuspensionHidden, Version = x.Version,
             Owner = new SharingProfile
             {
                 Id = x.OwnerId, ProfileName = x.Owner.ProfileName, IsVerified = x.Owner.IsVerified,

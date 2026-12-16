@@ -13,6 +13,11 @@ builder.Services.AddHostedService<DraftCleanup>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ProfilePrivacy>();
 builder.Services.AddScoped<ProfileDenialWriter>();
+builder.Services.AddOptions<MarketConnect.Domain.ModerationOptions>()
+    .Bind(builder.Configuration.GetSection(MarketConnect.Domain.ModerationOptions.SectionName))
+    .Validate(o => o.CaseRetentionYears >= 1 && o.SuspensionRetentionYears >= 1 && !string.IsNullOrWhiteSpace(o.SupportContactUrl),
+        "Moderation retention years must be at least 1 and SupportContactUrl must be configured.")
+    .ValidateOnStart();
 builder.AddSqlServerDbContext<MarketConnectDbContext>("MarketConnectDb");
 
 WebApplication app = builder.Build();

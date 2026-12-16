@@ -3,6 +3,7 @@ namespace MarketConnect.Domain;
 public enum CheckType { Identity, Address }
 public enum Outcome { Pending, Approved, Rejected, Withdrawn }
 public enum Notice { Submitted, Withdrawn, Approved, Rejected, Moved, Overdue }
+public enum ActivityTarget { Verification = 0, Listing = 1, ListingRemoval = 2, ListingResubmit = 3, ReportOutcome = 4, Warning = 5, Reinstatement = 6 }
 
 public sealed class VerificationCase
 {
@@ -50,6 +51,9 @@ public sealed class ActivityEntry
     public Guid? CaseId { get; set; }
     public CheckType Kind { get; set; }
     public Notice Event { get; set; }
+    public ActivityTarget Target { get; set; } = ActivityTarget.Verification;
+    public Guid? TargetId { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(300)] public string? Summary { get; set; }
     public DateTimeOffset At { get; set; }
     public bool Seen { get; set; }
 }

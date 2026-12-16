@@ -17,6 +17,9 @@ public sealed class SharingProfile
     // M3 locality remains the search origin and suggested pickup only.
     public int? LocalityId { get; set; }
     public bool LocationPromptDismissed { get; set; }
+    public bool Suspended { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(500)] public string? SuspensionReason { get; set; }
+    public DateTimeOffset? SuspendedAt { get; set; }
 
     public bool CanShowToOtherMembers(ProfileField field) => field switch
     {

@@ -76,6 +76,11 @@ builder.Services.AddOptions<AdminConsoleOptions>()
         options => options.DefaultPageSize is >= AdminConsoleOptions.MinPageSize and <= AdminConsoleOptions.MaxPageSize,
         $"AdminConsole:DefaultPageSize must be between {AdminConsoleOptions.MinPageSize} and {AdminConsoleOptions.MaxPageSize}.")
     .ValidateOnStart();
+builder.Services.AddOptions<MarketConnect.Domain.ModerationOptions>()
+    .Bind(builder.Configuration.GetSection(MarketConnect.Domain.ModerationOptions.SectionName))
+    .Validate(o => o.CaseRetentionYears >= 1 && o.SuspensionRetentionYears >= 1 && !string.IsNullOrWhiteSpace(o.SupportContactUrl),
+        "Moderation retention years must be at least 1 and SupportContactUrl must be configured.")
+    .ValidateOnStart();
 
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>

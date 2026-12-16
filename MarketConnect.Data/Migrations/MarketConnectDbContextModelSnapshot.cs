@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216094033_MemberVerification";
+    public override string LastMigrationId => "20261216111939_ModerationFoundation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -52,6 +52,16 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<bool>("Seen")
                     .HasColumnType("bit");
+
+                b.Property<string>("Summary")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
+                b.Property<int>("Target")
+                    .HasColumnType("int");
+
+                b.Property<Guid?>("TargetId")
+                    .HasColumnType("uniqueidentifier");
 
                 b.HasKey("Id");
 
@@ -95,6 +105,13 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Kind")
                     .HasColumnType("int");
 
+                b.Property<string>("ModerationReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<int>("ModerationStatus")
+                    .HasColumnType("int");
+
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uniqueidentifier");
 
@@ -110,6 +127,9 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateOnly?>("SpoilBy")
                     .HasColumnType("date");
+
+                b.Property<bool>("SuspensionHidden")
+                    .HasColumnType("bit");
 
                 b.Property<string>("Title")
                     .IsRequired()
@@ -128,7 +148,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("OwnerId");
 
-                b.HasIndex("PickupId", "Paused", "SpoilBy");
+                b.HasIndex("PickupId", "Paused", "ModerationStatus", "SuspensionHidden", "SpoilBy");
 
                 b.ToTable("Listings");
             });
@@ -165,6 +185,237 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("OwnerId");
 
                 b.ToTable("ListingPhotos");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.MemberSuspension", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("MemberProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset?>("ReinstatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("ReinstatedBy")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("ReinstatementNote")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset>("RetainUntilUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("SuspendedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("SuspendedBy")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CaseId");
+
+                b.HasIndex("MemberProfileId", "ReinstatedAt");
+
+                b.ToTable("MemberSuspensions");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationAudit", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Actor")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset>("At")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<Guid?>("TargetProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CaseId", "At");
+
+                b.HasIndex("TargetProfileId", "At");
+
+                b.ToTable("ModerationAudits");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationCase", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("ClaimToken")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ClaimUntil")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("ClaimedBy")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("EscalationNote")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("ResolutionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset?>("ResolvedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("ResolvedBy")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset?>("RetainUntilUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("Severity")
+                    .HasColumnType("int");
+
+                b.Property<int>("State")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<Guid>("SubjectId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("SubjectKind")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("SubjectOwnerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SubjectOwnerId");
+
+                b.HasIndex("SubjectKind", "SubjectId")
+                    .IsUnique()
+                    .HasFilter("[State] IN (0, 1, 7)");
+
+                b.HasIndex("State", "Severity", "CreatedAt");
+
+                b.ToTable("ModerationCases");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationReport", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(1000)
+                    .HasColumnType("nvarchar(1000)");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ReporterProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("SubmittedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ReporterProfileId");
+
+                b.HasIndex("CaseId", "SubmittedAt");
+
+                b.ToTable("ModerationReports");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationWarning", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("IssuedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("IssuedBy")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("MemberProfileId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset>("RetainUntilUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CaseId");
+
+                b.HasIndex("MemberProfileId", "IssuedAt");
+
+                b.ToTable("ModerationWarnings");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModeratorGrant", b =>
+            {
+                b.Property<string>("StaffId")
+                    .HasColumnType("nvarchar(450)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("StaffId");
+
+                b.ToTable("ModeratorGrants");
             });
 
         modelBuilder.Entity("MarketConnect.Domain.ProfileWriteDenial", b =>
@@ -286,6 +537,16 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(255)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<bool>("Suspended")
+                    .HasColumnType("bit");
+
+                b.Property<DateTimeOffset?>("SuspendedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("SuspensionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
                 b.HasKey("Id");
 
                 b.HasIndex("Issuer", "Subject")
@@ -394,6 +655,59 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Listing");
             });
 
+        modelBuilder.Entity("MarketConnect.Domain.MemberSuspension", b =>
+            {
+                b.HasOne("MarketConnect.Domain.ModerationCase", null)
+                    .WithMany()
+                    .HasForeignKey("CaseId")
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("MemberProfileId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationCase", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("SubjectOwnerId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationReport", b =>
+            {
+                b.HasOne("MarketConnect.Domain.ModerationCase", null)
+                    .WithMany("Reports")
+                    .HasForeignKey("CaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("ReporterProfileId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationWarning", b =>
+            {
+                b.HasOne("MarketConnect.Domain.ModerationCase", null)
+                    .WithMany()
+                    .HasForeignKey("CaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("MemberProfileId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("MarketConnect.Domain.VerificationCase", b =>
             {
                 b.HasOne("MarketConnect.Domain.SharingProfile", null)
@@ -406,6 +720,11 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
             {
                 b.Navigation("Photos");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ModerationCase", b =>
+            {
+                b.Navigation("Reports");
             });
 #pragma warning restore 612, 618
     }

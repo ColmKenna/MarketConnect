@@ -4,6 +4,8 @@ namespace MarketConnect.Domain;
 
 public enum OfferKind { Item, Produce }
 
+public enum ListingModerationStatus { None, SoftRemoved, ModerationRemoved }
+
 public sealed class Listing
 {
     public Guid Id { get; set; }
@@ -17,11 +19,20 @@ public sealed class Listing
     [MaxLength(24)] public string? Unit { get; set; }
     public DateOnly? SpoilBy { get; set; }
     public bool Paused { get; set; }
+    public ListingModerationStatus ModerationStatus { get; set; }
+    [MaxLength(500)] public string? ModerationReason { get; set; }
+    public bool SuspensionHidden { get; set; }
     [ConcurrencyCheck] public Guid Version { get; set; } = Guid.NewGuid();
     public List<ListingPhoto> Photos { get; set; } = [];
 
     public bool Expired(DateOnly today) => SpoilBy < today;
-    public string Status(DateOnly today) => Expired(today) ? "Expired" : Paused ? "Unavailable" : "Available";
+    public bool IsPubliclyVisible(DateOnly today) =>
+        !Expired(today) && !Paused && ModerationStatus == ListingModerationStatus.None && !SuspensionHidden;
+    public string Status(DateOnly today) =>
+        ModerationStatus == ListingModerationStatus.ModerationRemoved ? "Removed" :
+        ModerationStatus == ListingModerationStatus.SoftRemoved ? "Needs revision" :
+        SuspensionHidden ? "Hidden" :
+        Expired(today) ? "Expired" : Paused ? "Unavailable" : "Available";
 }
 
 public sealed class ListingPhoto

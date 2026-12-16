@@ -10,6 +10,12 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
     public DbSet<Listing> Listings => Set<Listing>();
     public DbSet<ListingPhoto> ListingPhotos => Set<ListingPhoto>();
     public DbSet<ProfileWriteDenial> ProfileWriteDenials => Set<ProfileWriteDenial>();
+    public DbSet<ModerationCase> ModerationCases => Set<ModerationCase>();
+    public DbSet<ModerationReport> ModerationReports => Set<ModerationReport>();
+    public DbSet<ModerationWarning> ModerationWarnings => Set<ModerationWarning>();
+    public DbSet<ModeratorGrant> ModeratorGrants => Set<ModeratorGrant>();
+    public DbSet<MemberSuspension> MemberSuspensions => Set<MemberSuspension>();
+    public DbSet<ModerationAudit> ModerationAudits => Set<ModerationAudit>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -39,12 +45,41 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
 
         var offers = builder.Entity<Listing>();
         offers.Property(x => x.Quantity).HasPrecision(12, 3);
-        offers.HasIndex(x => new { x.PickupId, x.Paused, x.SpoilBy });
+        offers.HasIndex(x => new { x.PickupId, x.Paused, x.ModerationStatus, x.SuspensionHidden, x.SpoilBy });
         var photos = builder.Entity<ListingPhoto>();
         photos.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.OwnerId);
         photos.HasOne(x => x.Listing).WithMany(x => x.Photos)
             .HasForeignKey(x => x.ListingId).OnDelete(DeleteBehavior.NoAction);
         photos.HasIndex(x => x.Expires);
         photos.Property(x => x.ListingId).IsConcurrencyToken();
+
+        var modCases = builder.Entity<ModerationCase>();
+        modCases.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SubjectOwnerId).OnDelete(DeleteBehavior.NoAction);
+        modCases.HasIndex(x => new { x.SubjectKind, x.SubjectId }).IsUnique().HasFilter("[State] IN (0, 1, 7)");
+        modCases.HasIndex(x => new { x.State, x.Severity, x.CreatedAt });
+        modCases.Property(x => x.ClaimToken).IsConcurrencyToken();
+        modCases.Property(x => x.State).IsConcurrencyToken();
+
+        var modReports = builder.Entity<ModerationReport>();
+        modReports.HasOne<ModerationCase>().WithMany(x => x.Reports).HasForeignKey(x => x.CaseId).OnDelete(DeleteBehavior.Cascade);
+        modReports.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.ReporterProfileId).OnDelete(DeleteBehavior.NoAction);
+        modReports.HasIndex(x => new { x.CaseId, x.SubmittedAt });
+
+        var modWarnings = builder.Entity<ModerationWarning>();
+        modWarnings.HasOne<ModerationCase>().WithMany().HasForeignKey(x => x.CaseId).OnDelete(DeleteBehavior.Cascade);
+        modWarnings.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.MemberProfileId).OnDelete(DeleteBehavior.NoAction);
+        modWarnings.HasIndex(x => new { x.MemberProfileId, x.IssuedAt });
+
+        builder.Entity<ModeratorGrant>().HasKey(x => x.StaffId);
+        builder.Entity<ModeratorGrant>().Property(x => x.StaffId).UseCollation("Latin1_General_100_BIN2");
+
+        var suspensions = builder.Entity<MemberSuspension>();
+        suspensions.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.MemberProfileId).OnDelete(DeleteBehavior.NoAction);
+        suspensions.HasOne<ModerationCase>().WithMany().HasForeignKey(x => x.CaseId).OnDelete(DeleteBehavior.NoAction);
+        suspensions.HasIndex(x => new { x.MemberProfileId, x.ReinstatedAt });
+
+        var modAudits = builder.Entity<ModerationAudit>();
+        modAudits.HasIndex(x => new { x.CaseId, x.At });
+        modAudits.HasIndex(x => new { x.TargetProfileId, x.At });
     }
 }
