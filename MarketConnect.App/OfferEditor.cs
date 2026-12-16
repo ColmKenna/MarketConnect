@@ -33,6 +33,21 @@ public sealed class OfferEditor
         || prior.PickupId != Localities.Find(Pickup)?.Id
         || !prior.Photos.OrderBy(p => p.Position).Select(p => p.Id).SequenceEqual(PhotoIds);
 
+    // The listing details a Seeker relies on, named as their change alert names them. Pausing isn't one of them.
+    public IReadOnlyList<string> MaterialChanges(Listing prior, IReadOnlyList<Guid> photoIds)
+    {
+        List<string> changed = [];
+        if (prior.Title != Title) changed.Add("title");
+        if (prior.Description != Description) changed.Add("description");
+        if (prior.PickupId != Localities.Find(Pickup)?.Id) changed.Add("pickup area");
+        if (!prior.Photos.OrderBy(p => p.Position).Select(p => p.Id).SequenceEqual(photoIds)) changed.Add("photographs");
+        if (prior.Kind != OfferKind.Produce) return changed;
+        if (prior.Quantity != Quantity) changed.Add("quantity");
+        if (prior.Unit != Unit) changed.Add("unit");
+        if (prior.SpoilBy != SpoilBy) changed.Add("spoil-by date");
+        return changed;
+    }
+
     public void Apply(Listing listing)
     {
         listing.Title = Title;

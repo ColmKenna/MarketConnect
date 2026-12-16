@@ -62,16 +62,31 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
         return result;
     });
 
+    private static ActivityEntry Alert(Guid ownerId, Guid requestId, string summary, DateTimeOffset at, bool seen) => new()
+    {
+        OwnerId = ownerId,
+        Target = ActivityTarget.Request,
+        TargetId = requestId,
+        Summary = summary.Length <= 300 ? summary : summary[..300],
+        At = at,
+        Seen = seen
+    };
+
     private void Notify(Guid ownerId, Guid requestId, string summary, bool seen) =>
-        db.Add(new ActivityEntry
-        {
-            OwnerId = ownerId,
-            Target = ActivityTarget.Request,
-            TargetId = requestId,
-            Summary = summary.Length <= 300 ? summary : summary[..300],
-            At = Now,
-            Seen = seen
-        });
+        db.Add(Alert(ownerId, requestId, summary, Now, seen));
+
+    // Adds one alert per open request on the listing to the caller's context without saving, so the alerts commit
+    // or roll back with the listing edit that caused them. Requests past their expiry time aren't alerted.
+    public static async Task QueueChangeAlertsAsync(MarketConnectDbContext db, Guid listingId, string title,
+        IReadOnlyCollection<string> fields, DateTimeOffset now, CancellationToken ct = default)
+    {
+        if (fields.Count == 0) return;
+        var open = await db.ListingRequests.AsNoTracking()
+            .Where(r => r.ListingId == listingId && r.State == RequestState.Open && r.ExpiresAt > now)
+            .Select(r => new { r.Id, r.SeekerId }).ToListAsync(ct);
+        foreach (var request in open)
+            db.Add(Alert(request.SeekerId, request.Id, $"“{title}” was updated: {string.Join(", ", fields)}", now, seen: false));
+    }
 
     public static IReadOnlyList<string> Validate(RequestInput input, DateOnly today)
     {
@@ -241,21 +256,27 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
     }
 
     // Run by the request clock. Each request is settled in its own transaction under a row lock, so overlapping
-    // runs and a run retried after a failure alert once. The nudge leaves the version alone: it changes nothing
-    // a party is deciding about.
+    // runs, a run retried after a failure and the suspension notifier act once. Closure comes first: a request whose
+    // listing or party has gone away closes rather than expires. The nudge leaves the version alone: it changes
+    // nothing a party is deciding about.
     public async Task SweepAsync(CancellationToken ct = default)
     {
         var now = Now;
         var nudgeBy = now + RequestRules.NudgeLead;
+        var current = db.Listings.WhereCurrent(ListingVisibility.Today(time)).Select(l => l.Id);
         var due = await db.ListingRequests.AsNoTracking()
-            .Where(r => r.State == RequestState.Open && (r.ExpiresAt <= now || (r.NudgedAt == null && r.ExpiresAt <= nudgeBy)))
+            .Where(r => r.State == RequestState.Open && (r.ExpiresAt <= now
+                || (r.NudgedAt == null && r.ExpiresAt <= nudgeBy)
+                || !current.Contains(r.ListingId)
+                || db.Profiles.Any(p => p.Id == r.SeekerId && p.Suspended)))
             .OrderBy(r => r.ExpiresAt).Select(r => r.Id).Take(SweepBatch).ToListAsync(ct);
         foreach (var id in due)
             await Atomic(async () =>
             {
                 var request = await LockRequestAsync(id, ct);
                 if (request is not { State: RequestState.Open }) return false;
-                var title = await db.Listings.Where(l => l.Id == request.ListingId).Select(l => l.Title).SingleAsync(ct);
+                if (await TryCloseAsync(request, ct)) return true;
+                var title = await TitleAsync(request, ct);
                 if (request.ExpiresAt <= Now)
                 {
                     request.State = RequestState.Expired;
@@ -270,6 +291,49 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                     seen: false);
                 return true;
             });
+    }
+
+    // Called after a suspension commits. Closes the Member's open requests as Seeker or Sharer straight away
+    // rather than at the next sweep. Closure re-checks the real state, so it does nothing for a Member who isn't
+    // suspended, and nothing twice.
+    public async Task CloseForMemberAsync(Guid memberId, CancellationToken ct = default)
+    {
+        var ids = await db.ListingRequests.AsNoTracking()
+            .Where(r => r.State == RequestState.Open && (r.SeekerId == memberId || r.SharerId == memberId))
+            .Select(r => r.Id).ToListAsync(ct);
+        foreach (var id in ids)
+            await Atomic(async () =>
+                await LockRequestAsync(id, ct) is { State: RequestState.Open } request && await TryCloseAsync(request, ct));
+    }
+
+    private Task<string> TitleAsync(ListingRequest request, CancellationToken ct) =>
+        db.Listings.Where(l => l.Id == request.ListingId).Select(l => l.Title).SingleAsync(ct);
+
+    // Closes a locked open request whose listing is no longer requestable or whose party is suspended. Alerts go
+    // only to a party who isn't suspended, and never say why. A paused listing keeps its requests.
+    private async Task<bool> TryCloseAsync(ListingRequest request, CancellationToken ct)
+    {
+        var suspended = await db.Profiles.Where(p => (p.Id == request.SeekerId || p.Id == request.SharerId) && p.Suspended)
+            .Select(p => p.Id).ToListAsync(ct);
+        var seekerSuspended = suspended.Contains(request.SeekerId);
+        var sharerSuspended = suspended.Contains(request.SharerId);
+        RequestCloseCause cause;
+        if (seekerSuspended) cause = RequestCloseCause.SeekerSuspended;
+        else if (sharerSuspended) cause = RequestCloseCause.SharerSuspended;
+        else if (!await db.Listings.WhereCurrent(ListingVisibility.Today(time)).AnyAsync(l => l.Id == request.ListingId, ct))
+            cause = RequestCloseCause.ListingUnavailable;
+        else return false;
+
+        request.State = RequestState.Closed;
+        request.CloseCause = cause;
+        request.ResolvedAt = Now;
+        request.Version = Guid.NewGuid();
+        var title = await TitleAsync(request, ct);
+        if (!seekerSuspended)
+            Notify(request.SeekerId, request.Id, $"Your request for “{title}” is no longer active", seen: false);
+        else if (!sharerSuspended)
+            Notify(request.SharerId, request.Id, $"A request for “{title}” is no longer active", seen: false);
+        return true;
     }
 
     // The Seeker's open requests in their last 24 hours, for the pinned Activity block. Driven by state, not Seen.

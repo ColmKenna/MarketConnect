@@ -344,4 +344,171 @@ public sealed class RequestClockTests(ProfileDatabase database) : IClassFixture<
             await requestClock.StopAsync(CancellationToken.None);
         }
     }
+
+    private const string Inactive = "Your request for “Ladder” is no longer active";
+
+    [Theory, Trait("AC", "AC-13")]
+    [InlineData("removed")]
+    [InlineData("soft-removed")]
+    [InlineData("suspension-hidden")]
+    [InlineData("expired")]
+    [InlineData("sharer suspended")]
+    public async Task SweepClosesRequestsForUnrequestableListings(string condition)
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+        var listing = db.Listings.Where(l => l.Id == s.Ladder.Id);
+        switch (condition)
+        {
+            case "removed":
+                await listing.ExecuteUpdateAsync(set => set.SetProperty(l => l.ModerationStatus, ListingModerationStatus.ModerationRemoved));
+                break;
+            case "soft-removed":
+                await listing.ExecuteUpdateAsync(set => set.SetProperty(l => l.ModerationStatus, ListingModerationStatus.SoftRemoved));
+                break;
+            case "suspension-hidden":
+                await listing.ExecuteUpdateAsync(set => set.SetProperty(l => l.SuspensionHidden, true));
+                break;
+            case "expired":
+                await listing.ExecuteUpdateAsync(set => set.SetProperty(l => l.Kind, OfferKind.Produce)
+                    .SetProperty(l => l.SpoilBy, new DateOnly(2026, 12, 20)));
+                clock.SetUtcNow(At(21, 0, 30));
+                break;
+            default:
+                await db.Profiles.Where(p => p.Id == s.Dara.Id).ExecuteUpdateAsync(set => set.SetProperty(p => p.Suspended, true));
+                break;
+        }
+
+        await Flow(db).SweepAsync();
+        await Flow(db).SweepAsync();
+
+        var closed = await RequestAsync(db, request.Id);
+        Assert.Equal(RequestState.Closed, closed.State);
+        Assert.Equal(condition == "sharer suspended" ? RequestCloseCause.SharerSuspended : RequestCloseCause.ListingUnavailable,
+            closed.CloseCause);
+        Assert.Equal(clock.GetUtcNow(), closed.ResolvedAt);
+        Assert.NotEqual(request.Version, closed.Version);
+        Assert.Equal([Inactive], await UnseenFor(db, s.Niamh.Id));
+        Assert.Equal(["New request for “Ladder” from Niamh"], await UnseenFor(db, s.Dara.Id));
+    }
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task PausedListingKeepsRequestsOpen()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+        await db.Listings.Where(l => l.Id == s.Ladder.Id).ExecuteUpdateAsync(set => set.SetProperty(l => l.Paused, true));
+
+        await SweepAtAsync(db, At(21, 9, 0));
+
+        Assert.Equivalent(request, await RequestAsync(db, request.Id), strict: true);
+        Assert.Empty(await UnseenFor(db, s.Niamh.Id));
+    }
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task SweepClosesASuspendedSeekersRequestAndTellsOnlyTheSharer()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+        await db.Profiles.Where(p => p.Id == s.Niamh.Id).ExecuteUpdateAsync(set => set.SetProperty(p => p.Suspended, true));
+
+        await Flow(db).SweepAsync();
+
+        var closed = await RequestAsync(db, request.Id);
+        Assert.Equal(RequestState.Closed, closed.State);
+        Assert.Equal(RequestCloseCause.SeekerSuspended, closed.CloseCause);
+        Assert.Empty(await UnseenFor(db, s.Niamh.Id));
+        Assert.Equal(["New request for “Ladder” from Niamh", "A request for “Ladder” is no longer active"],
+            await UnseenFor(db, s.Dara.Id));
+    }
+
+    private async Task<Listing> MowerOwnedByAsync(MarketConnectDbContext db, SharingProfile owner)
+    {
+        var mower = new Listing { Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Item, Title = "Mower",
+            Description = "Petrol lawnmower", PickupId = Maynooth.Id };
+        db.Listings.Add(mower);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        return mower;
+    }
+
+    private async Task<bool> SuspendAsync(MarketConnectDbContext db, SharingProfile member, ICounterpartySuspensionNotifier notifier) =>
+        await new ModerationWorkflow(db, clock).SuspendMemberAsync("staff-admin", issuer, member.Id, null, "Repeated harassment",
+            notifier);
+
+    private RequestSuspensionNotifier Notifier(MarketConnectDbContext db, CapturingLogger<RequestSuspensionNotifier>? log = null) =>
+        new(Flow(db), log ?? new CapturingLogger<RequestSuspensionNotifier>());
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task SuspensionNotifierClosesSeekerAndSharerRequests()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var asSeeker = await SubmitAsync(db, s, s.Niamh);
+        var mower = await MowerOwnedByAsync(db, s.Niamh);
+        var asSharer = await RequestAsync(db, (await Flow(db).SubmitAsync(s.Eoin.Id, mower.Id, mower.Version,
+            new RequestInput("Cutting the back lawn", new DateOnly(2026, 12, 21), null, 7))).RequestId!.Value);
+        var unrelated = await SubmitAsync(db, s, s.Eoin);
+
+        Assert.True(await SuspendAsync(db, s.Niamh, Notifier(db)));
+
+        Assert.Equal(RequestCloseCause.SeekerSuspended, (await RequestAsync(db, asSeeker.Id)).CloseCause);
+        Assert.Equal(RequestCloseCause.SharerSuspended, (await RequestAsync(db, asSharer.Id)).CloseCause);
+        Assert.Equal(RequestState.Open, (await RequestAsync(db, unrelated.Id)).State);
+        Assert.Equal(["New request for “Ladder” from Niamh", "New request for “Ladder” from Eoin",
+            "A request for “Ladder” is no longer active"], await UnseenFor(db, s.Dara.Id));
+        Assert.Equal(["Your request for “Mower” is no longer active"], await UnseenFor(db, s.Eoin.Id));
+        Assert.DoesNotContain(await UnseenFor(db, s.Niamh.Id), a => a!.Contains("no longer active", StringComparison.Ordinal));
+    }
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task NotifierAndSweepCloseOnce()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+        Assert.True(await SuspendAsync(db, s.Dara, Notifier(db)));
+        var closed = await RequestAsync(db, request.Id);
+
+        await Flow(db).SweepAsync();
+        await Notifier(db).NotifyAsync(s.Dara.Id, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equivalent(closed, await RequestAsync(db, request.Id), strict: true);
+        Assert.Equal([Inactive], await UnseenFor(db, s.Niamh.Id));
+    }
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task NotifierClosesNothingForAMemberWhoIsNotSuspended()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+
+        await Notifier(db).NotifyAsync(s.Niamh.Id, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equivalent(request, await RequestAsync(db, request.Id), strict: true);
+    }
+
+    [Fact, Trait("AC", "AC-13"), Trait("AC", "AC-14")]
+    public async Task NotifierFailureIsLoggedAndTheSweepClosesTheRequest()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        var request = await SubmitAsync(db, s, s.Niamh);
+        await using var failing = new MarketConnectDbContext(new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options())
+            .AddInterceptors(new FailOnce(request.Id)).Options);
+        var log = new CapturingLogger<RequestSuspensionNotifier>();
+
+        Assert.True(await SuspendAsync(db, s.Niamh, Notifier(failing, log)));
+        Assert.Equal(LogLevel.Warning, Assert.Single(log.Entries).Level);
+        Assert.Equal(RequestState.Open, (await RequestAsync(db, request.Id)).State);
+
+        await Flow(db).SweepAsync();
+        Assert.Equal(RequestCloseCause.SeekerSuspended, (await RequestAsync(db, request.Id)).CloseCause);
+        Assert.Equal(["New request for “Ladder” from Niamh", "A request for “Ladder” is no longer active"],
+            await UnseenFor(db, s.Dara.Id));
+    }
 }

@@ -156,6 +156,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
 
             var offer = prior ?? new Listing { Id = PublicationId, OwnerId = owner.Id, Kind = Kind };
             if (offer.Expired(Today) || Input.SpoilBy < Today) return Changed();
+            var changes = prior == null ? [] : Input.MaterialChanges(prior, photos.Select(x => x.Id).ToList());
             if (prior == null) db.Listings.Add(offer);
             Input.Apply(offer);
             offer.Version = Guid.NewGuid();
@@ -166,6 +167,8 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 photos[i].Position = i;
                 photos[i].Expires = null;
             }
+            // Queued on this context, so Seekers hear about the edit only if the save below commits.
+            await RequestWorkflow.QueueChangeAlertsAsync(db, offer.Id, offer.Title, changes, now, ct);
             await db.SaveChangesAsync(ct);
             TempData["Notice"] = prior == null ? "Listing published." : "Changes saved.";
             return RedirectToPage("Mine");
