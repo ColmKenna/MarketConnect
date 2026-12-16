@@ -1,3 +1,4 @@
+using System.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,42 +13,79 @@ public sealed record ExchangeSummary
     public Guid ListingId { get; init; }
     public required string ListingTitle { get; init; }
     public OfferKind Kind { get; init; }
+    // The listed produce amount and unit, which bound a proposed quantity.
+    public decimal? ListingQuantity { get; init; }
+    public string? ListingUnit { get; init; }
+    // The request's dates, which pre-fill the first proposal.
+    public DateOnly RequestFrom { get; init; }
+    public DateOnly? RequestUntil { get; init; }
     public Guid SeekerId { get; init; }
     public string? SeekerName { get; init; }
     public Guid SharerId { get; init; }
     public string? SharerName { get; init; }
     public ExchangeState State { get; init; }
     public DateTimeOffset OpenedAt { get; init; }
+    public Guid? AgreedProposalId { get; init; }
     public DateTimeOffset? AgreedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
     public Guid Version { get; init; }
+    public bool IsActive => ExchangeRules.ActiveStates.Contains(State);
 }
 
 // A listing held by an active exchange. ExpectedBack is the agreed return-by date, when an item exchange has one.
 public sealed record ListingHold(DateOnly? ExpectedBack);
 
-public sealed class ExchangeWorkflow(MarketConnectDbContext db)
+// The terms a party proposes. Fields that don't apply to the listing's kind are ignored.
+public sealed record TermsInput(DateOnly? HandoverOn, DateOnly? ReturnBy, decimal? Quantity, string? InReturn);
+
+// Everything said and proposed in an exchange, oldest first.
+public sealed record ExchangeHistory(IReadOnlyList<ExchangeMessage> Messages, IReadOnlyList<TermsProposal> Proposals);
+
+// The result of a party's action on an exchange. NotFound covers anyone who may not take the action.
+public enum ExchangeActionOutcome { Done, NotFound, Invalid, Ended, NoLongerActive, Replaced, Changed }
+
+public sealed record ExchangeActionResult(ExchangeActionOutcome Outcome, IReadOnlyList<string> Errors)
+{
+    public static ExchangeActionResult Of(ExchangeActionOutcome outcome) => new(outcome, []);
+    public static ExchangeActionResult Invalid(IReadOnlyList<string> errors) => new(ExchangeActionOutcome.Invalid, errors);
+}
+
+public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider time)
 {
     // Lists show the most recent exchanges only. Paging arrives if real volumes need it.
     public const int ListLimit = 100;
+    // The message alert's summary starts with this, which is how a later message finds the alert to replace.
+    public const string MessageAlertPrefix = "New messages from ";
+
+    public DateTimeOffset Now => time.GetUtcNow();
 
     private IQueryable<ExchangeSummary> Summaries() =>
         from e in db.Exchanges.AsNoTracking()
         join l in db.Listings on e.ListingId equals l.Id
+        join r in db.ListingRequests on e.RequestId equals r.Id
         from seeker in db.Profiles.Where(p => p.Id == e.SeekerId).DefaultIfEmpty()
         from sharer in db.Profiles.Where(p => p.Id == e.SharerId).DefaultIfEmpty()
         select new ExchangeSummary
         {
             Id = e.Id, RequestId = e.RequestId, ListingId = e.ListingId, ListingTitle = l.Title, Kind = l.Kind,
+            ListingQuantity = l.Quantity, ListingUnit = l.Unit, RequestFrom = r.From, RequestUntil = r.Until,
             SeekerId = e.SeekerId, SeekerName = seeker == null ? null : seeker.ProfileName,
             SharerId = e.SharerId, SharerName = sharer == null ? null : sharer.ProfileName,
-            State = e.State, OpenedAt = e.OpenedAt, AgreedAt = e.AgreedAt, EndedAt = e.EndedAt, Version = e.Version
+            State = e.State, OpenedAt = e.OpenedAt, AgreedProposalId = e.AgreedProposalId, AgreedAt = e.AgreedAt,
+            EndedAt = e.EndedAt, Version = e.Version
         };
 
     // Only the Seeker and the Sharer may see an exchange. Everyone else gets nothing.
     public Task<ExchangeSummary?> LoadForPartyAsync(Guid memberId, Guid exchangeId, CancellationToken ct = default) =>
         Summaries().Where(e => e.Id == exchangeId && (e.SeekerId == memberId || e.SharerId == memberId))
             .SingleOrDefaultAsync(ct);
+
+    // Callers load the exchange through LoadForPartyAsync first, so the history is only read for a party.
+    public async Task<ExchangeHistory> HistoryAsync(Guid exchangeId, CancellationToken ct = default) =>
+        new(await db.ExchangeMessages.AsNoTracking().Where(m => m.ExchangeId == exchangeId)
+                .OrderBy(m => m.SentAt).ThenBy(m => m.Id).ToListAsync(ct),
+            await db.TermsProposals.AsNoTracking().Where(p => p.ExchangeId == exchangeId)
+                .OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).ToListAsync(ct));
 
     // Whether anyone may see that a listing is held, and when it's expected back. Reveals no party or other terms.
     public Task<ListingHold?> HoldAsync(Guid listingId, CancellationToken ct = default) =>
@@ -63,4 +101,226 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db)
             .OrderBy(e => ExchangeRules.ActiveStates.Contains(e.State) ? 0 : 1)
             .ThenByDescending(e => e.OpenedAt).ThenBy(e => e.Id)
             .Take(ListLimit).ToListAsync(ct);
+
+    // Proposed terms must fit the listing. When changing agreed terms, an unchanged handover date may be in the past,
+    // so a return date can still be moved after the handover.
+    public static IReadOnlyList<string> ValidateTerms(TermsInput input, OfferKind kind, decimal? listedQuantity,
+        string? unit, DateOnly today, DateOnly? agreedHandover)
+    {
+        List<string> errors = [];
+        if (input.HandoverOn is not { } handover) errors.Add("Choose a handover date.");
+        else if (handover != agreedHandover)
+        {
+            if (handover < today) errors.Add("Choose today or a later handover date.");
+            else if (handover > today.AddDays(ExchangeRules.HandoverLatestDays))
+                errors.Add($"Choose a handover date within the next {ExchangeRules.HandoverLatestDays} days.");
+        }
+
+        if (kind == OfferKind.Item)
+        {
+            if (input.ReturnBy is not { } returnBy) errors.Add("Choose a return-by date.");
+            else if (input.HandoverOn is { } start && returnBy < start)
+                errors.Add("The return-by date must be on or after the handover date.");
+        }
+        else if (listedQuantity is { } listed)
+        {
+            if (input.Quantity is not { } quantity || quantity <= 0 || quantity > listed)
+                errors.Add($"Enter a quantity more than 0 and no more than {listed:0.###} {unit}".TrimEnd() + ".");
+        }
+        else if (input.Quantity <= 0) errors.Add("Enter a quantity more than 0, or leave it blank.");
+
+        if ((input.InReturn?.Trim().Length ?? 0) > ExchangeRules.InReturnMaxLength)
+            errors.Add($"Keep what you offer in return to {ExchangeRules.InReturnMaxLength} characters or fewer.");
+        return errors;
+    }
+
+    public static IReadOnlyList<string> ValidateMessage(string? body)
+    {
+        var text = body?.Trim() ?? "";
+        if (text.Length == 0) return ["Write a message."];
+        return text.Length > ExchangeRules.MessageMaxLength
+            ? [$"Keep your message to {ExchangeRules.MessageMaxLength:N0} characters or fewer."]
+            : [];
+    }
+
+    // Messages don't check or change the exchange version, so chatting never makes an open proposal form stale.
+    // The exchange row is still locked, so two messages can't both add a message alert.
+    public async Task<ExchangeActionResult> SendMessageAsync(Guid memberId, Guid exchangeId, string? body,
+        CancellationToken ct = default)
+    {
+        if (ValidateMessage(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
+        return await Atomic(async () =>
+        {
+            if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+            if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
+
+            db.ExchangeMessages.Add(new ExchangeMessage
+                { ExchangeId = exchangeId, AuthorId = memberId, Body = body!.Trim(), SentAt = Now });
+            // One unseen message alert per recipient and exchange: a newer message replaces it, so it moves to the top.
+            var unseen = await db.Set<ActivityEntry>().Where(a => a.OwnerId == acting.CounterpartyId && !a.Seen &&
+                a.Target == ActivityTarget.Exchange && a.TargetId == exchangeId &&
+                a.Summary != null && a.Summary.StartsWith(MessageAlertPrefix)).ToListAsync(ct);
+            db.RemoveRange(unseen);
+            db.Add(Alert(acting.CounterpartyId, exchangeId, MessageAlertPrefix + acting.ActorName, seen: false));
+            return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+        });
+    }
+
+    // A new proposal replaces any pending one. The proposer must have seen the latest terms, so the exchange version
+    // they proposed against must still be current. Proposing after agreement proposes a change.
+    public async Task<ExchangeActionResult> ProposeAsync(Guid memberId, Guid exchangeId, Guid exchangeVersion,
+        TermsInput input, CancellationToken ct = default)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+                if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
+                var exchange = acting.Exchange;
+                if (exchange.Version != exchangeVersion) return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+
+                var listing = await db.Listings.AsNoTracking().Where(l => l.Id == exchange.ListingId)
+                    .Select(l => new { l.Kind, l.Quantity, l.Unit }).SingleAsync(ct);
+                var agreedHandover = await db.TermsProposals.Where(p => p.Id == exchange.AgreedProposalId)
+                    .Select(p => (DateOnly?)p.HandoverOn).SingleOrDefaultAsync(ct);
+                var errors = ValidateTerms(input, listing.Kind, listing.Quantity, listing.Unit,
+                    ListingVisibility.Today(time), agreedHandover);
+                if (errors.Count > 0) return ExchangeActionResult.Invalid(errors);
+
+                // Saved before the new proposal is added, so the one-pending index never sees two.
+                await db.TermsProposals.Where(p => p.ExchangeId == exchangeId && p.State == ProposalState.Pending)
+                    .ForEachAsync(p => { p.State = ProposalState.Replaced; p.RespondedAt = Now; }, ct);
+                await db.SaveChangesAsync(ct);
+
+                var isChange = exchange.State == ExchangeState.Agreed;
+                var inReturn = input.InReturn?.Trim();
+                db.TermsProposals.Add(new TermsProposal
+                {
+                    ExchangeId = exchangeId,
+                    ProposedById = memberId,
+                    HandoverOn = input.HandoverOn!.Value,
+                    ReturnBy = listing.Kind == OfferKind.Item ? input.ReturnBy : null,
+                    Quantity = listing.Kind == OfferKind.Produce ? input.Quantity : null,
+                    InReturn = string.IsNullOrEmpty(inReturn) ? null : inReturn,
+                    IsChange = isChange,
+                    State = ProposalState.Pending,
+                    CreatedAt = Now
+                });
+                exchange.Version = Guid.NewGuid();
+                db.Add(Alert(acting.CounterpartyId, exchangeId, isChange
+                    ? $"{acting.ActorName} proposed a change to the terms for “{acting.Title}”"
+                    : $"{acting.ActorName} proposed terms for “{acting.Title}”", seen: false));
+                return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+        }
+    }
+
+    // Only the counterparty may answer, and only a proposal that is still pending: naming the proposal means a
+    // replaced or withdrawn one can't be accepted. Accepting makes it the agreed terms.
+    public Task<ExchangeActionResult> RespondAsync(Guid memberId, Guid proposalId, bool accept,
+        CancellationToken ct = default) =>
+        OnProposalAsync(memberId, proposalId, proposerActs: false, ct, (acting, proposal) =>
+        {
+            var exchange = acting.Exchange;
+            proposal.State = accept ? ProposalState.Accepted : ProposalState.Declined;
+            proposal.RespondedAt = Now;
+            exchange.Version = Guid.NewGuid();
+            if (accept)
+            {
+                exchange.State = ExchangeState.Agreed;
+                exchange.AgreedProposalId = proposal.Id;
+                exchange.AgreedAt = Now;
+            }
+            var what = (accept, proposal.IsChange) switch
+            {
+                (true, false) => $"{acting.ActorName} agreed the terms for “{acting.Title}”",
+                (true, true) => $"{acting.ActorName} accepted your change to the terms for “{acting.Title}”",
+                (false, false) => $"{acting.ActorName} declined your proposed terms for “{acting.Title}”",
+                (false, true) => $"{acting.ActorName} declined your proposed change to the terms for “{acting.Title}”"
+            };
+            db.Add(Alert(proposal.ProposedById, exchange.Id, what, seen: false));
+        });
+
+    // Only the proposer may withdraw a pending proposal. Agreed terms, if any, stay as they are. No one is alerted.
+    public Task<ExchangeActionResult> WithdrawAsync(Guid memberId, Guid proposalId, CancellationToken ct = default) =>
+        OnProposalAsync(memberId, proposalId, proposerActs: true, ct, (acting, proposal) =>
+        {
+            proposal.State = ProposalState.Withdrawn;
+            proposal.RespondedAt = Now;
+            acting.Exchange.Version = Guid.NewGuid();
+        });
+
+    private async Task<ExchangeActionResult> OnProposalAsync(Guid memberId, Guid proposalId, bool proposerActs,
+        CancellationToken ct, Action<Acting, TermsProposal> act)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                var exchangeId = await db.TermsProposals.Where(p => p.Id == proposalId)
+                    .Select(p => (Guid?)p.ExchangeId).SingleOrDefaultAsync(ct);
+                if (exchangeId is not { } id || await ActAsync(memberId, id, ct) is not { } acting)
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+                // Read after the exchange lock, so a proposal replaced by a committed counter is seen as replaced.
+                var proposal = await db.TermsProposals.SingleAsync(p => p.Id == proposalId, ct);
+                if ((proposal.ProposedById == memberId) != proposerActs)
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+                if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
+                if (proposal.State != ProposalState.Pending) return ExchangeActionResult.Of(ExchangeActionOutcome.Replaced);
+                act(acting, proposal);
+                return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ExchangeActionResult.Of(ExchangeActionOutcome.Replaced);
+        }
+    }
+
+    // The locked exchange, from a party's side. Refusal says why an ended exchange, or one with a suspended party,
+    // takes no more actions.
+    private sealed record Acting(Exchange Exchange, Guid CounterpartyId, string ActorName, string Title,
+        ExchangeActionOutcome? Refusal);
+
+    private async Task<Acting?> ActAsync(Guid memberId, Guid exchangeId, CancellationToken ct)
+    {
+        var exchange = await db.Exchanges.FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
+            .SingleOrDefaultAsync(ct);
+        if (exchange == null || (exchange.SeekerId != memberId && exchange.SharerId != memberId)) return null;
+        var parties = await db.Profiles.AsNoTracking()
+            .Where(p => p.Id == exchange.SeekerId || p.Id == exchange.SharerId)
+            .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
+        var title = await db.Listings.Where(l => l.Id == exchange.ListingId).Select(l => l.Title).SingleAsync(ct);
+        ExchangeActionOutcome? refusal =
+            !ExchangeRules.ActiveStates.Contains(exchange.State) ? ExchangeActionOutcome.Ended
+            : parties.Count != 2 || parties.Any(p => p.Suspended) ? ExchangeActionOutcome.NoLongerActive
+            : null;
+        var counterparty = exchange.SeekerId == memberId ? exchange.SharerId : exchange.SeekerId;
+        return new Acting(exchange, counterparty, parties.Single(p => p.Id == memberId).ProfileName, title, refusal);
+    }
+
+    private Task<T> Atomic<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+    {
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        var result = await work();
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return result;
+    });
+
+    private ActivityEntry Alert(Guid ownerId, Guid exchangeId, string summary, bool seen) => new()
+    {
+        OwnerId = ownerId,
+        Target = ActivityTarget.Exchange,
+        TargetId = exchangeId,
+        Summary = summary.Length <= 300 ? summary : summary[..300],
+        At = Now,
+        Seen = seen
+    };
 }

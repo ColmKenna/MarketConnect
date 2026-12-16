@@ -258,7 +258,7 @@ public sealed class ExchangeTests(RequestSite site)
         await using var db = database.Open();
         var s = await SeedAsync(db);
         var request = await OpenRequestAsync(db, s, s.Niamh);
-        var exchanges = new ExchangeWorkflow(db);
+        var exchanges = new ExchangeWorkflow(db, clock);
         Assert.Null(await exchanges.HoldAsync(s.Ladder.Id));
 
         var exchangeId = (await Requests(db).AcceptAsync(s.Dara.Id, request.Id, request.Version)).ExchangeId!.Value;

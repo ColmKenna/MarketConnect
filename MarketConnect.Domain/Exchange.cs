@@ -64,6 +64,8 @@ public static class ExchangeRules
     public const int MessageMaxLength = 2000;
     public const int InReturnMaxLength = 200;
     public const int EndDetailMaxLength = 300;
+    // A handover date may be set up to this many days ahead, on the Irish calendar.
+    public const int HandoverLatestDays = 90;
 
     // An active exchange holds its listing. The filtered unique index on Exchanges.ListingId must use the same states.
     public static IReadOnlyCollection<ExchangeState> ActiveStates { get; } =
