@@ -399,6 +399,8 @@ Paths are relative to the repository root at `d7415e14ef4f`. Additions below are
 
 ### Revision history
 
+**M4 transition, 2026-12-15** · [US-0059 AC-4–6 and AC-10](../04-verify/story.md#5-user-stories) govern behaviour from M4 onward. M3 AC-1–3, AC-10 and AC-13 describe the verified M3 baseline. On migration, the old locality becomes the search default only. Require an explicit residence for Member distances, keep pickup independent and show separately dated trust statuses to signed-in Members. Revalidate those assertions in M4. The M3 release evidence and revision remain unchanged.
+
 | Date and time in Dublin | Revision | Change | Plan impact |
 |---|---|---|---|
 | 2026-12-15 15:57 | 1 | Recorded approved M3 scope and AC-1 through AC-15, including filter deferrals. | Initial decomposition for review. |

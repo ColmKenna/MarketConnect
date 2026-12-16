@@ -6,6 +6,16 @@ updated: 2026-12-14T23:10
 
 # Solution map
 
+## M4 planning supplement
+
+**Scanned at:** 4651e66 · 2026-12-15
+**Watch:** MarketConnect.slnx, Directory.Packages.props, MarketConnect.AppHost/, MarketConnect.Admin/, MarketConnect.Admin.Services/, MarketConnect.Admin.Tests/, MarketConnect.App/, MarketConnect.App.Tests/, MarketConnect.Data/, MarketConnect.Domain/
+**Coverage:** partial review of staff access, audit, profile and discovery. No runtime or live database inspection. Earlier sections retain their original dates.
+
+- MarketConnect.Domain/SharingProfile.cs has one IsVerified flag, LocalityId and LocationPromptDismissed. M3 added listing pages, Discovery.cs and the DiscoverListings migration. This supersedes the older inventory below. MarketConnect.App/Pages/_Offer.cshtml distinguishes Member and Visitor summaries.
+- MarketConnect.Admin/Data/ApplicationUser.cs owns FullName. Registration/MemberClient.cs includes name and profile_name. MarketConnect.Admin.Tests/Infrastructure/AdminAuthorizationIntegrationTests.cs asserts SysAdminOnly for every /Admin page. Data/Adapters/EfRoleAdministrationStore.cs in the staff host manages Identity roles. M4 reviewer permission and assignment rules are proposed.
+- MarketConnect.Admin.Services/AuditLogs/AuditWriter.cs logs a persistence failure and allows the caller to continue. Protecting evidence requires stronger guarantees. MarketConnect.App.Tests/DiscoveryPageTests.cs, DiscoveryTests.cs and discover.e2e.cjs cover HTTP, SQL and browser behaviour. See the [merged M3 evidence](03-discover/traceability.md).
+
 Story-local scan. Paths relative to repository root. Check watches and pointers before reuse.
 
 ## root

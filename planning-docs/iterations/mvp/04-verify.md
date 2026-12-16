@@ -4,6 +4,10 @@
 
 **A Member can submit evidence, see a decision and correct a rejected submission.**
 
+[US-0059 · Approved journey and scenarios](04-verify/story.md) · [Implementation plan](04-verify/implementation-plan.md) · [Traceability](04-verify/traceability.md)
+
+The original criteria below retain their numbering. A move creates an address case awaiting evidence. The staff queue and 48-hour clock start on receipt of complete evidence. Identity and address approvals are independent.
+
 ## Starting point
 
 M1 provides the account. M3 gives the decision a visible place on a listing. Add the verification queue to staff work and member activity to the app. Existing identity administration alone cannot award this status.

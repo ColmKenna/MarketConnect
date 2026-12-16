@@ -366,6 +366,8 @@ Requirements are approved. Implementation review must settle the mail transport 
 
 ## 7. Recommended Next Steps
 
+**M4 extension, 2026-12-15** · [US-0059 AC-18–19](../04-verify/story.md#5-user-stories) adds registered name correction after joining. AC-13–15 retain their original scope. The display name stays independent and private account fields remain owner-only in Member views. This cross-reference preserves M1 revision 1.
+
 1. Review the [task order and ownership](implementation-plan.md#tasks-and-order), starting with the registration form.
 2. Run the two-Member demonstration and record [evidence](traceability.md) as work lands.
 3. Recheck deferred behaviours in M2, M3, M4, M6 and M8 before closing the corresponding parent criteria.
