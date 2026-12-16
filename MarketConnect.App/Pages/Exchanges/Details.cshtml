@@ -40,6 +40,10 @@
             <p>@DetailsModel.EndedText(exchange, Model.NameOf(endedBy)) · @RequestDisplay.IrishTime(endedAt)</p>
             @if (exchange.EndDetail is { } detail) { <blockquote>@detail</blockquote> }
         }
+        else if (exchange.EndedAt is { } closedAt)
+        {
+            <p>@DetailsModel.ClosedText · @RequestDisplay.IrishTime(closedAt)</p>
+        }
         <p>The conversation and terms are kept for reference. No review can be left for an exchange that didn't happen.</p>
     </section>
 }

@@ -57,6 +57,8 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider tim
 {
     // Lists show the most recent exchanges only. Paging arrives if real volumes need it.
     public const int ListLimit = 100;
+    // Exchanges closed per clock run. Anything left over is picked up a minute later.
+    public const int SweepBatch = 200;
     // The message alert's summary starts with this, which is how a later message finds the alert to replace.
     public const string MessageAlertPrefix = "New messages from ";
 
@@ -198,6 +200,58 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider tim
         {
             return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
         }
+    }
+
+    // Closes a suspended Member's active exchanges as soon as the suspension commits. Each exchange closes in its own
+    // transaction, so a failure part-way leaves the rest for the clock.
+    public async Task CloseForMemberAsync(Guid memberId, CancellationToken ct = default)
+    {
+        var ids = await db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
+            .Where(e => e.SeekerId == memberId || e.SharerId == memberId)
+            .Select(e => e.Id).ToListAsync(ct);
+        foreach (var id in ids) await Atomic(() => CloseLockedAsync(id, ct));
+    }
+
+    // Closes active exchanges that the suspension notifier missed, and those whose listing was removed or hidden.
+    // A paused listing, or produce past its spoil-by date, doesn't end an exchange.
+    public async Task SweepAsync(CancellationToken ct = default)
+    {
+        var ids = await db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
+            .Where(e => db.Profiles.Any(p => (p.Id == e.SeekerId || p.Id == e.SharerId) && p.Suspended)
+                        || db.Listings.Any(l => l.Id == e.ListingId &&
+                                                (l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden)))
+            .OrderBy(e => e.OpenedAt).Select(e => e.Id).Take(SweepBatch).ToListAsync(ct);
+        foreach (var id in ids) await Atomic(() => CloseLockedAsync(id, ct));
+    }
+
+    // Rechecked under the lock, so the notifier and the clock close each exchange once. The alert gives no reason, and
+    // a suspended party isn't alerted.
+    private async Task<bool> CloseLockedAsync(Guid exchangeId, CancellationToken ct)
+    {
+        var exchange = await db.Exchanges.FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
+            .SingleOrDefaultAsync(ct);
+        if (exchange == null || !ExchangeRules.ActiveStates.Contains(exchange.State)) return false;
+        var suspended = await db.Profiles.Where(p => (p.Id == exchange.SeekerId || p.Id == exchange.SharerId) && p.Suspended)
+            .Select(p => p.Id).ToListAsync(ct);
+        var listing = await db.Listings.Where(l => l.Id == exchange.ListingId)
+            .Select(l => new { l.Title, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
+            .SingleAsync(ct);
+        ExchangeCloseCause cause;
+        if (suspended.Contains(exchange.SeekerId)) cause = ExchangeCloseCause.SeekerSuspended;
+        else if (suspended.Contains(exchange.SharerId)) cause = ExchangeCloseCause.SharerSuspended;
+        else if (listing.Removed) cause = ExchangeCloseCause.ListingUnavailable;
+        else return false;
+
+        var now = Now;
+        exchange.State = ExchangeState.Closed;
+        exchange.CloseCause = cause;
+        exchange.EndedAt = now;
+        exchange.Version = Guid.NewGuid();
+        await db.TermsProposals.Where(p => p.ExchangeId == exchangeId && p.State == ProposalState.Pending)
+            .ForEachAsync(p => { p.State = ProposalState.Withdrawn; p.RespondedAt = now; }, ct);
+        foreach (var party in new[] { exchange.SeekerId, exchange.SharerId }.Where(p => !suspended.Contains(p)))
+            db.Add(Alert(party, exchangeId, $"Your exchange for “{listing.Title}” is no longer active", seen: false));
+        return true;
     }
 
     // The wording of an end reason, shared by the alert and the exchange page.

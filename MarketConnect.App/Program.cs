@@ -13,6 +13,7 @@ builder.Services.AddScoped<RequestWorkflow>();
 builder.Services.AddScoped<ExchangeWorkflow>();
 builder.Services.AddHostedService<ReviewClock>();
 builder.Services.AddHostedService<RequestClock>();
+builder.Services.AddHostedService<ExchangeClock>();
 builder.Services.AddHostedService<DraftCleanup>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ProfilePrivacy>();

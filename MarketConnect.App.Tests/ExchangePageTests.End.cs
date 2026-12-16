@@ -102,6 +102,26 @@ public sealed partial class ExchangePageTests
         Assert.DoesNotContain("Held for an exchange", await PageAsync(dara, "/Listings/Mine"));
     }
 
+    [Fact, Trait("AC", "AC-12")]
+    public async Task ClosedExchangeIsReadOnlyAndGivesNoReason()
+    {
+        var n = await NegotiationAsync();
+        await using (var db = site.Database.Open())
+        {
+            await db.Profiles.Where(p => p.Id == n.Dara.Id).ExecuteUpdateAsync(set => set.SetProperty(p => p.Suspended, true));
+            await Exchanges(db).CloseForMemberAsync(n.Dara.Id);
+        }
+        using var niamh = site.Client(n.Niamh.Subject);
+
+        var page = await PageAsync(niamh, $"/Exchanges/Details/{n.ExchangeId}");
+
+        Assert.Contains("<strong>No longer active</strong>", page);
+        Assert.Contains("The exchange is no longer active · ", page);
+        Assert.Contains("<em>The exchange is no longer active</em>", page);
+        Assert.DoesNotContain("<form method=\"post\" action=\"/Exchanges", page);
+        Assert.DoesNotMatch("(?i)suspen|moderat|removed", Between(page, "<main>", "</main>"));
+    }
+
     private sealed class FailExchangeEnd : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,

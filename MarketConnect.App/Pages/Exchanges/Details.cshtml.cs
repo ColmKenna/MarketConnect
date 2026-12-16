@@ -173,10 +173,13 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             };
             if (said != null) lines.Add(new(at, null, said));
         }
-        if (exchange is { EndedAt: { } ended, EndedById: { } by })
-            lines.Add(new(ended, null, EndedText(exchange, NameOf(by))));
+        if (exchange.EndedAt is { } ended)
+            lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));
         return [.. lines.OrderBy(l => l.At)];
     }
+
+    // A closed exchange says no more than this to either party: no reason, suspension or moderation is mentioned.
+    public const string ClosedText = "The exchange is no longer active";
 
     // "Niamh cancelled the exchange: Plans changed", or that a party ended the negotiation.
     public static string EndedText(ExchangeSummary exchange, string by) => exchange.State == ExchangeState.Cancelled

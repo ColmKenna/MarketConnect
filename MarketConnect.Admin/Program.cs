@@ -33,7 +33,10 @@ builder.Services.AddScoped<ReviewerAdministration>();
 builder.Services.AddScoped<ModeratorAdministration>();
 builder.Services.AddScoped<SuspensionAdministration>();
 builder.Services.AddScoped<MarketConnect.Data.RequestWorkflow>();
-builder.Services.AddScoped<MarketConnect.Data.ICounterpartySuspensionNotifier, MarketConnect.Data.RequestSuspensionNotifier>();
+builder.Services.AddScoped<MarketConnect.Data.ExchangeWorkflow>();
+builder.Services.AddScoped<MarketConnect.Data.RequestSuspensionNotifier>();
+builder.Services.AddScoped<MarketConnect.Data.ExchangeSuspensionNotifier>();
+builder.Services.AddScoped<MarketConnect.Data.ICounterpartySuspensionNotifier, MarketConnect.Data.CompositeSuspensionNotifier>();
 builder.Services.AddDbContext<MarketConnect.Data.MarketConnectDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("MarketConnectDb")));
 builder.Services.AddScoped<MarketConnect.Data.VerificationWorkflow>();
