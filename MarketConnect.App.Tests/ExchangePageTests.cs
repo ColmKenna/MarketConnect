@@ -348,6 +348,34 @@ public sealed partial class ExchangePageTests(RequestSite site)
         Assert.Equal(RequestState.Open, await db.ListingRequests.Where(r => r.Id == waiting.Id).Select(r => r.State).SingleAsync());
     }
 
+    [Theory, Trait("AC", "AC-11")]
+    [InlineData("expired", "This request has already expired.")]
+    [InlineData("listing removed", "This request is no longer active.")]
+    [InlineData("changed", "This request changed. Check it before accepting.")]
+    public async Task StaleAcceptExplainsWhyNothingChanged(string staleBecause, string message)
+    {
+        var s = await SeedOpenAsync();
+        using var dara = site.Client(s.Dara.Subject);
+        var confirm = await dara.GetStringAsync($"/Requests/Details/{s.Request.Id}?confirmAccept=true");
+        await using var db = site.Database.Open();
+        var requests = db.ListingRequests.Where(r => r.Id == s.Request.Id);
+        await (staleBecause switch
+        {
+            "expired" => requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.ExpiresAt, Clock.GetUtcNow().AddMinutes(-1))),
+            "listing removed" => db.Listings.Where(l => l.Id == s.Ladder.Id).ExecuteUpdateAsync(set =>
+                set.SetProperty(l => l.ModerationStatus, ListingModerationStatus.ModerationRemoved)),
+            _ => requests.ExecuteUpdateAsync(set => set.SetProperty(r => r.Version, Guid.NewGuid()))
+        });
+
+        var posted = await PostAcceptAsync(dara, s.Request.Id, confirm);
+
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Equal($"/Requests/Details/{s.Request.Id}", posted.Headers.Location!.OriginalString);
+        Assert.Contains(message, await dara.GetStringAsync(posted.Headers.Location.OriginalString));
+        Assert.False(await db.Exchanges.AnyAsync(e => e.RequestId == s.Request.Id));
+        Assert.False(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == s.Niamh.Id));
+    }
+
     private sealed class FailExchangeSaves : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
