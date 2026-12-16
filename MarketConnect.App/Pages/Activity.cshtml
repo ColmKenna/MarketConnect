@@ -3,7 +3,7 @@
 @model MarketConnect.App.Pages.ActivityModel
 @{ ViewData["Title"] = "Activity"; }
 <h1>Activity</h1>
-@if (Model.Entries.Count == 0) { <p>No verification activity yet.</p> }
+@if (Model.Entries.Count == 0) { <p>No activity yet.</p> }
 @foreach (var entry in Model.Entries)
 {
     var label = entry.Event switch {
@@ -13,7 +13,14 @@
     };
     <article>
         @if (!entry.Seen) { <strong>New · </strong> }
-        <a asp-page="/Verification" asp-fragment="@(entry.CaseId == null ? "Address" : $"case-{entry.CaseId}")">@entry.Kind · @label</a>
+        @if (entry.Target == ActivityTarget.Verification)
+        {
+            <a asp-page="/Verification" asp-fragment="@(entry.CaseId == null ? "Address" : $"case-{entry.CaseId}")">@entry.Kind · @label</a>
+        }
+        else
+        {
+            <a asp-page="/ActivityDetail" asp-route-id="@entry.Id">@entry.Summary</a>
+        }
         <p>@entry.At.ToString("u")</p>
     </article>
 }

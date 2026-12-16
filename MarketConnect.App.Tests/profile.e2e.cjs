@@ -103,6 +103,7 @@ async function checkReader(page, email) {
         console.log('Member profile journey passed');
         await require('./discover.e2e.cjs')(browser, owner, reader, app, profile);
         await require('./verify.e2e.cjs')(browser, owner, reader, app, profile, email, password);
+        await require('./moderate.e2e.cjs')(browser, owner, reader, app, profile);
     } catch (error) {
         for (const context of browser.contexts())
             for (const page of context.pages())
