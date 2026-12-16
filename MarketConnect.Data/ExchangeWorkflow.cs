@@ -28,6 +28,9 @@ public sealed record ExchangeSummary
     public Guid? AgreedProposalId { get; init; }
     public DateTimeOffset? AgreedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
+    public Guid? EndedById { get; init; }
+    public ExchangeEndReason? EndReason { get; init; }
+    public string? EndDetail { get; init; }
     public Guid Version { get; init; }
     public bool IsActive => ExchangeRules.ActiveStates.Contains(State);
 }
@@ -73,7 +76,8 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider tim
             SeekerId = e.SeekerId, SeekerName = seeker == null ? null : seeker.ProfileName,
             SharerId = e.SharerId, SharerName = sharer == null ? null : sharer.ProfileName,
             State = e.State, OpenedAt = e.OpenedAt, AgreedProposalId = e.AgreedProposalId, AgreedAt = e.AgreedAt,
-            EndedAt = e.EndedAt, Version = e.Version
+            EndedAt = e.EndedAt, EndedById = e.EndedById, EndReason = e.EndReason, EndDetail = e.EndDetail,
+            Version = e.Version
         };
 
     // Only the Seeker and the Sharer may see an exchange. Everyone else gets nothing.
@@ -143,6 +147,67 @@ public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider tim
             ? [$"Keep your message to {ExchangeRules.MessageMaxLength:N0} characters or fewer."]
             : [];
     }
+
+    // Ending a negotiation needs no reason. Cancelling agreed terms does, because the other party is told why.
+    public static IReadOnlyList<string> ValidateEnd(ExchangeState state, ExchangeEndReason? reason, string? detail)
+    {
+        List<string> errors = [];
+        if (reason is { } chosen && !Enum.IsDefined(chosen)) errors.Add("Choose a reason from the list.");
+        else if (reason is null && state == ExchangeState.Agreed) errors.Add("Choose a reason for cancelling.");
+        if ((detail?.Trim().Length ?? 0) > ExchangeRules.EndDetailMaxLength)
+            errors.Add($"Keep the detail to {ExchangeRules.EndDetailMaxLength} characters or fewer.");
+        return errors;
+    }
+
+    // Either party may end an active exchange they have seen the latest version of. A negotiation is abandoned and agreed
+    // terms are cancelled. The hold ends with the active state, and any pending proposal is withdrawn with it.
+    public async Task<ExchangeActionResult> EndAsync(Guid memberId, Guid exchangeId, Guid exchangeVersion,
+        ExchangeEndReason? reason, string? detail, CancellationToken ct = default)
+    {
+        try
+        {
+            return await Atomic(async () =>
+            {
+                if (await ActAsync(memberId, exchangeId, ct) is not { } acting)
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+                if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
+                var exchange = acting.Exchange;
+                if (exchange.Version != exchangeVersion) return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+                if (ValidateEnd(exchange.State, reason, detail) is { Count: > 0 } errors)
+                    return ExchangeActionResult.Invalid(errors);
+
+                var now = Now;
+                var cancelling = exchange.State == ExchangeState.Agreed;
+                var text = detail?.Trim();
+                exchange.State = cancelling ? ExchangeState.Cancelled : ExchangeState.Abandoned;
+                exchange.EndedAt = now;
+                exchange.EndedById = memberId;
+                exchange.EndReason = reason;
+                exchange.EndDetail = string.IsNullOrEmpty(text) ? null : text;
+                exchange.Version = Guid.NewGuid();
+                // Withdrawn at the moment the exchange ended, which is how the page tells it apart from a withdrawal.
+                await db.TermsProposals.Where(p => p.ExchangeId == exchangeId && p.State == ProposalState.Pending)
+                    .ForEachAsync(p => { p.State = ProposalState.Withdrawn; p.RespondedAt = now; }, ct);
+                db.Add(Alert(acting.CounterpartyId, exchangeId, cancelling
+                    ? $"{acting.ActorName} cancelled the exchange for “{acting.Title}”: {ReasonText(reason!.Value)}"
+                    : $"{acting.ActorName} ended the negotiation for “{acting.Title}”", seen: false));
+                return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+        }
+    }
+
+    // The wording of an end reason, shared by the alert and the exchange page.
+    public static string ReasonText(ExchangeEndReason reason) => reason switch
+    {
+        ExchangeEndReason.PlansChanged => "Plans changed",
+        ExchangeEndReason.NoLongerAvailable => "No longer available",
+        ExchangeEndReason.CouldNotAgree => "Couldn't agree on arrangements",
+        _ => "Other"
+    };
 
     // Messages don't check or change the exchange version, so chatting never makes an open proposal form stale.
     // The exchange row is still locked, so two messages can't both add a message alert.

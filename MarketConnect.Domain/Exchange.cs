@@ -72,4 +72,8 @@ public static class ExchangeRules
         [ExchangeState.Negotiating, ExchangeState.Agreed];
 
     public static Expression<Func<Exchange, bool>> IsActive { get; } = e => ActiveStates.Contains(e.State);
+
+    // Only a completed exchange may be reviewed. Completion arrives with M8, which makes this true for that state only.
+    // Until then no state permits a review, including abandoned, cancelled and closed exchanges.
+    public static bool ReviewsPermitted(ExchangeState state) => false;
 }

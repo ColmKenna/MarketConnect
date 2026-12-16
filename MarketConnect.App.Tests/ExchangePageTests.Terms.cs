@@ -340,13 +340,15 @@ public sealed partial class ExchangePageTests
             await PostFormAsync(eoin, $"{path}?handler=Message", token, ("Body", "Hello")),
             await PostFormAsync(eoin, $"{path}?handler=Propose", token, ("Version", Guid.NewGuid().ToString()), ("HandoverOn", Iso(n.From)), ("ReturnBy", Iso(n.Until))),
             await PostFormAsync(eoin, $"{path}?handler=Respond", token, ("ProposalId", proposal.Id.ToString()), ("accept", "true")),
-            await PostFormAsync(eoin, $"{path}?handler=Withdraw", token, ("ProposalId", proposal.Id.ToString()))
+            await PostFormAsync(eoin, $"{path}?handler=Withdraw", token, ("ProposalId", proposal.Id.ToString())),
+            await PostFormAsync(eoin, $"{path}?handler=End", token, ("Version", Guid.NewGuid().ToString()), ("EndReason", "Other"))
         };
 
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.NotFound, r.StatusCode));
         await using var db = site.Database.Open();
         Assert.False(await db.ExchangeMessages.AnyAsync(m => m.ExchangeId == n.ExchangeId));
         Assert.Equal(ProposalState.Pending, (await db.TermsProposals.SingleAsync(p => p.Id == proposal.Id)).State);
+        Assert.Equal(ExchangeState.Negotiating, (await db.Exchanges.SingleAsync(e => e.Id == n.ExchangeId)).State);
     }
 
     [Fact, Trait("AC", "AC-11")]
@@ -362,7 +364,8 @@ public sealed partial class ExchangePageTests
                 .SetProperty(e => e.State, ExchangeState.Abandoned).SetProperty(e => e.EndedAt, Clock.GetUtcNow()));
 
         var page = await PageAsync(dara, $"{path}?proposeOpen=true");
-        Assert.Contains("This exchange has ended. The conversation and terms are kept for reference.", page);
+        Assert.Contains("<h2 id=\"ended-heading\">This exchange has ended</h2>", page);
+        Assert.Contains("The conversation and terms are kept for reference.", page);
         Assert.Contains("<h3>Proposed terms</h3>", page);
         Assert.DoesNotContain("<form method=\"post\" action=\"/Exchanges", page);
         Assert.DoesNotContain("Propose terms", page);

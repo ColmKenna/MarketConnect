@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages.Exchanges;
 
-public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw }
+public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw, End }
 
 // One line of the conversation: a message with its author, or a proposal event told in words.
 public sealed record ConversationLine(DateTimeOffset At, string? Author, string Text);
@@ -25,8 +25,13 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public bool IsSharer => Exchange?.SharerId == MemberId;
     public bool CanAct => Exchange is { IsActive: true };
     public bool ShowProposalForm => CanAct && (ProposeOpen || FailedAction == ExchangeAction.Propose);
+    // Agreed terms are cancelled. A negotiation without them is abandoned.
+    public bool Cancelling => Exchange?.State == ExchangeState.Agreed;
 
     [BindProperty(SupportsGet = true)] public bool ProposeOpen { get; set; }
+    [BindProperty(SupportsGet = true)] public bool ConfirmEnd { get; set; }
+    [BindProperty] public ExchangeEndReason? EndReason { get; set; }
+    [BindProperty] public string? EndDetail { get; set; }
     // The exchange version the party proposed against. After a failed save it stays the one they submitted.
     [BindProperty] public Guid Version { get; set; }
     [BindProperty] public Guid ProposalId { get; set; }
@@ -45,6 +50,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         if (!await LoadAsync(member.Id, id, ct)) return NotFound();
         Version = Exchange!.Version;
         if (ProposeOpen) Prefill();
+        ConfirmEnd &= CanAct;
         return Page();
     }
 
@@ -62,6 +68,9 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public Task<IActionResult> OnPostWithdrawAsync(Guid id, CancellationToken ct) =>
         ActAsync(id, ExchangeAction.Withdraw, member => exchanges.WithdrawAsync(member, ProposalId, ct), ct);
 
+    public Task<IActionResult> OnPostEndAsync(Guid id, CancellationToken ct) =>
+        ActAsync(id, ExchangeAction.End, member => exchanges.EndAsync(member, id, Version, EndReason, EndDetail, ct), ct);
+
     private async Task<IActionResult> ActAsync(Guid id, ExchangeAction action,
         Func<Guid, Task<ExchangeActionResult>> act, CancellationToken ct)
     {
@@ -78,6 +87,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
             FailedAction = action;
             SaveFailed = true;
+            ConfirmEnd = action == ExchangeAction.End;
             Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return Page();
         }
@@ -90,6 +100,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
                 if (!await LoadAsync(member.Id, id, ct)) return NotFound();
                 foreach (var error in result.Errors) ModelState.AddModelError("", error);
                 FailedAction = action;
+                ConfirmEnd = action == ExchangeAction.End;
                 return Page();
         }
         TempData["Notice"] = (result.Outcome, action) switch
@@ -98,14 +109,20 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             (ExchangeActionOutcome.Done, ExchangeAction.Propose) => "Terms proposed.",
             (ExchangeActionOutcome.Done, ExchangeAction.Accept) => "Terms agreed.",
             (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
-            (ExchangeActionOutcome.Done, _) => "Proposal withdrawn.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Withdraw) => "Proposal withdrawn.",
+            (ExchangeActionOutcome.Done, _) => "Exchange ended.",
             (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
             (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
             (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
+            (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
             _ => "The terms changed. Check the latest terms before proposing."
         };
-        return RedirectToPage("/Exchanges/Details", null, new { id },
-            action == ExchangeAction.Message ? "latest" : "terms");
+        return RedirectToPage("/Exchanges/Details", null, new { id }, action switch
+        {
+            ExchangeAction.Message => "latest",
+            ExchangeAction.End => null,
+            _ => "terms"
+        });
     }
 
     // The proposal form starts from the pending proposal, then the agreed terms, then the request's dates.
@@ -149,11 +166,20 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             {
                 ProposalState.Accepted => $"{responder} {(p.IsChange ? "accepted the change" : "agreed the terms")}",
                 ProposalState.Declined => $"{responder} declined {what}",
+                // Ending the exchange withdraws a pending proposal at the same moment. The end has its own line.
+                ProposalState.Withdrawn when at == exchange.EndedAt => null,
                 ProposalState.Withdrawn => $"{proposer} withdrew {(p.IsChange ? "the change" : "the proposal")}",
                 _ => null
             };
             if (said != null) lines.Add(new(at, null, said));
         }
+        if (exchange is { EndedAt: { } ended, EndedById: { } by })
+            lines.Add(new(ended, null, EndedText(exchange, NameOf(by))));
         return [.. lines.OrderBy(l => l.At)];
     }
+
+    // "Niamh cancelled the exchange: Plans changed", or that a party ended the negotiation.
+    public static string EndedText(ExchangeSummary exchange, string by) => exchange.State == ExchangeState.Cancelled
+        ? $"{by} cancelled the exchange: {ExchangeWorkflow.ReasonText(exchange.EndReason!.Value)}"
+        : $"{by} ended the negotiation{(exchange.EndReason is { } reason ? $": {ExchangeWorkflow.ReasonText(reason)}" : "")}";
 }
