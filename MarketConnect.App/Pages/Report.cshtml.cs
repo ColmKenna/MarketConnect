@@ -6,7 +6,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MarketConnect.App.Pages;
 
-public sealed class ReportModel(MarketConnectDbContext db, SharingProfiles profiles, ModerationWorkflow workflow) : PageModel
+public sealed class ReportModel(
+    MarketConnectDbContext db,
+    SharingProfiles profiles,
+    Discovery discovery,
+    ModerationWorkflow workflow) : PageModel
 {
     public static readonly IReadOnlyList<(ReportReason Value, string Label)> Reasons =
     [
@@ -76,12 +80,11 @@ public sealed class ReportModel(MarketConnectDbContext db, SharingProfiles profi
     {
         if (subjectKind == ReportSubjectKind.Listing)
         {
-            var listing = await db.Listings.AsNoTracking()
+            var listing = await discovery.Current
                 .Where(x => x.Id == id)
-                .Select(x => new { x.Title, x.OwnerId, x.ModerationStatus, x.SuspensionHidden })
+                .Select(x => new { x.Title, x.OwnerId })
                 .SingleOrDefaultAsync(ct);
-            if (listing == null || listing.ModerationStatus == ListingModerationStatus.ModerationRemoved || listing.SuspensionHidden)
-                return NotFound();
+            if (listing == null) return NotFound();
             if (listing.OwnerId == viewerId) return Forbid();
 
             SubjectKindLabel = "listing";

@@ -94,6 +94,29 @@ public sealed class ModeratorAdministrationTests(
     }
 
     [Fact]
+    public async Task RepeatedGrantOrRevoke_ReportsNoChange_AndIsNotAuditedAsSucceeded()
+    {
+        await using TestHarness harness = await TestHarness.CreateAsync(sharingDatabase.Open(), _clock);
+        ApplicationUser admin = await harness.CreateUserAsync("sysadmin-4");
+        ApplicationUser staff = await harness.CreateUserAsync("staff-4");
+        ModeratorsModel page = CreatePage(harness.Administration, PrincipalFor(admin, isSysAdmin: true));
+
+        await page.OnPostAsync(staff.UserName!, true);
+        await page.OnPostAsync(staff.UserName!, true);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.True(await harness.Workflow.IsModeratorAsync(staff.Id));
+
+        await page.OnPostAsync(staff.UserName!, false);
+        await page.OnPostAsync(staff.UserName!, false);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.False(await harness.Workflow.IsModeratorAsync(staff.Id));
+
+        Assert.Equal(
+            [AuditOutcome.Succeeded, AuditOutcome.Denied, AuditOutcome.Succeeded, AuditOutcome.Denied],
+            harness.Audit.Events.Select(e => e.Outcome));
+    }
+
+    [Fact]
     public async Task InvalidTargets_SelfGrant_AndNonSysAdmin_AreDeniedAndAudited()
     {
         await using TestHarness harness = await TestHarness.CreateAsync(sharingDatabase.Open(), _clock);
@@ -106,12 +129,12 @@ public sealed class ModeratorAdministrationTests(
 
         // Self-grant
         Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(admin.UserName!, true));
-        Assert.Equal("Choose another staff account.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
         Assert.False(await harness.Workflow.IsModeratorAsync(admin.Id));
 
         // Registered member (RegistrationConsentUtc != null)
         Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(member.UserName!, true));
-        Assert.Equal("Choose another staff account.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
         Assert.False(await harness.Workflow.IsModeratorAsync(member.Id));
 
         // Unknown username, blank username, null grant, non-SysAdmin
@@ -194,7 +217,7 @@ public sealed class ModeratorAdministrationTests(
         // SysAdmin without ModeratorGrant gets 403 on Index, Case, and History
         Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new MarketConnect.Admin.Pages.Moderation.IndexModel(harness.Users, harness.Workflow, config), sysAdminPrincipal).OnGetAsync(CancellationToken.None)).StatusCode);
         Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new CaseModel(harness.Users, harness.Workflow, config), sysAdminPrincipal).OnGetAsync(Guid.NewGuid(), null, CancellationToken.None)).StatusCode);
-        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new HistoryModel(harness.Users, harness.Workflow), sysAdminPrincipal).OnGetAsync(CancellationToken.None)).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await Bind(new HistoryModel(harness.Users, harness.Workflow), sysAdminPrincipal).OnGetAsync(1, CancellationToken.None)).StatusCode);
 
         // Grant Moderator access
         Assert.True(await harness.Administration.ChangeAsync(sysAdminPrincipal, moderator.UserName, true));
@@ -223,6 +246,14 @@ public sealed class ModeratorAdministrationTests(
         Assert.IsType<RedirectToPageResult>(await casePage.OnPostSeverityAsync(rListing.CaseId.Value, token, ModerationSeverity.High, CancellationToken.None));
         Assert.IsType<PageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "invalid", "Reason", CancellationToken.None));
         Assert.IsType<PageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "soft", "", CancellationToken.None));
+
+        // A reason over the limit (line breaks are submitted as two characters) gets a length message and keeps the text.
+        string tooLong = string.Join("\r\n", Enumerable.Repeat(new string('x', 99), 5)) + "\r\nxx";
+        Assert.True(tooLong.Length > ModerationWorkflow.ReasonMaxLength);
+        Assert.IsType<PageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "soft", tooLong, CancellationToken.None));
+        Assert.Contains("500 characters or fewer", casePage.Error);
+        Assert.Equal(tooLong, casePage.DraftFor("UpholdListing"));
+        Assert.Null(casePage.DraftFor("Dismiss"));
         Assert.IsType<RedirectToPageResult>(await casePage.OnPostUpholdListingAsync(rListing.CaseId.Value, token, "soft", "Add safety guard photo", CancellationToken.None));
 
         // Claim profile case, test warn validation, then escalate
@@ -234,7 +265,7 @@ public sealed class ModeratorAdministrationTests(
 
         // History page shows both resolved/escalated cases
         var historyPage = Bind(new HistoryModel(harness.Users, harness.Workflow), modPrincipal);
-        Assert.IsType<PageResult>(await historyPage.OnGetAsync(CancellationToken.None));
+        Assert.IsType<PageResult>(await historyPage.OnGetAsync(1, CancellationToken.None));
         Assert.Contains(historyPage.History, h => h.CaseId == rListing.CaseId);
         Assert.Contains(historyPage.History, h => h.CaseId == rProfile.CaseId);
     }

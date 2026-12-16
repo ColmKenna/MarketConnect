@@ -10,13 +10,9 @@ public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
 
 public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 {
-    private static readonly TimeZoneInfo Ireland = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
-    public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Ireland).DateTime);
+    public DateOnly Today => ListingVisibility.Today(clock);
 
-    public IQueryable<Listing> Current => db.Listings.AsNoTracking().Where(x =>
-        (x.SpoilBy == null || x.SpoilBy >= Today) &&
-        x.ModerationStatus == ListingModerationStatus.None &&
-        !x.SuspensionHidden && !x.Owner.Suspended);
+    public IQueryable<Listing> Current => db.Listings.AsNoTracking().WhereCurrent(Today);
 
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
         Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));

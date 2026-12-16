@@ -143,7 +143,7 @@ flowchart TD
     Suspend --> Hide[Hide active listings via SuspensionHidden]
     Suspend --> Restrict[Member restricted to /Suspended + reason + support link]
     AdminPath --> Reinstate[Reinstate suspended Member]
-    Reinstate --> Restore[Restore SuspensionHidden listings; retain 7-yr record]
+    Reinstate --> Restore[Restore SuspensionHidden listings and retain 7-yr record]
 
     Member[Active Member] --> Activity[Activity list]
     Activity -->|Open alert| Direct[Direct target: listing, removal/edit notice, warning, or verification]

@@ -15,7 +15,9 @@ public sealed partial class ModerationWorkflow(
 
     public DateTimeOffset Now => time.GetUtcNow();
 
-    private DateTimeOffset RetainCaseUntil => Now.AddYears(Math.Max(1, _options.CaseRetentionYears));
+    private const string ListingUnavailable = "This listing is no longer available to report.";
+
+    private DateTimeOffset RetainCaseUntil =>Now.AddYears(Math.Max(1, _options.CaseRetentionYears));
 
     private Task<T> Atomic<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
     {
@@ -75,10 +77,13 @@ public sealed partial class ModerationWorkflow(
         staffProfileId is { } pid &&
         (item.SubjectOwnerId == pid || item.Reports.Any(r => r.ReporterProfileId == pid));
 
+    public const int ReasonMaxLength = 500;
+    public const int HistoryPageSize = 50;
+
     private static string? ValidateReason(string? reason)
     {
         string? trimmed = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
-        return trimmed is { Length: <= 500 } ? trimmed : null;
+        return trimmed is { Length: <= ReasonMaxLength } ? trimmed : null;
     }
 
     public Task<bool> IsModeratorAsync(string actor) =>
@@ -108,6 +113,12 @@ public sealed partial class ModerationWorkflow(
                 .SetProperty(x => x.ClaimToken, (Guid?)null)
                 .SetProperty(x => x.ClaimUntil, (DateTimeOffset?)null)
                 .SetProperty(x => x.ClaimedBy, (string?)null));
+        }
+        else
+        {
+            // Already in the requested state. Record the attempt, but not as a grant or revocation.
+            Audit(trimmedAdmin, grant ? "Grant Moderator unchanged" : "Revoke Moderator unchanged", detail: trimmedTarget);
+            return false;
         }
 
         Audit(trimmedAdmin, grant ? "Grant Moderator" : "Revoke Moderator", detail: trimmedTarget);
@@ -149,12 +160,15 @@ public sealed partial class ModerationWorkflow(
                     Guid subjectOwnerId;
                     if (subjectKind == ReportSubjectKind.Listing)
                     {
-                        Listing? listing = await db.Listings.AsNoTracking()
-                            .SingleOrDefaultAsync(x => x.Id == subjectId, ct);
-                        if (listing == null || listing.ModerationStatus == ListingModerationStatus.ModerationRemoved || listing.SuspensionHidden)
-                            return new ReportSubmissionResult(false, "This listing is no longer available to report.");
+                        Guid? listingOwnerId = await db.Listings.AsNoTracking()
+                            .WhereCurrent(ListingVisibility.Today(time))
+                            .Where(x => x.Id == subjectId)
+                            .Select(x => (Guid?)x.OwnerId)
+                            .SingleOrDefaultAsync(ct);
+                        if (listingOwnerId == null)
+                            return new ReportSubmissionResult(false, ListingUnavailable);
 
-                        subjectOwnerId = listing.OwnerId;
+                        subjectOwnerId = listingOwnerId.Value;
                     }
                     else
                     {
@@ -190,9 +204,18 @@ public sealed partial class ModerationWorkflow(
                         };
                         db.ModerationCases.Add(existing);
                     }
+                    else if (existing.State == ModerationCaseState.PendingResubmissionReview)
+                    {
+                        // The listing was soft-removed and resubmitted after the visibility check above.
+                        // Resubmission review cannot triage reports, so don't attach one to it.
+                        return new ReportSubmissionResult(false, ListingUnavailable);
+                    }
                     else
                     {
                         existing.UpdatedAt = Now;
+                        // Always send the UPDATE, even if UpdatedAt is unchanged, so the State and ClaimToken
+                        // concurrency check stops the report attaching to a case a Moderator just closed.
+                        db.Entry(existing).Property(x => x.UpdatedAt).IsModified = true;
                     }
 
                     ModerationReport report = new()
@@ -208,9 +231,13 @@ public sealed partial class ModerationWorkflow(
                     return new ReportSubmissionResult(true, CaseId: existing.Id, ReportId: report.Id);
                 });
             }
-            catch (DbUpdateException ex) when (attempt < 2 && ex.InnerException is SqlException { Number: 2601 or 2627 })
+            catch (DbUpdateConcurrencyException)
             {
-                // Retry once another concurrent request creates the open case first.
+                // A Moderator claimed, changed or closed the open case meanwhile. Retry against its current state.
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+            {
+                // Another concurrent report created the open case first. Retry and attach to it.
             }
         }
 
@@ -470,8 +497,11 @@ public sealed partial class ModerationWorkflow(
                     listing.Id,
                     permanent ? $"Listing removed: {trimmedReason}" : $"Listing hidden pending revision: {trimmedReason}");
 
+                string reporterOutcome = permanent
+                    ? "Your report was upheld and the listing was removed."
+                    : "Your report was upheld and the listing was hidden until the Sharer revises it.";
                 foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
-                    Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, "Your report was upheld and the listing was removed.");
+                    Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, reporterOutcome);
 
                 Audit(actor, permanent ? "Upheld permanent listing removal" : "Upheld soft listing removal", item.Id, listing.OwnerId, trimmedReason);
                 return true;
@@ -516,7 +546,12 @@ public sealed partial class ModerationWorkflow(
             photos = photos.OrderBy(p => keepPhotoIds.ToList().IndexOf(p.Id)).ToList();
 
             applyEdits(listing, photos);
-            if (listing.Expired(today)) return false;
+            if (listing.Expired(today))
+            {
+                // Atomic saves whatever is tracked, so drop the rejected edits before returning.
+                db.ChangeTracker.Clear();
+                return false;
+            }
 
             listing.ModerationStatus = ListingModerationStatus.SoftRemoved;
             listing.Version = Guid.NewGuid();
@@ -662,40 +697,51 @@ public sealed partial class ModerationWorkflow(
         }
     }
 
-    public async Task<List<ModerationHistoryItem>?> GetCaseHistoryAsync(
+    public async Task<ModerationHistoryPage?> GetCaseHistoryAsync(
         string actor,
         bool allowSysAdmin = false,
+        int page = 1,
         CancellationToken ct = default)
     {
         if (!allowSysAdmin && !await IsModeratorAsync(actor)) return null;
 
-        List<ModerationCase> closedOrEscalated = await db.ModerationCases.AsNoTracking()
-            .Include(x => x.Reports)
+        int safePage = Math.Clamp(page, 1, int.MaxValue / HistoryPageSize);
+        // Fetch one extra row to learn whether a next page exists without a separate COUNT.
+        var rows = await db.ModerationCases.AsNoTracking()
             .Where(x => x.State != ModerationCaseState.Open && x.State != ModerationCaseState.PendingResubmissionReview)
             .OrderByDescending(x => x.ResolvedAt ?? x.UpdatedAt)
             .ThenByDescending(x => x.CreatedAt)
+            .ThenBy(x => x.Id)
+            .Skip((safePage - 1) * HistoryPageSize)
+            .Take(HistoryPageSize + 1)
+            .Select(x => new { Case = x, ReportCount = x.Reports.Count })
             .ToListAsync(ct);
 
-        if (closedOrEscalated.Count == 0) return [];
+        bool hasMore = rows.Count > HistoryPageSize;
+        if (hasMore) rows.RemoveAt(HistoryPageSize);
+        if (rows.Count == 0) return new ModerationHistoryPage([], safePage, HasMore: false);
 
-        Dictionary<Guid, string> listingTitles = await LoadListingTitlesAsync(closedOrEscalated, ct);
-        Dictionary<Guid, string> profileNames = await LoadProfileNamesAsync(closedOrEscalated, ct);
+        List<ModerationCase> cases = rows.Select(x => x.Case).ToList();
+        Dictionary<Guid, string> listingTitles = await LoadListingTitlesAsync(cases, ct);
+        Dictionary<Guid, string> profileNames = await LoadProfileNamesAsync(cases, ct);
 
-        return closedOrEscalated.Select(x => new ModerationHistoryItem(
-            x.Id,
-            x.SubjectKind,
-            x.SubjectId,
-            ResolveSubjectTitle(x, listingTitles, profileNames),
-            profileNames.GetValueOrDefault(x.SubjectOwnerId, "Unknown Member"),
-            x.State,
-            x.Severity,
-            x.Reports.Count,
-            x.CreatedAt,
-            x.ResolvedAt,
-            x.ResolvedBy,
-            x.ResolutionReason,
-            x.EscalationNote,
-            x.RetainUntilUtc)).ToList();
+        List<ModerationHistoryItem> items = rows.Select(row => new ModerationHistoryItem(
+            row.Case.Id,
+            row.Case.SubjectKind,
+            row.Case.SubjectId,
+            ResolveSubjectTitle(row.Case, listingTitles, profileNames),
+            profileNames.GetValueOrDefault(row.Case.SubjectOwnerId, "Unknown Member"),
+            row.Case.State,
+            row.Case.Severity,
+            row.ReportCount,
+            row.Case.CreatedAt,
+            row.Case.ResolvedAt,
+            row.Case.ResolvedBy,
+            row.Case.ResolutionReason,
+            row.Case.EscalationNote,
+            row.Case.RetainUntilUtc)).ToList();
+
+        return new ModerationHistoryPage(items, safePage, hasMore);
     }
 
     private async Task<ModerationCase?> ValidateClaimedOpenCaseAsync(
@@ -891,3 +937,8 @@ public sealed record ModerationHistoryItem(
     string? ResolutionReason,
     string? EscalationNote,
     DateTimeOffset? RetainUntilUtc);
+
+public sealed record ModerationHistoryPage(
+    IReadOnlyList<ModerationHistoryItem> Items,
+    int Page,
+    bool HasMore);

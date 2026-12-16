@@ -17,6 +17,9 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
     public ModerationCaseDetail? Detail { get; private set; }
     public string? Error { get; private set; }
 
+    private string? _draftHandler;
+    private string? _draft;
+
     public async Task<IActionResult> OnGetAsync(Guid id, Guid? token, CancellationToken ct)
     {
         if (!await workflow.IsModeratorAsync(Actor)) return StatusCode(StatusCodes.Status403Forbidden);
@@ -58,8 +61,8 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
 
     public async Task<IActionResult> OnPostDismissAsync(Guid id, Guid token, string? reason, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(reason))
-            return await ReloadWithErrorAsync(id, token, "Provide a dismissal reason.", ct);
+        if (ReasonError(reason, "Provide a dismissal reason.") is { } error)
+            return await ReloadWithDraftAsync(id, token, error, "Dismiss", reason, ct);
 
         if (!await workflow.DismissCaseAsync(Actor, Issuer, id, token, reason, ct))
             return ConflictResult();
@@ -72,8 +75,8 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
     {
         if (removalMode is not ("permanent" or "soft"))
             return await ReloadWithErrorAsync(id, token, "Choose permanent or soft removal.", ct);
-        if (string.IsNullOrWhiteSpace(reason))
-            return await ReloadWithErrorAsync(id, token, "Provide a removal reason for the Sharer.", ct);
+        if (ReasonError(reason, "Provide a removal reason for the Sharer.") is { } error)
+            return await ReloadWithDraftAsync(id, token, error, "UpholdListing", reason, ct);
 
         bool permanent = removalMode == "permanent";
         if (!await workflow.UpholdListingAsync(Actor, Issuer, id, token, permanent, reason, ct))
@@ -87,8 +90,8 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
 
     public async Task<IActionResult> OnPostReviewResubmissionAsync(Guid id, Guid token, bool approve, string? reason, CancellationToken ct)
     {
-        if (!approve && string.IsNullOrWhiteSpace(reason))
-            return await ReloadWithErrorAsync(id, token, "Provide a removal reason when rejecting a resubmission.", ct);
+        if (!approve && ReasonError(reason, "Provide a removal reason when rejecting a resubmission.") is { } error)
+            return await ReloadWithDraftAsync(id, token, error, "ReviewResubmission", reason, ct);
 
         if (!await workflow.ReviewResubmissionAsync(Actor, Issuer, id, token, approve, reason, ct))
             return ConflictResult();
@@ -101,8 +104,8 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
 
     public async Task<IActionResult> OnPostWarnAsync(Guid id, Guid token, string? reason, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(reason))
-            return await ReloadWithErrorAsync(id, token, "Provide a formal warning reason.", ct);
+        if (ReasonError(reason, "Provide a formal warning reason.") is { } error)
+            return await ReloadWithDraftAsync(id, token, error, "Warn", reason, ct);
 
         if (!await workflow.IssueWarningAsync(Actor, Issuer, id, token, reason, ct))
             return ConflictResult();
@@ -113,14 +116,32 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
 
     public async Task<IActionResult> OnPostEscalateAsync(Guid id, Guid token, string? escalationNote, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(escalationNote))
-            return await ReloadWithErrorAsync(id, token, "Provide an escalation note for the Administrator.", ct);
+        if (ReasonError(escalationNote, "Provide an escalation note for the Administrator.") is { } error)
+            return await ReloadWithDraftAsync(id, token, error, "Escalate", escalationNote, ct);
 
         if (!await workflow.EscalateCaseAsync(Actor, Issuer, id, token, escalationNote, ct))
             return ConflictResult();
 
         TempData["Notice"] = "Case escalated to Administrator for suspension review.";
         return RedirectToPage("Index");
+    }
+
+    // What the Moderator typed into a form that failed validation, so the page can show it again.
+    public string? DraftFor(string handler) => handler == _draftHandler ? _draft : null;
+
+    // Browsers submit each line break as two characters, so a reason can pass the textarea's
+    // maxlength and still exceed the server limit.
+    private static string? ReasonError(string? reason, string missingMessage) =>
+        string.IsNullOrWhiteSpace(reason) ? missingMessage :
+        reason.Trim().Length > ModerationWorkflow.ReasonMaxLength
+            ? $"Keep this to {ModerationWorkflow.ReasonMaxLength} characters or fewer. Line breaks count as two."
+            : null;
+
+    private Task<IActionResult> ReloadWithDraftAsync(Guid id, Guid token, string message, string handler, string? draft, CancellationToken ct)
+    {
+        _draftHandler = handler;
+        _draft = draft;
+        return ReloadWithErrorAsync(id, token, message, ct);
     }
 
     private async Task<IActionResult> ReloadWithErrorAsync(Guid id, Guid token, string message, CancellationToken ct)

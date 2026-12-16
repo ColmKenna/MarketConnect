@@ -12,14 +12,18 @@ public sealed class HistoryModel(UserManager<ApplicationUser> users, ModerationW
 {
     private string Actor => users.GetUserId(User) ?? throw new UnauthorizedAccessException();
 
-    public List<ModerationHistoryItem> History { get; private set; } = [];
+    public IReadOnlyList<ModerationHistoryItem> History { get; private set; } = [];
+    public int CurrentPage { get; private set; } = 1;
+    public bool HasMore { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(int pageNumber = 1, CancellationToken ct = default)
     {
-        List<ModerationHistoryItem>? items = await workflow.GetCaseHistoryAsync(Actor, allowSysAdmin: false, ct);
-        if (items == null) return StatusCode(StatusCodes.Status403Forbidden);
+        ModerationHistoryPage? result = await workflow.GetCaseHistoryAsync(Actor, allowSysAdmin: false, pageNumber, ct);
+        if (result == null) return StatusCode(StatusCodes.Status403Forbidden);
 
-        History = items;
+        History = result.Items;
+        CurrentPage = result.Page;
+        HasMore = result.HasMore;
         return Page();
     }
 }

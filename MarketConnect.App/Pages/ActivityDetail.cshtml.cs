@@ -29,6 +29,12 @@ public sealed class ActivityDetailModel(SharingProfiles profiles, VerificationWo
                 return RedirectToPage("/Listings/Mine");
             case ActivityTarget.Warning:
                 Heading = "Formal warning";
+                // The alert summary is capped at 300 characters, so show the full recorded reason.
+                string? reason = await db.ModerationWarnings.AsNoTracking()
+                    .Where(w => w.Id == entry.TargetId && w.MemberProfileId == member.Id)
+                    .Select(w => w.Reason)
+                    .SingleOrDefaultAsync(ct);
+                if (reason != null) Summary = $"Formal warning: {reason}";
                 break;
             case ActivityTarget.ReportOutcome:
                 Heading = "Report outcome";

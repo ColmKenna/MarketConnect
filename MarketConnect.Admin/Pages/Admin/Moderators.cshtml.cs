@@ -13,7 +13,7 @@ public sealed class ModeratorsModel(ModeratorAdministration administration) : Pa
     public async Task<IActionResult> OnPostAsync(string staff, bool? grant)
     {
         if (!await administration.ChangeAsync(User, staff, grant))
-            Status = "Choose another staff account.";
+            Status = "No change made. Choose another staff account, or check whether it already has this access.";
         else Status = grant == true ? "Moderator access granted." : "Moderator access revoked.";
         return RedirectToPage();
     }

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -292,6 +293,11 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Null(released.ClaimUntil);
         Assert.True(await db.ModerationAudits.AnyAsync(x => x.Actor == adminId && x.Action == "Revoke Moderator" && x.Detail == staffId));
 
+        // Revoking again changes nothing, so it is not reported or audited as a revocation.
+        Assert.False(await modFlow.PermissionAsync(adminId, staffId, false));
+        Assert.Equal(1, await db.ModerationAudits.CountAsync(x => x.Actor == adminId && x.Action == "Revoke Moderator" && x.Detail == staffId));
+        Assert.True(await db.ModerationAudits.AnyAsync(x => x.Actor == adminId && x.Action == "Revoke Moderator unchanged" && x.Detail == staffId));
+
         // Durable audit rollback: failure writing ModerationAudits rolls back grant insertion.
         await db.Database.ExecuteSqlRawAsync("""
             CREATE TRIGGER FailModerationAudit ON ModerationAudits AFTER INSERT AS
@@ -421,6 +427,150 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Equal(2, await db1.ModerationReports.CountAsync(x => x.CaseId == results[0].CaseId));
     }
 
+    [Fact, Trait("AC", "AC-1"), Trait("AC", "AC-6")]
+    public async Task ReportsAreOnlyAcceptedOnListingsMembersCanSee()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        DateOnly today = new Discovery(db, clock).Today;
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "vis-sharer", ProfileName = "Dara" };
+        var suspendedSharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "vis-susp", ProfileName = "Cian", Suspended = true };
+        var reporter = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "vis-rep", ProfileName = "Aoife" };
+        db.Profiles.AddRange(sharer, suspendedSharer, reporter);
+
+        Listing NewListing(SharingProfile owner, string title) => new()
+        {
+            Id = Guid.NewGuid(), Owner = owner, OwnerId = owner.Id, Kind = OfferKind.Item,
+            Title = title, Description = title, PickupId = Maynooth.Id
+        };
+
+        Listing softRemoved = NewListing(sharer, "Soft removed");
+        softRemoved.ModerationStatus = ListingModerationStatus.SoftRemoved;
+        Listing expired = NewListing(sharer, "Expired");
+        expired.SpoilBy = today.AddDays(-1);
+        Listing hidden = NewListing(sharer, "Hidden");
+        hidden.SuspensionHidden = true;
+        Listing ownerSuspended = NewListing(suspendedSharer, "Owner suspended");
+        Listing paused = NewListing(sharer, "Paused");
+        paused.Paused = true;
+        Listing underResubmission = NewListing(sharer, "Under resubmission");
+        db.Listings.AddRange(softRemoved, expired, hidden, ownerSuspended, paused, underResubmission);
+
+        // Simulates a resubmission case created after the report's visibility check.
+        db.ModerationCases.Add(new ModerationCase
+        {
+            SubjectKind = ReportSubjectKind.Listing,
+            SubjectId = underResubmission.Id,
+            SubjectOwnerId = sharer.Id,
+            State = ModerationCaseState.PendingResubmissionReview,
+            CreatedAt = clock.GetUtcNow(),
+            UpdatedAt = clock.GetUtcNow()
+        });
+        await db.SaveChangesAsync();
+
+        foreach (Listing unavailable in new[] { softRemoved, expired, hidden, ownerSuspended, underResubmission })
+        {
+            ReportSubmissionResult result = await flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Listing, unavailable.Id, ReportReason.Misleading, null);
+            Assert.False(result.Accepted, unavailable.Title);
+        }
+
+        Assert.False(await db.ModerationReports.AnyAsync(r => r.ReporterProfileId == reporter.Id));
+        Assert.Equal(1, await db.ModerationCases.CountAsync(x => x.SubjectOwnerId == sharer.Id || x.SubjectOwnerId == suspendedSharer.Id));
+
+        // Paused listings still show on the Sharer's profile, so they can be reported.
+        Assert.True((await flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Listing, paused.Id, ReportReason.Misleading, null)).Accepted);
+
+        // The Report page does not reveal a hidden listing's title.
+        DefaultHttpContext http = new() { User = MemberPrincipal(issuer, reporter.Subject) };
+        var page = new ReportModel(db, new SharingProfiles(db), new Discovery(db, clock), flow)
+        {
+            PageContext = new PageContext { HttpContext = http },
+            TempData = new TempDataDictionary(http, new StubTempData())
+        };
+        Assert.IsType<NotFoundResult>(await page.OnGetAsync("listing", softRemoved.Id, null, CancellationToken.None));
+
+        // The rejected report does not block the Sharer's resubmission.
+        Assert.True(await flow.ResubmitSoftRemovedListingAsync(sharer.Id, softRemoved.Id, today, (l, _) => l.Description = "Revised", []));
+    }
+
+    [Fact, Trait("AC", "AC-2")]
+    public async Task ReportRetriesWhenModeratorClosesTheCaseMidSubmission()
+    {
+        await using var db = database.Open();
+        await using var modDb = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        var modFlow = new ModerationWorkflow(modDb, clock);
+
+        string mod = "mod-race";
+        Assert.True(await flow.PermissionAsync("admin-race", mod, true));
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "mid-sharer", ProfileName = "Dara" };
+        var r1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "mid-r1", ProfileName = "Aoife" };
+        var r2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "mid-r2", ProfileName = "Niamh" };
+        db.Profiles.AddRange(sharer, r1, r2);
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(), Owner = sharer, OwnerId = sharer.Id, Kind = OfferKind.Item,
+            Title = "Race Kettle", Description = "Kettle", PickupId = Maynooth.Id
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+
+        Guid firstCaseId = (await flow.SubmitReportAsync(r1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null)).CaseId!.Value;
+        Guid claimToken = (await modFlow.ClaimCaseAsync(mod, issuer, firstCaseId))!.ClaimToken;
+
+        // The Moderator dismisses the case after the second report has loaded it but before that report saves.
+        var dismissBeforeSave = new BeforeFirstSaveInterceptor(() =>
+            modFlow.DismissCaseAsync(mod, issuer, firstCaseId, claimToken, "Duplicate"));
+        await using var reporterDb = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(dismissBeforeSave).Options);
+
+        ReportSubmissionResult second = await new ModerationWorkflow(reporterDb, clock)
+            .SubmitReportAsync(r2.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.UnsafeOrProhibited, null);
+
+        Assert.True(dismissBeforeSave.CompetingActionSucceeded);
+        Assert.True(second.Accepted);
+        Assert.NotEqual(firstCaseId, second.CaseId);
+        var dismissed = await db.ModerationCases.AsNoTracking().Include(x => x.Reports).SingleAsync(x => x.Id == firstCaseId);
+        Assert.Equal(ModerationCaseState.Dismissed, dismissed.State);
+        Assert.Single(dismissed.Reports);
+        var reopened = await db.ModerationCases.AsNoTracking().Include(x => x.Reports).SingleAsync(x => x.Id == second.CaseId);
+        Assert.Equal(ModerationCaseState.Open, reopened.State);
+        Assert.Equal(r2.Id, Assert.Single(reopened.Reports).ReporterProfileId);
+    }
+
+    [Fact, Trait("AC", "AC-6")]
+    public async Task RejectedResubmissionDoesNotSaveTheSharersEdits()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        DateOnly today = new Discovery(db, clock).Today;
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rej-sharer", ProfileName = "Dara" };
+        db.Profiles.Add(sharer);
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(), Owner = sharer, OwnerId = sharer.Id, Kind = OfferKind.Produce,
+            Title = "Plums", Description = "Original text", PickupId = Maynooth.Id, Quantity = 1, Unit = "kg",
+            SpoilBy = today.AddDays(3), ModerationStatus = ListingModerationStatus.SoftRemoved
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+
+        Assert.False(await flow.ResubmitSoftRemovedListingAsync(sharer.Id, listing.Id, today, (l, _) =>
+        {
+            l.Description = "Edited text";
+            l.SpoilBy = today.AddDays(-1);
+        }, []));
+
+        Listing stored = await db.Listings.AsNoTracking().SingleAsync(x => x.Id == listing.Id);
+        Assert.Equal("Original text", stored.Description);
+        Assert.Equal(today.AddDays(3), stored.SpoilBy);
+        Assert.Equal(ListingModerationStatus.SoftRemoved, stored.ModerationStatus);
+        Assert.False(await db.ModerationCases.AnyAsync(x => x.SubjectId == listing.Id));
+    }
+
     [Fact, Trait("AC", "AC-1")]
     public async Task ReportPageEnforcesSelfReportShowsValidationAndNeutralConfirmation()
     {
@@ -445,7 +595,7 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         static ReportModel CreatePage(MarketConnectDbContext ctx, TimeProvider time, string iss, string sub)
         {
             DefaultHttpContext http = new() { User = MemberPrincipal(iss, sub) };
-            return new ReportModel(ctx, new SharingProfiles(ctx), new ModerationWorkflow(ctx, time))
+            return new ReportModel(ctx, new SharingProfiles(ctx), new Discovery(ctx, time), new ModerationWorkflow(ctx, time))
             {
                 PageContext = new PageContext { HttpContext = http },
                 TempData = new TempDataDictionary(http, new StubTempData())
@@ -682,7 +832,88 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Contains(alerts, a => a.OwnerId == rep2.Id && !a.Seen);
 
         var history = (await flow.GetCaseHistoryAsync(mod))!;
-        Assert.Contains(history, h => h.CaseId == caseId && h.State == ModerationCaseState.Dismissed && h.RetainUntilUtc == clock.GetUtcNow().AddYears(7));
+        Assert.Contains(history.Items, h => h.CaseId == caseId && h.State == ModerationCaseState.Dismissed && h.ReportCount == 3 && h.RetainUntilUtc == clock.GetUtcNow().AddYears(7));
+    }
+
+    [Fact, Trait("AC", "AC-5")]
+    public async Task CaseHistoryIsPagedNewestFirstWithReportCounts()
+    {
+        // Own catalog, so other tests' resolved cases cannot shift the pages.
+        await using var db = database.Open($"HistoryM5_{Guid.NewGuid():N}");
+        await db.Database.MigrateAsync();
+        var flow = new ModerationWorkflow(db, clock);
+        await flow.PermissionAsync("admin-h", "mod-h", true);
+
+        var owner = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "hist-owner", ProfileName = "Dara" };
+        var reporter = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "hist-rep", ProfileName = "Aoife" };
+        db.Profiles.AddRange(owner, reporter);
+
+        DateTimeOffset newest = new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        List<ModerationCase> cases = Enumerable.Range(0, ModerationWorkflow.HistoryPageSize + 1)
+            .Select(i => new ModerationCase
+            {
+                SubjectKind = ReportSubjectKind.Profile,
+                SubjectId = owner.Id,
+                SubjectOwnerId = owner.Id,
+                State = ModerationCaseState.Dismissed,
+                CreatedAt = clock.GetUtcNow(),
+                UpdatedAt = clock.GetUtcNow(),
+                ResolvedAt = newest.AddMinutes(-i)
+            })
+            .ToList();
+        ModerationCase oldest = cases[^1];
+        oldest.Reports.AddRange([
+            new ModerationReport { ReporterProfileId = reporter.Id, Reason = ReportReason.SpamOrScam, SubmittedAt = clock.GetUtcNow() },
+            new ModerationReport { ReporterProfileId = reporter.Id, Reason = ReportReason.Misleading, SubmittedAt = clock.GetUtcNow() }
+        ]);
+        db.ModerationCases.AddRange(cases);
+        await db.SaveChangesAsync();
+
+        ModerationHistoryPage first = (await flow.GetCaseHistoryAsync("mod-h", page: 0))!;
+        Assert.Equal(1, first.Page);
+        Assert.True(first.HasMore);
+        Assert.Equal(cases.Take(ModerationWorkflow.HistoryPageSize).Select(c => c.Id), first.Items.Select(h => h.CaseId));
+
+        ModerationHistoryPage second = (await flow.GetCaseHistoryAsync("mod-h", page: 2))!;
+        Assert.False(second.HasMore);
+        ModerationHistoryItem carriedOver = Assert.Single(second.Items);
+        Assert.Equal(oldest.Id, carriedOver.CaseId);
+        Assert.Equal(2, carriedOver.ReportCount);
+        Assert.Equal("Dara", carriedOver.SubjectTitle);
+
+        ModerationHistoryPage beyond = (await flow.GetCaseHistoryAsync("mod-h", page: int.MaxValue))!;
+        Assert.Empty(beyond.Items);
+        Assert.False(beyond.HasMore);
+    }
+
+    [Fact, Trait("AC", "AC-7"), Trait("AC", "AC-11")]
+    public async Task WarningActivityDetailShowsTheFullReasonBeyondTheAlertSummaryLimit()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        await flow.PermissionAsync("admin-fw", "mod-fw", true);
+
+        var member = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "fw-member", ProfileName = "Cian" };
+        var reporter = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "fw-rep", ProfileName = "Aoife" };
+        db.Profiles.AddRange(member, reporter);
+        await db.SaveChangesAsync();
+
+        string reason = string.Concat(Enumerable.Repeat("Keep messages respectful. ", 18)).Trim();
+        Assert.InRange(reason.Length, 400, ModerationWorkflow.ReasonMaxLength);
+        var report = await flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, member.Id, ReportReason.HarassmentOrAbuse, null);
+        var claim = (await flow.ClaimCaseAsync("mod-fw", issuer, report.CaseId!.Value))!;
+        Assert.True(await flow.IssueWarningAsync("mod-fw", issuer, report.CaseId.Value, claim.ClaimToken, reason));
+
+        var alert = await db.Set<ActivityEntry>().AsNoTracking().SingleAsync(a => a.OwnerId == member.Id && a.Target == ActivityTarget.Warning);
+        Assert.Equal(300, alert.Summary!.Length);
+
+        var page = new ActivityDetailModel(new SharingProfiles(db), new VerificationWorkflow(db, clock), new Discovery(db, clock), db)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext { User = MemberPrincipal(issuer, member.Subject) } }
+        };
+        Assert.IsType<PageResult>(await page.OnGetAsync(alert.Id, CancellationToken.None));
+        Assert.Equal("Formal warning", page.Heading);
+        Assert.Equal($"Formal warning: {reason}", page.Summary);
     }
 
     [Fact, Trait("AC", "AC-6"), Trait("AC", "AC-8")]
@@ -774,6 +1005,10 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
 
         Assert.DoesNotContain(await discovery.SearchAsync(Maynooth, 25, null, null, 0, CancellationToken.None), x => x.Id == softId);
         Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == sharer.Id && a.Target == ActivityTarget.ListingResubmit && a.TargetId == softId));
+        Assert.Equal("Your report was upheld and the listing was removed.",
+            (await db.Set<ActivityEntry>().SingleAsync(a => a.OwnerId == rep.Id && a.TargetId == permReport.CaseId)).Summary);
+        Assert.Equal("Your report was upheld and the listing was hidden until the Sharer revises it.",
+            (await db.Set<ActivityEntry>().SingleAsync(a => a.OwnerId == rep.Id && a.TargetId == softReport.CaseId)).Summary);
 
         var editSoft = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
         Assert.IsType<PageResult>(await editSoft.OnGetAsync(softId, OfferKind.Produce, CancellationToken.None));
@@ -877,5 +1112,26 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
     {
         public IDictionary<string, object> LoadTempData(HttpContext context) => new Dictionary<string, object>();
         public void SaveTempData(HttpContext context, IDictionary<string, object> values) { }
+    }
+
+    // Runs a competing action once, between a workflow's reads and its first SaveChanges.
+    private sealed class BeforeFirstSaveInterceptor(Func<Task<bool>> competingAction) : SaveChangesInterceptor
+    {
+        public bool CompetingActionSucceeded { get; private set; }
+        private bool _ran;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_ran)
+            {
+                _ran = true;
+                CompetingActionSucceeded = await competingAction();
+            }
+
+            return result;
+        }
     }
 }
