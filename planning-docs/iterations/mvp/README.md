@@ -98,6 +98,8 @@ Local planning IDs group existing checklist entries without adding to the roadma
 | ID | Story | Actor | Status | Bounded context | Updated |
 |---|---|---|---|---|---|
 | US-0056 | [Join and control my sharing profile](01-join/story.md) · [Plan](01-join/implementation-plan.md) · [Evidence](01-join/traceability.md) | visitor | Planned | identity-access | 2026-12-14 |
+| US-0057 | [Recover or delete my account](02-account/story.md) · [Plan](02-account/implementation-plan.md) · [Evidence](02-account/traceability.md) | member | Planned | identity-access | 2026-12-15 |
 | US-0058 | [Publish and find nearby listings](03-discover/story.md) · [Plan](03-discover/implementation-plan.md) · [Evidence](03-discover/traceability.md) | member | Done | sharing | 2026-12-15 |
 | US-0059 | [Verify a Member and notify them](04-verify/story.md) · [Plan](04-verify/implementation-plan.md) · [Evidence](04-verify/traceability.md) | member | In progress | sharing | 2026-12-16 |
+| US-0060 | [Report a problem and resolve it](05-moderate/story.md) · [Plan](05-moderate/implementation-plan.md) · [Evidence](05-moderate/traceability.md) | member | Planned | sharing | 2026-12-16 |
 <!-- aspire-story-planner:index:end -->
