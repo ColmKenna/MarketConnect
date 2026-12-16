@@ -7,6 +7,7 @@
     <partial name="_Offer" model="result" />
     @if (result.Viewer != null && result.Viewer.Id != result.Offer.OwnerId)
     {
+        <p><a class="action" asp-page="/Listings/Request" asp-route-id="@result.Offer.Id">Request this listing</a></p>
         <p><a asp-page="/Report" asp-route-kind="listing" asp-route-id="@result.Offer.Id"
               asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this listing</a></p>
     }

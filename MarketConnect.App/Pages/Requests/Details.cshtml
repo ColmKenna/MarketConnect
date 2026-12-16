@@ -1,0 +1,31 @@
+@page "{id:guid}"
+@using MarketConnect.App
+@model MarketConnect.App.Pages.Requests.DetailsModel
+@{
+    var request = Model.Summary;
+    ViewData["Title"] = $"Request for {request.ListingTitle}";
+}
+<a asp-page="/Requests/Index">All requests</a>
+<h1>Request for @request.ListingTitle</h1>
+@if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
+<p><strong>@RequestDisplay.State(request.State)</strong></p>
+<dl>
+    <dt>@(Model.IsSharer ? "From" : "To")</dt>
+    <dd><a asp-page="/Profile" asp-route-id="@(Model.IsSharer ? request.SeekerId : request.SharerId)">@(Model.IsSharer ? request.SeekerName : request.SharerName)</a></dd>
+    <dt>Purpose</dt>
+    <dd>@request.Purpose</dd>
+    <dt>From</dt>
+    <dd>@RequestDisplay.Date(request.From)</dd>
+    @if (request.Until is { } until)
+    {
+        <dt>@RequestDisplay.UntilLabel(request.Kind)</dt>
+        <dd>@RequestDisplay.Date(until)</dd>
+    }
+    <dt>Sent</dt>
+    <dd>@RequestDisplay.IrishTime(request.CreatedAt)</dd>
+    @if (request.State == MarketConnect.Domain.RequestState.Open)
+    {
+        <dt>Expires</dt>
+        <dd>@RequestDisplay.IrishTime(request.ExpiresAt)</dd>
+    }
+</dl>

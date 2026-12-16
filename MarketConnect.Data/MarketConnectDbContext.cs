@@ -16,6 +16,7 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
     public DbSet<ModeratorGrant> ModeratorGrants => Set<ModeratorGrant>();
     public DbSet<MemberSuspension> MemberSuspensions => Set<MemberSuspension>();
     public DbSet<ModerationAudit> ModerationAudits => Set<ModerationAudit>();
+    public DbSet<ListingRequest> ListingRequests => Set<ListingRequest>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -81,5 +82,15 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         var modAudits = builder.Entity<ModerationAudit>();
         modAudits.HasIndex(x => new { x.CaseId, x.At });
         modAudits.HasIndex(x => new { x.TargetProfileId, x.At });
+
+        var requests = builder.Entity<ListingRequest>();
+        requests.HasOne<Listing>().WithMany().HasForeignKey(x => x.ListingId).OnDelete(DeleteBehavior.NoAction);
+        requests.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SeekerId).OnDelete(DeleteBehavior.NoAction);
+        requests.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SharerId).OnDelete(DeleteBehavior.NoAction);
+        // One open request per Seeker per listing, including concurrent submissions.
+        requests.HasIndex(x => new { x.ListingId, x.SeekerId }).IsUnique().HasFilter("[State] = 0");
+        requests.HasIndex(x => new { x.State, x.ExpiresAt });
+        requests.HasIndex(x => new { x.SharerId, x.State });
+        requests.HasIndex(x => new { x.SeekerId, x.State });
     }
 }

@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216111939_ModerationFoundation";
+    public override string LastMigrationId => "20261216155153_ListingRequests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -185,6 +185,78 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("OwnerId");
 
                 b.ToTable("ListingPhotos");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ListingRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("CloseCause")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("Extensions")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly>("From")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("ListingId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ListingVersion")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("NudgedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Purpose")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset?>("ResolvedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SeekerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SharerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("Until")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("WindowDays")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ListingId", "SeekerId")
+                    .IsUnique()
+                    .HasFilter("[State] = 0");
+
+                b.HasIndex("SeekerId", "State");
+
+                b.HasIndex("SharerId", "State");
+
+                b.HasIndex("State", "ExpiresAt");
+
+                b.ToTable("ListingRequests");
             });
 
         modelBuilder.Entity("MarketConnect.Domain.MemberSuspension", b =>
@@ -653,6 +725,27 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Listing");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ListingRequest", b =>
+            {
+                b.HasOne("MarketConnect.Domain.Listing", null)
+                    .WithMany()
+                    .HasForeignKey("ListingId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("SeekerId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("SharerId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("MarketConnect.Domain.MemberSuspension", b =>

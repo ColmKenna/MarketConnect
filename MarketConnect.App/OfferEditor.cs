@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Text.RegularExpressions;
 using MarketConnect.Domain;
 using SkiaSharp;
 
@@ -16,13 +15,9 @@ public sealed class OfferEditor
     public Guid[] PhotoIds { get; set; } = [];
     public static string[] Units => ["kg", "litres", "individual items", "bunches"];
 
-    private static readonly Regex Contact = new(
-        @"[^\s@]+@[^\s@]+\.[^\s@]+|(?:\d[\s().+\-]*){7}",
-        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
-
     public IEnumerable<string> Errors(OfferKind kind, DateOnly today)
     {
-        if (Contact.IsMatch(Title ?? "") || Contact.IsMatch(Description ?? ""))
+        if (ContactDetails.AppearIn(Title) || ContactDetails.AppearIn(Description))
             yield return "Remove email addresses and telephone numbers from the title and description.";
         if (Localities.Find(Pickup) == null) yield return "Select a recognised pickup town and county.";
         if (kind == OfferKind.Item && PhotoIds.Length == 0) yield return "Add at least one item photograph.";

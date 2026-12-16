@@ -25,6 +25,8 @@ public sealed class ActivityDetailModel(SharingProfiles profiles, VerificationWo
         {
             case ActivityTarget.Verification:
                 return RedirectToPage("/Verification", null, entry.CaseId is Guid caseId ? $"case-{caseId}" : "Address");
+            case ActivityTarget.Request:
+                return RedirectToPage("/Requests/Details", new { id = entry.TargetId });
             case ActivityTarget.Reinstatement:
                 return RedirectToPage("/Listings/Mine");
             case ActivityTarget.Warning:

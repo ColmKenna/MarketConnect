@@ -3,7 +3,7 @@ namespace MarketConnect.Domain;
 public enum CheckType { Identity, Address }
 public enum Outcome { Pending, Approved, Rejected, Withdrawn }
 public enum Notice { Submitted, Withdrawn, Approved, Rejected, Moved, Overdue }
-public enum ActivityTarget { Verification = 0, Listing = 1, ListingRemoval = 2, ListingResubmit = 3, ReportOutcome = 4, Warning = 5, Reinstatement = 6 }
+public enum ActivityTarget { Verification = 0, Listing = 1, ListingRemoval = 2, ListingResubmit = 3, ReportOutcome = 4, Warning = 5, Reinstatement = 6, Request = 7 }
 
 public sealed class VerificationCase
 {

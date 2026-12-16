@@ -1,0 +1,52 @@
+@page "{id:guid}"
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Listings.RequestModel
+@{ ViewData["Title"] = Model.Listing != null ? $"Request {Model.Listing.Offer.Title}" : "Request a listing"; }
+<h1>Request this listing</h1>
+@if (Model.SaveFailed)
+{
+    <p role="alert">We couldn't save that. Try again.</p>
+}
+else if (Model.Listing == null)
+{
+    <p role="status">This listing is no longer available.</p>
+    <a asp-page="/Discover">Back to Discover</a>
+}
+@if (Model.Listing is { } listing)
+{
+    <partial name="_Offer" model="listing" />
+}
+@if (Model.Notice != null) { <p role="status">@Model.Notice</p> }
+@if (Model.Blocked != null) { <p role="alert">@Model.Blocked</p> }
+@if (Model.ExistingRequestId is { } existing)
+{
+    <p role="status">You already have an open request for this listing.</p>
+    <a asp-page="/Requests/Details" asp-route-id="@existing">View your request</a>
+}
+@if (Model.ShowForm)
+{
+    var untilLabel = Model.Listing != null ? RequestDisplay.UntilLabel(Model.Listing.Offer.Kind) : "End date";
+    <form method="post">
+        <input type="hidden" asp-for="ListingVersion" />
+        <div asp-validation-summary="ModelOnly" role="alert"></div>
+        <label asp-for="Purpose">What do you need it for?</label>
+        <textarea asp-for="Purpose" rows="4" required minlength="@RequestRules.PurposeMinLength"
+                  maxlength="@RequestRules.PurposeMaxLength"></textarea>
+        <p>Don't include email addresses or phone numbers. Contact details are shared after acceptance.</p>
+        <label asp-for="From">From</label>
+        <input asp-for="From" type="date" required min="@Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)"
+               max="@Model.Today.AddDays(RequestRules.LatestStartDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+        <label asp-for="Until">@untilLabel (optional)</label>
+        <input asp-for="Until" type="date" min="@Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+        <fieldset>
+            <legend>Keep this request open for</legend>
+            @foreach (var days in RequestRules.WindowDays)
+            {
+                <label><input type="radio" asp-for="WindowDays" value="@days" /> @days days@(days == RequestRules.DefaultWindowDays ? " (default)" : "")</label>
+            }
+        </fieldset>
+        <button class="action" type="submit">@(Model.SaveFailed ? "Try again" : "Send request")</button>
+    </form>
+}

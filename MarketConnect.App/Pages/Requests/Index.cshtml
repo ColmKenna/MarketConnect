@@ -1,0 +1,24 @@
+@page
+@using MarketConnect.App
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Requests.IndexModel
+@{ ViewData["Title"] = "Requests"; }
+<h1>Requests</h1>
+<h2>Received</h2>
+@if (Model.Lists.Received.Count == 0) { <p>Requests for your listings will appear here.</p> }
+@foreach (var request in Model.Lists.Received)
+{
+    <article>
+        <a asp-page="/Requests/Details" asp-route-id="@request.Id">@request.ListingTitle · from @request.SeekerName</a>
+        <p>@RequestDisplay.State(request.State)@if (request.State == RequestState.Open) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
+    </article>
+}
+<h2>Sent</h2>
+@if (Model.Lists.Sent.Count == 0) { <p>Requests you send will appear here.</p> }
+@foreach (var request in Model.Lists.Sent)
+{
+    <article>
+        <a asp-page="/Requests/Details" asp-route-id="@request.Id">@request.ListingTitle · to @request.SharerName</a>
+        <p>@RequestDisplay.State(request.State)@if (request.State == RequestState.Open) { <span> · Expires @RequestDisplay.IrishTime(request.ExpiresAt)</span> }</p>
+    </article>
+}

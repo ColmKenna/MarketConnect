@@ -10,6 +10,7 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
     ProfileDenialWriter audit) : PageModel
 {
     public List<Listing> Offers { get; private set; } = [];
+    public Dictionary<Guid, int> OpenRequests { get; private set; } = [];
     public HashSet<Guid> PendingResubmissionIds { get; private set; } = [];
     public DateOnly Today => discovery.Today;
 
@@ -25,6 +26,11 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
                         x.State == ModerationCaseState.PendingResubmissionReview)
             .Select(x => x.SubjectId)
             .ToListAsync(ct)).ToHashSet();
+        OpenRequests = await db.ListingRequests.AsNoTracking()
+            .Where(r => r.SharerId == owner.Id && r.State == RequestState.Open)
+            .GroupBy(r => r.ListingId)
+            .Select(g => new { ListingId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ListingId, x => x.Count, ct);
         return Page();
     }
 
