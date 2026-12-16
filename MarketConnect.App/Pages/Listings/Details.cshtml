@@ -5,6 +5,11 @@
 @if (Model.Result is { } result)
 {
     <partial name="_Offer" model="result" />
+    @if (result.Viewer != null && result.Viewer.Id != result.Offer.OwnerId)
+    {
+        <p><a asp-page="/Report" asp-route-kind="listing" asp-route-id="@result.Offer.Id"
+              asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this listing</a></p>
+    }
     <partial name="_Prompt" model="result.Viewer" />
 }
 else { <p role="status">This offer is no longer available.</p> }

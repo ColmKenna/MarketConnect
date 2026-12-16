@@ -1,0 +1,42 @@
+@page "/report/{kind}/{id:guid}"
+@using MarketConnect.App.Pages
+@model MarketConnect.App.Pages.ReportModel
+@{ ViewData["Title"] = Model.Submitted ? "Report received" : $"Report {Model.SubjectKindLabel}"; }
+
+@if (Model.Submitted)
+{
+    <h1>Report received</h1>
+    <p role="status">Thank you. Your report has been received and queued for moderation.</p>
+    <p><a href="@(Url.IsLocalUrl(Model.Back) ? Model.Back : Url.Page("/Discover"))">Return</a></p>
+}
+else
+{
+    <h1>Report @Model.SubjectKindLabel</h1>
+    <p>Subject: <strong>@Model.SubjectLabel</strong></p>
+
+    @if (Model.Error != null)
+    {
+        <p role="alert">@Model.Error</p>
+    }
+
+    <form method="post">
+        <fieldset>
+            <legend>Reason for report</legend>
+            @foreach (var option in ReportModel.Reasons)
+            {
+                <div>
+                    <label>
+                        <input type="radio" asp-for="Reason" value="@option.Value" />
+                        @option.Label
+                    </label>
+                </div>
+            }
+        </fieldset>
+        <div>
+            <label asp-for="Detail">Details (optional, required when selecting Other)</label>
+            <textarea asp-for="Detail" rows="4" maxlength="1000"></textarea>
+        </div>
+        <button type="submit">Submit report</button>
+        <a href="@(Url.IsLocalUrl(Model.Back) ? Model.Back : Url.Page("/Discover"))">Cancel</a>
+    </form>
+}

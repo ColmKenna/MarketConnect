@@ -1,10 +1,12 @@
 using System.Security.Claims;
+using MarketConnect.App.Pages;
 using MarketConnect.App.Pages.Listings;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 
@@ -303,5 +305,186 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         }
 
         Assert.False(await modFlow.IsModeratorAsync(staffId));
+    }
+
+    [Fact, Trait("AC", "AC-1"), Trait("AC", "AC-2")]
+    public async Task ReportSubmissionValidatesInputsBlocksSelfAndSuspendedAndGroupsRepeats()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "sharer-r", ProfileName = "Dara" };
+        var reporter1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep1", ProfileName = "Aoife" };
+        var reporter2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "rep2", ProfileName = "Niamh" };
+        var suspended = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "susp", ProfileName = "Suspended", Suspended = true };
+        db.Profiles.AddRange(sharer, reporter1, reporter2, suspended);
+
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(),
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Item,
+            Title = "Faulty Kettle",
+            Description = "Has a frayed cord",
+            PickupId = Maynooth.Id
+        };
+        var removedListing = new Listing
+        {
+            Id = Guid.NewGuid(),
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Item,
+            Title = "Removed Saw",
+            Description = "Unsafe",
+            PickupId = Maynooth.Id,
+            ModerationStatus = ListingModerationStatus.ModerationRemoved
+        };
+        db.Listings.AddRange(listing, removedListing);
+        await db.SaveChangesAsync();
+
+        // Validation and authorization failures
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Conversation, Guid.NewGuid(), ReportReason.HarassmentOrAbuse, null)).Accepted);
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, listing.Id, (ReportReason)999, null)).Accepted);
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Other, "   ")).Accepted);
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, new string('x', 1001))).Accepted);
+        Assert.True((await flow.SubmitReportAsync(sharer.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null)).Forbidden);
+        Assert.True((await flow.SubmitReportAsync(sharer.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.Misleading, null)).Forbidden);
+        Assert.True((await flow.SubmitReportAsync(suspended.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null)).Forbidden);
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, removedListing.Id, ReportReason.UnsafeOrProhibited, null)).Accepted);
+        Assert.False((await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Profile, Guid.NewGuid(), ReportReason.SpamOrScam, null)).Accepted);
+
+        // First listing report creates one Open Unassigned case + audit
+        var first = await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.UnsafeOrProhibited, "Exposed wires");
+        Assert.True(first.Accepted);
+        Assert.NotNull(first.CaseId);
+
+        // Repeat report from another Member and from the same Member attach to the same open case
+        clock.Advance(TimeSpan.FromMinutes(3));
+        var second = await flow.SubmitReportAsync(reporter2.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Other, "Confirmed unsafe");
+        var third = await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null);
+        Assert.True(second.Accepted);
+        Assert.True(third.Accepted);
+        Assert.Equal(first.CaseId, second.CaseId);
+        Assert.Equal(first.CaseId, third.CaseId);
+
+        var listingCase = await db.ModerationCases.Include(x => x.Reports).SingleAsync(x => x.Id == first.CaseId);
+        Assert.Equal(ModerationCaseState.Open, listingCase.State);
+        Assert.Equal(ModerationSeverity.Unassigned, listingCase.Severity);
+        Assert.Equal(sharer.Id, listingCase.SubjectOwnerId);
+        Assert.Equal(3, listingCase.Reports.Count);
+
+        // Profile reporting + grouping
+        var profileFirst = await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.HarassmentOrAbuse, "Rude messages");
+        var profileSecond = await flow.SubmitReportAsync(reporter2.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.SpamOrScam, null);
+        Assert.True(profileFirst.Accepted);
+        Assert.Equal(profileFirst.CaseId, profileSecond.CaseId);
+        Assert.Equal(2, await db.ModerationReports.CountAsync(x => x.CaseId == profileFirst.CaseId));
+        Assert.Equal(5, await db.ModerationAudits.CountAsync(x => x.Action == "Report submitted"));
+    }
+
+    [Fact, Trait("AC", "AC-2")]
+    public async Task ConcurrentFirstReportsCreateSingleOpenCase()
+    {
+        await using var db1 = database.Open();
+        await using var db2 = database.Open();
+
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "race-sharer", ProfileName = "Sharer" };
+        var r1 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "race-r1", ProfileName = "R1" };
+        var r2 = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "race-r2", ProfileName = "R2" };
+        db1.Profiles.AddRange(sharer, r1, r2);
+
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(),
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Item,
+            Title = "Race Listing",
+            Description = "Concurrent test",
+            PickupId = Maynooth.Id
+        };
+        db1.Listings.Add(listing);
+        await db1.SaveChangesAsync();
+
+        var flow1 = new ModerationWorkflow(db1, clock);
+        var flow2 = new ModerationWorkflow(db2, clock);
+        var results = await Task.WhenAll(
+            flow1.SubmitReportAsync(r1.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.SpamOrScam, null),
+            flow2.SubmitReportAsync(r2.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, "Suspicious"));
+
+        Assert.All(results, r => Assert.True(r.Accepted));
+        Assert.Equal(results[0].CaseId, results[1].CaseId);
+        Assert.Equal(1, await db1.ModerationCases.CountAsync(x => x.SubjectKind == ReportSubjectKind.Listing && x.SubjectId == listing.Id));
+        Assert.Equal(2, await db1.ModerationReports.CountAsync(x => x.CaseId == results[0].CaseId));
+    }
+
+    [Fact, Trait("AC", "AC-1")]
+    public async Task ReportPageEnforcesSelfReportShowsValidationAndNeutralConfirmation()
+    {
+        await using var db = database.Open();
+        var sharer = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "page-sharer", ProfileName = "Dara" };
+        var reporter = new SharingProfile { Id = Guid.NewGuid(), Issuer = issuer, Subject = "page-rep", ProfileName = "Aoife" };
+        db.Profiles.AddRange(sharer, reporter);
+
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(),
+            Owner = sharer,
+            OwnerId = sharer.Id,
+            Kind = OfferKind.Item,
+            Title = "Garden Spade",
+            Description = "Sturdy spade",
+            PickupId = Maynooth.Id
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+
+        static ReportModel CreatePage(MarketConnectDbContext ctx, TimeProvider time, string iss, string sub)
+        {
+            DefaultHttpContext http = new() { User = MemberPrincipal(iss, sub) };
+            return new ReportModel(ctx, new SharingProfiles(ctx), new ModerationWorkflow(ctx, time))
+            {
+                PageContext = new PageContext { HttpContext = http },
+                TempData = new TempDataDictionary(http, new StubTempData())
+            };
+        }
+
+        // Invalid kind -> NotFound; self-report -> Forbid
+        var selfPage = CreatePage(db, clock, issuer, sharer.Subject);
+        Assert.IsType<NotFoundResult>(await selfPage.OnGetAsync("unknown", listing.Id, null, CancellationToken.None));
+        Assert.IsType<ForbidResult>(await selfPage.OnGetAsync("listing", listing.Id, null, CancellationToken.None));
+        Assert.IsType<ForbidResult>(await selfPage.OnGetAsync("profile", sharer.Id, null, CancellationToken.None));
+
+        // Another Member can open the listing report page
+        var reporterPage = CreatePage(db, clock, issuer, reporter.Subject);
+        Assert.IsType<PageResult>(await reporterPage.OnGetAsync("listing", listing.Id, "/Listings/Details", CancellationToken.None));
+        Assert.Equal("Garden Spade", reporterPage.SubjectLabel);
+
+        // Missing reason / Other without detail shows validation error on PageResult
+        reporterPage.Reason = null;
+        Assert.IsType<PageResult>(await reporterPage.OnPostAsync("listing", listing.Id, null, CancellationToken.None));
+        Assert.NotNull(reporterPage.Error);
+
+        reporterPage.Reason = ReportReason.Other;
+        reporterPage.Detail = "";
+        Assert.IsType<PageResult>(await reporterPage.OnPostAsync("listing", listing.Id, null, CancellationToken.None));
+        Assert.Contains("Other", reporterPage.Error);
+
+        // Valid POST redirects with Submitted = true
+        reporterPage.Reason = ReportReason.Misleading;
+        reporterPage.Detail = "Wrong location";
+        var redirect = Assert.IsType<RedirectToPageResult>(await reporterPage.OnPostAsync("listing", listing.Id, "/discover", CancellationToken.None));
+        Assert.True(reporterPage.Submitted);
+        Assert.Equal("listing", redirect.RouteValues!["kind"]);
+
+        // Subsequent GET renders neutral confirmation without disclosing case or prior reporters
+        Assert.IsType<PageResult>(await reporterPage.OnGetAsync("listing", listing.Id, "/discover", CancellationToken.None));
+    }
+
+    private sealed class StubTempData : ITempDataProvider
+    {
+        public IDictionary<string, object> LoadTempData(HttpContext context) => new Dictionary<string, object>();
+        public void SaveTempData(HttpContext context, IDictionary<string, object> values) { }
     }
 }

@@ -37,6 +37,11 @@ else if (Model.Profile is { } profile)
         <partial name="_Prompt" model="viewer" />
         @if (viewer?.ResidentialLocalityId == null)
         { <a asp-page="/Verification">Set residential locality for Member distances</a> }
+        @if (viewer != null)
+        {
+            <p><a asp-page="/Report" asp-route-kind="profile" asp-route-id="@profileId"
+                  asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this Member</a></p>
+        }
     }
     <p>No ratings yet · No vouches yet</p>
     <h2>Listings</h2>
