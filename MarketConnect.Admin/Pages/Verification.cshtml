@@ -1,0 +1,117 @@
+@page
+@using MarketConnect.Data
+@using MarketConnect.Domain
+@model MarketConnect.Admin.Pages.VerificationModel
+@{ ViewData["Title"] = "Verification reviews"; }
+@if (Model.Review is not { } result)
+{
+    <h1>Verification reviews</h1>
+    @if (Model.Queue.Count == 0) { <p>No pending applications.</p> }
+    @foreach (var entry in Model.Queue)
+    {
+        var age = Model.Now - entry.Received;
+        <article>
+            <h2>@entry.Kind · @(entry.Repeat ? "Repeat" : "First")</h2>
+            <p>@entry.Id · @entry.Received.ToString("u") · Waiting @((int)age.TotalHours) h @age.Minutes min</p>
+            @if (age.TotalHours > 48) { <strong>Over 48 hours</strong> }
+            @if (entry.Until > Model.Now) { <p>In review until @entry.Until.Value.ToString("u")</p> }
+            else
+            {
+                <form method="post" asp-page-handler="Open">
+                    <input type="hidden" name="id" value="@entry.Id" />
+                    <button>Review @entry.Kind</button>
+                </form>
+            }
+        </article>
+    }
+}
+else
+{
+    var item = result.Item;
+    <section id="viewer">
+        <h1>@item.Kind review</h1>
+        <p>@Model.RegisteredName @Model.Place</p>
+        <p>Private evidence · Do not copy or share. Inactive reviews close after 15 minutes.</p>
+        <div id="pages"></div>
+        <form method="post" asp-page-handler="Finish" id="decision">
+            <input type="hidden" name="id" value="@item.Id" />
+            <input type="hidden" name="token" value="@item.Claim" />
+            @if (item.Kind == CheckType.Identity)
+            {
+                <p>Check passport, driving licence or national identity card. Must be valid through today (@VerificationModel.Dublin(Model.Now)).</p>
+            }
+            else
+            {
+                var day = VerificationModel.Dublin(item.Received);
+                <p>Check utility bill, bank statement or government correspondence issued from @day.AddMonths(-3) to @day inclusive.</p>
+            }
+            <label><input type="checkbox" name="confirmed" value="true" /> I verified document type, name, dates and applicable locality.</label>
+            <button disabled name="action" value="Approve">Approve</button>
+            <p><label>Rejection reason <select name="reason"><option value="">Select a reason</option>
+                @foreach (var r in VerificationWorkflow.Reasons) { <option>@r</option> }
+            </select></label></p>
+            <label>Member-visible explanation (required for Other). Exclude document numbers, street addresses and unrelated personal data.
+                <textarea name="note" maxlength="240"></textarea>
+            </label>
+            <button disabled name="action" value="Reject">Reject</button>
+            <button name="action" value="Exit">Exit review</button>
+            <p role="alert"></p>
+        </form>
+    </section>
+    <a asp-page="/Verification">Refresh queue</a>
+    <script>
+    const form = document.querySelector('#decision'), viewer = document.querySelector('#viewer');
+    const proof = () => {
+        const data = new FormData(form);
+        for (const key of ['note','reason','confirmed']) data.delete(key);
+        return data;
+    };
+    let active = false, done = false;
+    const clear = () => { done = true; viewer.replaceChildren('Review closed.'); };
+    for (const event of ['pointerdown','keydown','scroll']) addEventListener(event, () => active = true);
+    async function request(handler, key, value) {
+        const data = proof();
+        data.set(key, value);
+        const response = await fetch('/Verification?handler=' + handler,
+            {method:'POST', body:data, redirect:'error', signal:AbortSignal.timeout(10000)});
+        if (!response.ok) throw new Error();
+        return response;
+    }
+    const timer = setInterval(async () => {
+        if (done) return;
+        const renew = active && !document.hidden;
+        active = false;
+        try { await request('Pulse','active',renew); } catch { clear(); clearInterval(timer); }
+    }, 5000);
+    (async () => {
+        try {
+            for (let i=0; i < @result.Count; i++) {
+                const image = new Image();
+                image.alt = 'Evidence page ' + (i+1);
+                image.style.width = '100%';
+                image.src = URL.createObjectURL(await (await request('Image','position',i)).blob());
+                try { await image.decode(); } finally { URL.revokeObjectURL(image.src); }
+                if (done) return;
+                document.querySelector('#pages').append(image);
+            }
+            form.querySelectorAll('button').forEach(button => button.disabled = false);
+        } catch { clear(); }
+    })();
+    form.onsubmit = event => {
+        const action = event.submitter.value;
+        if ((action === 'Approve' && !form.confirmed.checked) ||
+            (action === 'Reject' && (!form.reason.value || (form.reason.value === 'Other' && !form.note.value.trim())))) {
+            event.preventDefault();
+            form.querySelector('[role=alert]').textContent = 'Confirm checks to approve or choose a reason and explain Other to reject.';
+        } else done = true;
+    };
+    addEventListener('pagehide', () => {
+        if (!done) {
+            const data = proof();
+            data.set('action','Exit');
+            navigator.sendBeacon(form.action,data);
+        }
+        clear();
+    });
+    </script>
+}

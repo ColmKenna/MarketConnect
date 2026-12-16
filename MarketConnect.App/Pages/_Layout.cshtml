@@ -33,6 +33,8 @@
     <a asp-page="/Discover">Discover</a>
     @if (User.Identity?.IsAuthenticated == true)
     {
+        <partial name="_ActivityLink" />
+        <a asp-page="/Verification">Verification</a>
         <a asp-page="/Listings/Mine">My listings</a>
         <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
     }

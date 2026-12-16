@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261215161232_DiscoverListings";
+    public override string LastMigrationId => "20261216094033_MemberVerification";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,60 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("MarketConnect.Domain.ActivityEntry", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTimeOffset>("At")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Event")
+                    .HasColumnType("int");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("Seen")
+                    .HasColumnType("bit");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CaseId", "Event")
+                    .IsUnique()
+                    .HasFilter("[CaseId] IS NOT NULL");
+
+                b.HasIndex("OwnerId", "Id");
+
+                b.ToTable("ActivityEntry");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.EvidencePage", b =>
+            {
+                b.Property<Guid>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Position")
+                    .HasColumnType("int");
+
+                b.Property<byte[]>("Image")
+                    .IsRequired()
+                    .HasColumnType("varbinary(max)");
+
+                b.HasKey("CaseId", "Position");
+
+                b.ToTable("EvidencePage");
+            });
 
         modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
             {
@@ -141,11 +195,58 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ProfileWriteDenials");
             });
 
+        modelBuilder.Entity("MarketConnect.Domain.ReviewAudit", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Actor")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset>("At")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("CaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("Kind")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.ToTable("ReviewAudit");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ReviewerGrant", b =>
+            {
+                b.Property<string>("StaffId")
+                    .HasColumnType("nvarchar(450)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("StaffId");
+
+                b.ToTable("ReviewerGrant");
+            });
+
         modelBuilder.Entity("MarketConnect.Domain.SharingProfile", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("AddressApproved")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("IdentityApproved")
+                    .HasColumnType("datetimeoffset");
 
                 b.Property<bool>("IsPrivate")
                     .HasColumnType("bit");
@@ -165,10 +266,19 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("LocationPromptDismissed")
                     .HasColumnType("bit");
 
+                b.Property<bool>("PreviousAddress")
+                    .HasColumnType("bit");
+
                 b.Property<string>("ProfileName")
                     .IsRequired()
                     .HasMaxLength(100)
                     .HasColumnType("nvarchar(100)");
+
+                b.Property<bool>("ResidenceLocked")
+                    .HasColumnType("bit");
+
+                b.Property<int?>("ResidentialLocalityId")
+                    .HasColumnType("int");
 
                 b.Property<string>("Subject")
                     .IsRequired()
@@ -182,6 +292,79 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Profiles");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.VerificationCase", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("Alerted")
+                    .HasColumnType("bit");
+
+                b.Property<Guid?>("Claim")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("Closed")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("int");
+
+                b.Property<string>("Note")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Reason")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset>("Received")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<bool>("Repeat")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Reviewer")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("State")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset?>("Until")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OwnerId", "Kind")
+                    .IsUnique()
+                    .HasFilter("[State] = 0");
+
+                b.HasIndex("State", "Received");
+
+                b.ToTable("VerificationCase");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.ActivityEntry", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.EvidencePage", b =>
+            {
+                b.HasOne("MarketConnect.Domain.VerificationCase", null)
+                    .WithMany()
+                    .HasForeignKey("CaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("MarketConnect.Domain.Listing", b =>
@@ -209,6 +392,15 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Listing");
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.VerificationCase", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("MarketConnect.Domain.Listing", b =>

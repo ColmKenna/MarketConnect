@@ -13,7 +13,7 @@ module.exports = async function discover(browser, owner, reader, app, profile) {
     await reader.goto(profile);
     await button(reader, 'Dismiss');
     await reader.reload();
-    assert.equal(await reader.getByText('Set your location to see Member distances').count(), 0);
+    assert.equal(await reader.getByText('Set your default search locality').count(), 0);
     await owner.goto(profile);
     await owner.fill('[name=town]', town);
     await button(owner, 'Save location');
@@ -77,6 +77,13 @@ module.exports = async function discover(browser, owner, reader, app, profile) {
     await reader.fill('[name=town]', town);
     await button(reader, 'Save location');
     await reader.getByText('Location updated.').waitFor();
+    for (const [member, locality] of [[owner,pickup],[reader,town]]) {
+        await member.goto(app + '/Verification');
+        await member.fill('[name=locality]', locality);
+        await button(member, 'Save residence');
+        await member.getByText('Residential locality saved.').waitFor();
+    }
+    await owner.goto(profile);
     await reader.goto(detail);
     await reader.getByText(/Member distance · About/).waitFor();
     await reader.getByText('In your area').waitFor();

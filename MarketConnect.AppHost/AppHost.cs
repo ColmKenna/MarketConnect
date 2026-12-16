@@ -68,6 +68,8 @@ if (builder.Configuration.GetValue<bool>("Registration:Enabled"))
 
 IResourceBuilder<SqlServerDatabaseResource> marketDb = sqlServer.AddDatabase("MarketConnectDb");
 
+identityServer.WithReference(marketDb);
+
 builder.AddDotnetProject("marketconnect-app", "../MarketConnect.App/MarketConnect.App.csproj")
     .WithEnvironment("Identity__Authority", "https://localhost:5001")
     .WithEnvironment("Identity__ClientSecret", memberSecret)

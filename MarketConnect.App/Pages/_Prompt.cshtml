@@ -2,7 +2,7 @@
 @if (Model is { LocalityId: null, LocationPromptDismissed: false })
 {
     <form method="post" asp-page="/Location" asp-page-handler="Dismiss">
-        <a asp-page="/Profile" asp-route-id="@Model.Id">Set your location to see Member distances</a>
+        <a asp-page="/Profile" asp-route-id="@Model.Id">Set your default search locality</a>
         <input type="hidden" name="back" value="@(Context.Request.Path + Context.Request.QueryString)" />
         <button>Dismiss</button>
     </form>

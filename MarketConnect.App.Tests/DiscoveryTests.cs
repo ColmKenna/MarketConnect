@@ -286,7 +286,10 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         await page.OnPostAsync(listing.Id, version, default);
         await page.OnPostAsync(listing.Id, version, default);
         Assert.True(Assert.Single(await discovery.ProfileOffersAsync(owner.Id, default)).Paused);
-        Assert.Equal(Home, await discovery.ProfileLocationAsync(owner.Id, default));
+        Assert.Null(await discovery.ProfileLocationAsync(owner.Id, default));
+        owner.ResidentialLocalityId = Pickup.Id;
+        await db.SaveChangesAsync();
+        Assert.Equal(Pickup, await discovery.ProfileLocationAsync(owner.Id, default));
         Assert.DoesNotContain(await discovery.SearchAsync(Home, 10, null, null, 0, default), x => x.Id == listing.Id);
         clock.Advance(TimeSpan.FromMinutes(1));
         await page.OnPostAsync(listing.Id, listing.Version, default);

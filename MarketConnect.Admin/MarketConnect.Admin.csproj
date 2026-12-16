@@ -29,4 +29,9 @@
         <ProjectReference Include="..\MarketConnect.Admin.Services\MarketConnect.Admin.Services.csproj"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <ProjectReference Include="../MarketConnect.Data/MarketConnect.Data.csproj" />
+        <EmbeddedResource Include="../MarketConnect.App/Localities.tsv" LogicalName="MarketConnect.App.Localities.tsv" />
+        <Compile Include="../MarketConnect.App/Localities.cs" Link="Localities.cs" />
+    </ItemGroup>
 </Project>

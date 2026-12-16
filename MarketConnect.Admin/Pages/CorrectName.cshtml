@@ -1,0 +1,16 @@
+@page
+@model MarketConnect.Admin.Pages.CorrectNameModel
+@{ ViewData["Title"] = "Correct registered name"; }
+<h1>Correct registered name</h1>
+@if (Model.Support) { <p>Contact support to change your verified name.</p> }
+else
+{
+    <p>Changing @Model.Registered withdraws all pending checks and deletes their evidence. Your profile name stays unchanged. Sign in again afterwards.</p>
+    <form method="post">
+        <div asp-validation-summary="All" role="alert"></div>
+        <label>Correct full name <input required name="fullName" maxlength="100" /></label>
+        <label>Current password <input required name="password" type="password" autocomplete="current-password" /></label>
+        <button>Confirm correction</button>
+    </form>
+}
+<a href="@Model.ReturnLink">Cancel</a>

@@ -1,0 +1,67 @@
+namespace MarketConnect.Domain;
+
+public enum CheckType { Identity, Address }
+public enum Outcome { Pending, Approved, Rejected, Withdrawn }
+public enum Notice { Submitted, Withdrawn, Approved, Rejected, Moved, Overdue }
+
+public sealed class VerificationCase
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerId { get; set; }
+    public CheckType Kind { get; set; }
+    public DateTimeOffset Received { get; set; }
+    public bool Repeat { get; set; }
+    public Outcome State { get; set; }
+    public string? Reviewer { get; set; }
+    public Guid? Claim { get; set; }
+    public DateTimeOffset? Until { get; set; }
+    public DateTimeOffset? Closed { get; set; }
+    public string? Reason { get; set; }
+    public string? Note { get; set; }
+    public bool Alerted { get; set; }
+}
+
+public sealed class EvidencePage
+{
+    public Guid CaseId { get; set; }
+    public int Position { get; set; }
+    public required byte[] Image { get; set; }
+}
+
+public sealed class ReviewerGrant
+{
+    public required string StaffId { get; set; }
+}
+
+public sealed class ReviewAudit
+{
+    public long Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public required string Actor { get; set; }
+    public required string Action { get; set; }
+    public Guid? CaseId { get; set; }
+    public CheckType? Kind { get; set; }
+}
+
+public sealed class ActivityEntry
+{
+    public long Id { get; set; }
+    public Guid OwnerId { get; set; }
+    public Guid? CaseId { get; set; }
+    public CheckType Kind { get; set; }
+    public Notice Event { get; set; }
+    public DateTimeOffset At { get; set; }
+    public bool Seen { get; set; }
+}
+
+public record Trust(DateTimeOffset? Identity, DateTimeOffset? Address, bool Previous)
+{
+    public override string ToString()
+    {
+        List<string> labels = [];
+        if (Identity is { } date) labels.Add($"Identity verified · {date:d MMM yyyy}");
+        if (Address is { } grant)
+            labels.Add($"{(Previous ? "Verified (previous address)" : "Address verified")} · {grant:d MMM yyyy}");
+        return labels.Count == 0 ? "Not yet verified" : string.Join(" · ", labels);
+    }
+}

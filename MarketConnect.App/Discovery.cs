@@ -16,7 +16,7 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
     public IQueryable<Listing> Current => db.Listings.AsNoTracking().Where(x => x.SpoilBy == null || x.SpoilBy >= Today);
 
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
-        Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.LocalityId).SingleOrDefaultAsync(ct));
+        Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));
 
     public Task<List<Listing>> ProfileOffersAsync(Guid id, CancellationToken ct) =>
         Summaries(Current.Where(x => x.OwnerId == id).OrderBy(x => x.Paused).ThenBy(x => x.Title)).ToListAsync(ct);
@@ -31,7 +31,9 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
             Owner = new SharingProfile
             {
                 Id = x.OwnerId, ProfileName = x.Owner.ProfileName, IsVerified = x.Owner.IsVerified,
-                LocalityId = x.Owner.LocalityId, Subject = "", Issuer = ""
+                ResidentialLocalityId = x.Owner.ResidentialLocalityId,
+                IdentityApproved = x.Owner.IdentityApproved, AddressApproved = x.Owner.AddressApproved,
+                PreviousAddress = x.Owner.PreviousAddress, Subject = "", Issuer = ""
             },
             Photos = x.Photos.OrderBy(p => p.Position).Select(p => new ListingPhoto
                 { Id = p.Id, Jpeg = Array.Empty<byte>() }).ToList()

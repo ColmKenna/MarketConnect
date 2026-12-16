@@ -7,6 +7,8 @@ builder.AddServiceDefaults();
 builder.AddMemberAuthentication();
 builder.Services.AddScoped<SharingProfiles>();
 builder.Services.AddScoped<Discovery>();
+builder.Services.AddScoped<VerificationWorkflow>();
+builder.Services.AddHostedService<ReviewClock>();
 builder.Services.AddHostedService<DraftCleanup>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ProfilePrivacy>();

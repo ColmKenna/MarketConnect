@@ -1,0 +1,12 @@
+@page
+@model MarketConnect.Admin.Pages.Admin.ReviewersModel
+@{ ViewData["Title"] = "Verification Reviewer"; }
+<h1>Verification Reviewer</h1>
+<p>Grant access only to staff authorised to inspect private identity and address evidence.</p>
+@if (Model.Status != null) { <p role="status">@Model.Status</p> }
+<form method="post">
+    <label>Staff username <input required name="staff" /></label>
+    <button name="grant" value="true">Grant reviewer access</button>
+    <button name="grant" value="false">Revoke reviewer access</button>
+</form>
+<a asp-page="/Verification">Open review queue</a>

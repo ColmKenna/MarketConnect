@@ -1,0 +1,307 @@
+using MarketConnect.Data;
+using MarketConnect.Domain;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
+
+namespace MarketConnect.App.Tests;
+
+[Trait("Story", "US-0059")]
+public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<ProfileDatabase>
+{
+    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero));
+    private readonly string issuer = $"https://{Guid.NewGuid():N}.example.test";
+    private readonly Guid owner = Guid.NewGuid();
+    private const string Staff = "reviewer";
+    private VerificationWorkflow Flow(MarketConnectDbContext db) => new(db, clock);
+
+    private async Task<VerificationWorkflow> Start(MarketConnectDbContext db)
+    {
+        db.Profiles.Add(new SharingProfile { Id = owner, Issuer = issuer, Subject = "member",
+            ProfileName = "Test", LocalityId = 1, ResidentialLocalityId = 2 });
+        await db.SaveChangesAsync();
+        var flow = Flow(db);
+        await flow.Permission("admin", Staff, true);
+        return flow;
+    }
+
+    private async Task<Guid> Submit(VerificationWorkflow flow, CheckType type = CheckType.Identity)
+    {
+        Assert.Null(await flow.Submit(owner, type, 2, [[1], [2]], () => Task.FromResult(true)));
+        return await flow.Cases.Where(x => x.OwnerId == owner && x.Kind == type && x.State == Outcome.Pending)
+            .Select(x => x.Id).SingleAsync();
+    }
+
+    private async Task<Guid> Claim(VerificationWorkflow flow, Guid id) =>
+        (await flow.Review(Staff, issuer, id, null, ReviewAction.Claim))!.Item.Claim!.Value;
+
+    [Fact]
+    public async Task IndependentReceiptsAndConcurrentSubmissions()
+    {
+        await using var a = database.Open();
+        await using var b = database.Open();
+        var flow = await Start(a);
+        Task<string?> Send(VerificationWorkflow service) =>
+            service.Submit(owner, CheckType.Identity, null, [[1]], () => Task.FromResult(true));
+        var results = await Task.WhenAll(Send(flow), Send(Flow(b)));
+        Assert.Single(results, x => x == null);
+        Assert.NotNull(await flow.Submit(owner, CheckType.Address, 1, [[1]], () => Task.FromResult(true)));
+        Assert.NotNull(await flow.Submit(owner, CheckType.Address, 2, [[1]], () => Task.FromResult(false)));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var id = await Submit(flow, CheckType.Address);
+        var queue = (await flow.Queue(Staff, issuer))!;
+        Assert.Equal([CheckType.Identity, CheckType.Address], queue.Select(x => x.Kind).ToArray());
+        var other = new SharingProfile { Issuer = issuer, Subject = "other", ProfileName = "Other" };
+        a.Add(other);
+        await a.SaveChangesAsync();
+        Assert.False(await flow.Withdraw(other.Id, id));
+        Assert.False(await flow.Residence(owner, 3, false, null, null));
+        var claim = await Claim(flow, id);
+        Assert.True(await flow.Withdraw(owner, id));
+        Assert.False(await flow.Withdraw(owner, id));
+        Assert.Null(await flow.Review(Staff, issuer, id, claim, ReviewAction.Read));
+        Assert.Equal(1, await a.Set<EvidencePage>().CountAsync(x => x.CaseId == queue[0].Id));
+        Assert.False(await a.Set<EvidencePage>().AnyAsync(x => x.CaseId == id));
+        Assert.False(await flow.Feed(owner).AnyAsync(x => !x.Seen));
+    }
+
+    [Fact]
+    public async Task GrantMatrixClaimRaceAndActiveRenewal()
+    {
+        await using var a = database.Open();
+        await using var b = database.Open();
+        var flow = await Start(a);
+        var id = await Submit(flow);
+        Assert.False(await flow.Permission("admin", "admin", true));
+        Assert.Null(await flow.Queue("admin", issuer));
+        await flow.Permission("admin", "member", true);
+        Assert.Empty((await flow.Queue("member", issuer))!);
+        Assert.Null(await flow.Review("member", issuer, id, null, ReviewAction.Claim));
+        Assert.Null(await flow.Review(Staff, "wrong", id, null, ReviewAction.Claim));
+        await flow.Permission("admin", "other", true);
+        var pair = await Task.WhenAll(flow.Review(Staff, issuer, id, null, ReviewAction.Claim),
+            Flow(b).Review("other", issuer, id, null, ReviewAction.Claim));
+        var held = Assert.Single(pair, x => x != null)!.Item;
+        string who = held.Reviewer!;
+        var token = held.Claim;
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.NotNull(await flow.Review(who, issuer, id, token, ReviewAction.Renew));
+        clock.Advance(TimeSpan.FromMinutes(14));
+        Assert.Null(await flow.Review(Staff, issuer, id, null, ReviewAction.Claim));
+        Assert.Equal(new byte[] { 1 }, (await flow.Review(who, issuer, id, token, ReviewAction.Read))!.Image);
+        Assert.True(await a.Set<ReviewAudit>().AnyAsync(x => x.CaseId == id && x.Action == "Read page 0" && x.Actor == who));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null(await flow.Review(who, issuer, id, token, ReviewAction.Read));
+        var next = await Claim(flow, id);
+        Assert.NotNull(await flow.Review(Staff, issuer, id, next, ReviewAction.Exit));
+        var final = await Claim(flow, id);
+        await flow.Permission("admin", Staff, false);
+        foreach (var action in new[] { ReviewAction.Read, ReviewAction.Renew, ReviewAction.Approve })
+            Assert.Null(await flow.Review(Staff, issuer, id, final, action, confirmed: true));
+        await flow.Permission("admin", Staff, true);
+        Assert.Null(await flow.Review(Staff, issuer, id, final, ReviewAction.Check));
+    }
+
+    [Fact]
+    public async Task WeekendAgeingRejectionAndResubmission()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var id = await Submit(flow);
+        clock.Advance(TimeSpan.FromHours(48));
+        await flow.CheckWaiting();
+        Assert.Single(await flow.Feed(owner).ToListAsync());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await flow.CheckWaiting();
+        await flow.CheckWaiting();
+        Assert.Equal(1, await flow.Feed(owner).CountAsync(x => !x.Seen));
+        var token = await Claim(flow, id);
+        Assert.Null(await flow.Review(Staff, issuer, id, token, ReviewAction.Reject, "Other", " "));
+        Assert.Null(await flow.Review(Staff, issuer, id, token, ReviewAction.Reject, "bogus"));
+        Assert.NotNull(await flow.Review(Staff, issuer, id, token, ReviewAction.Reject, "Other", "Try again"));
+        var fresh = await Submit(flow);
+        await flow.CheckWaiting();
+        var current = Assert.Single((await flow.Queue(Staff, issuer))!);
+        Assert.True(current.Repeat);
+        Assert.Equal(fresh, current.Id);
+        Assert.Equal(clock.GetUtcNow(), current.Received);
+        Assert.Equal(2, await flow.Feed(owner).CountAsync(x => !x.Seen));
+        Assert.Equal("Try again", (await flow.Cases.SingleAsync(x => x.Id == id)).Note);
+    }
+
+    [Fact]
+    public async Task MoveDuringReviewAndProtectApprovedName()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var identity = await Submit(flow);
+        var first = await Submit(flow, CheckType.Address);
+        var grant = clock.GetUtcNow();
+        Assert.NotNull(await flow.Review(Staff, issuer, first, await Claim(flow, first), ReviewAction.Approve, confirmed: true));
+        Assert.True(await flow.Residence(owner, 2, true, null, grant));
+        Assert.False(await flow.CorrectName(owner, () => throw new InvalidOperationException()));
+        var second = await Submit(flow, CheckType.Address);
+        var stale = await Claim(flow, second);
+        Assert.True(await flow.Residence(owner, 3, true, second, grant));
+        Assert.Null(await flow.Review(Staff, issuer, second, stale, ReviewAction.Approve, confirmed: true));
+        var p = await db.Profiles.SingleAsync(x => x.Id == owner);
+        Assert.True(p.PreviousAddress);
+        Assert.Contains("Verified (previous address)", p.Trust.ToString());
+        Assert.Equal(grant, p.AddressApproved);
+        Assert.Equal(1, p.LocalityId);
+        Assert.Equal(3, p.ResidentialLocalityId);
+        Assert.Equal(identity, Assert.Single((await flow.Queue(Staff, issuer))!).Id);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Null(await flow.Submit(owner, CheckType.Address, 3, [[1]], () => Task.FromResult(true)));
+        var third = await flow.Cases.SingleAsync(x => x.OwnerId == owner && x.Kind == CheckType.Address && x.State == Outcome.Pending);
+        foreach (var id in new[] { third.Id, identity })
+            Assert.NotNull(await flow.Review(Staff, issuer, id, await Claim(flow, id), ReviewAction.Approve, confirmed: true));
+        var updated = await db.Profiles.SingleAsync(x => x.Id == owner);
+        Assert.False(updated.PreviousAddress);
+        Assert.Contains("Identity verified", updated.Trust.ToString());
+        Assert.Contains("Address verified", updated.Trust.ToString());
+        Assert.Equal(clock.GetUtcNow(), updated.AddressApproved);
+        Assert.Equal(updated.AddressApproved, updated.IdentityApproved);
+    }
+
+    [Fact]
+    public async Task AuditFailureRollsBackPurgeAndCompetingDecisionsCommitOnce()
+    {
+        await using var db = database.Open();
+        await using var other = database.Open();
+        var flow = await Start(db);
+        var id = await Submit(flow);
+        var token = await Claim(flow, id);
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER FailAudit ON ReviewAudit AFTER INSERT AS THROW 51001, 'Synthetic failure', 1;");
+        try
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(() => flow.Review(Staff, issuer, id, token, ReviewAction.Read));
+            await Assert.ThrowsAsync<DbUpdateException>(() => flow.Review(Staff, issuer, id, token, ReviewAction.Approve, confirmed: true));
+            Assert.Equal(2, await other.Set<EvidencePage>().CountAsync(x => x.CaseId == id));
+            Assert.Equal(Outcome.Pending, (await other.Set<VerificationCase>().SingleAsync(x => x.Id == id)).State);
+        }
+        finally { await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailAudit"); }
+        var decisions = await Task.WhenAll(flow.Review(Staff, issuer, id, token, ReviewAction.Approve, confirmed: true),
+            Flow(other).Review(Staff, issuer, id, token, ReviewAction.Reject, "Document expired"));
+        Assert.Single(decisions, x => x != null);
+        Assert.False(await db.Set<EvidencePage>().AnyAsync(x => x.CaseId == id));
+        Assert.Equal(1, await flow.Feed(owner).CountAsync(x => !x.Seen));
+    }
+
+    [Fact]
+    public async Task UpgradeDiscoveryProfiles()
+    {
+        await using var db = database.Open("UpgradeM4");
+        await db.Database.MigrateAsync("20261215161232_DiscoverListings");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO Profiles (Id, Issuer, Subject, ProfileName, IsPrivate, IsVerified, LocalityId, LocationPromptDismissed)
+            VALUES ({owner}, {issuer}, 'test', 'Test', 1, 1, 42, 1)
+            """);
+        await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => db.Database.MigrateAsync());
+        await db.Database.ExecuteSqlRawAsync("UPDATE Profiles SET IsVerified=0");
+        await db.Database.MigrateAsync();
+        var p = await db.Profiles.SingleAsync();
+        Assert.Null(p.ResidentialLocalityId);
+        Assert.True(p.LocationPromptDismissed);
+        Assert.Equal(42, p.LocalityId);
+        Assert.Null(p.IdentityApproved);
+        Assert.Null(p.AddressApproved);
+    }
+
+    [Fact]
+    public async Task DisplayedOnly()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var profile = await db.Profiles.SingleAsync(x => x.Id == owner);
+        for (int i = 0; i < 23; i++)
+            db.Add(new ActivityEntry { OwnerId = owner, Event = Notice.Moved, At = clock.GetUtcNow() });
+        await db.SaveChangesAsync();
+        var model = new Pages.ActivityModel(new SharingProfiles(db), flow,
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
+        {
+            PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new(new System.Security.Claims.ClaimsIdentity([
+                        new("iss", issuer), new("sub", profile.Subject), new("member", "true"), new("email_verified", "true")
+                    ], "test"))
+                }
+            }
+        };
+        await model.OnGetAsync(null, default);
+        Assert.Equal(20, model.Entries.Count);
+        Assert.True(model.More);
+        Assert.Equal(23, await flow.Feed(owner).CountAsync(x => !x.Seen));
+        db.Add(new ActivityEntry { OwnerId = owner, Event = Notice.Moved, At = clock.GetUtcNow() });
+        await db.SaveChangesAsync();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(await model.OnPostAsync("invalid", default));
+        await model.OnPostAsync(model.Receipt, default);
+        await model.OnPostAsync(model.Receipt, default);
+        Assert.Equal(4, await flow.Feed(owner).CountAsync(x => !x.Seen));
+        Assert.False((await flow.Feed(owner).AsNoTracking().FirstAsync()).Seen);
+        await model.OnGetAsync(model.Entries.Last().Id, default);
+        Assert.Equal(3, model.Entries.Count);
+    }
+
+    [Fact]
+    public async Task FailedPurgeRollsBackNameAndBothCases()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var id = await Submit(flow);
+        await Submit(flow, CheckType.Address);
+        var token = await Claim(flow, id);
+        Assert.False(await flow.CorrectName(owner, () => Task.FromResult(false)));
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER FailPurge ON EvidencePage AFTER DELETE AS THROW 51002, 'Synthetic failure', 1;");
+        async Task<bool> Change() => await db.Profiles.Where(p => p.Id == owner)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsPrivate, false)) == 1;
+        try
+        {
+            await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => flow.CorrectName(owner, Change));
+        }
+        finally { await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailPurge"); }
+        await using var restarted = database.Open();
+        var retry = Flow(restarted);
+        Assert.True((await restarted.Profiles.SingleAsync(x => x.Id == owner)).IsPrivate);
+        Assert.Equal(2, (await retry.Queue(Staff, issuer))!.Count);
+        Assert.Equal(2, (await retry.Review(Staff, issuer, id, token, ReviewAction.View))!.Count);
+        Assert.True(await retry.CorrectName(owner, () => Task.FromResult(true)));
+        Assert.Null(await retry.Review(Staff, issuer, id, token, ReviewAction.Approve, confirmed: true));
+        Assert.Equal(2, await retry.Feed(owner).CountAsync(x => x.Event == Notice.Withdrawn));
+        Assert.Empty(await retry.Cases.Where(x => x.OwnerId == owner && x.State != Outcome.Withdrawn).ToListAsync());
+    }
+
+    [Fact]
+    public async Task OnlyRenderedPagesSurviveAnUpload()
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(60, 40);
+        bitmap.Erase(SkiaSharp.SKColors.Green);
+        using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var jpg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
+        using var pdf = new MemoryStream();
+        using (var doc = SkiaSharp.SKDocument.CreatePdf(pdf))
+        {
+            doc.BeginPage(100, 100).Clear(SkiaSharp.SKColors.Red);
+            doc.EndPage();
+            doc.Close();
+        }
+        FormFileCollection files = [];
+        foreach (var bytes in new[] { png.ToArray(), jpg.ToArray(), pdf.ToArray() })
+            files.Add(new FormFile(new MemoryStream(bytes), 0, bytes.Length, "files", "test"));
+        var result = await Evidence.Render(files, default);
+        Assert.Equal(3, result.Count);
+        Assert.All(result, bytes => Assert.True(bytes.AsSpan().StartsWith(new byte[] { 255, 216, 255 })));
+    }
+
+    [Fact]
+    public async Task EvidenceLimits()
+    {
+        static IFormFile FileOf(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, "files", "test.png");
+        var bad = FileOf([0, 1]);
+        foreach (FormFileCollection files in new FormFileCollection[] { [], [bad], [bad,bad,bad,bad],
+                     [FileOf(new byte[Evidence.Limit + 1])], [FileOf("%PDF-broken"u8.ToArray())] })
+            await Assert.ThrowsAsync<InvalidDataException>(() => Evidence.Render(files, default));
+    }
+}

@@ -3,8 +3,8 @@
 @{
     var offer = Model.Offer;
     var pickup = Localities.Get(offer.PickupId);
-    var home = Localities.Get(Model.Viewer?.LocalityId);
-    var ownerHome = Localities.Get(offer.Owner.LocalityId);
+    var home = Localities.Get(Model.Viewer?.ResidentialLocalityId);
+    var ownerHome = Localities.Get(offer.Owner.ResidentialLocalityId);
 }
 <article>
     <strong>@offer.Kind · @offer.Status(Model.Today)</strong>
@@ -32,7 +32,7 @@
     @if (Model.Viewer != null)
     {
         <a asp-page="/Profile" asp-route-id="@offer.OwnerId">@offer.Owner.ProfileName</a>
-        <span> · @(offer.Owner.IsVerified ? "Verified" : "Not yet verified") · No vouches yet</span>
+        <span> · @offer.Owner.Trust · No vouches yet</span>
         @if (home != null && ownerHome != null) { <span> · Member distance · @ownerHome.From(home)</span> }
     }
     else { @offer.Owner.ProfileName }

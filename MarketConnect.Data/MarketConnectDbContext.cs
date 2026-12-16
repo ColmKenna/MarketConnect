@@ -19,6 +19,24 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         profiles.Property(p => p.ProfileName).HasMaxLength(100);
         profiles.HasIndex(p => new { p.Issuer, p.Subject }).IsUnique();
 
+        profiles.Ignore(x => x.Trust);
+        var cases = builder.Entity<VerificationCase>();
+        cases.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.OwnerId);
+        cases.HasIndex(x => new { x.OwnerId, x.Kind }).IsUnique().HasFilter("[State] = 0");
+        cases.HasIndex(x => new { x.State, x.Received });
+        cases.Property(x => x.Claim).IsConcurrencyToken();
+        cases.Property(x => x.State).IsConcurrencyToken();
+        var pages = builder.Entity<EvidencePage>();
+        pages.HasKey(x => new { x.CaseId, x.Position });
+        pages.HasOne<VerificationCase>().WithMany().HasForeignKey(x => x.CaseId);
+        builder.Entity<ReviewerGrant>().HasKey(x => x.StaffId);
+        builder.Entity<ReviewerGrant>().Property(x => x.StaffId).UseCollation("Latin1_General_100_BIN2");
+        builder.Entity<ReviewAudit>();
+        var activity = builder.Entity<ActivityEntry>();
+        activity.HasIndex(x => new { x.OwnerId, x.Id });
+        activity.HasIndex(x => new { x.CaseId, x.Event }).IsUnique();
+        activity.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.OwnerId);
+
         var offers = builder.Entity<Listing>();
         offers.Property(x => x.Quantity).HasPrecision(12, 3);
         offers.HasIndex(x => new { x.PickupId, x.Paused, x.SpoilBy });

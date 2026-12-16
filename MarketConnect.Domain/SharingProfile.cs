@@ -8,6 +8,13 @@ public sealed class SharingProfile
     public required string ProfileName { get; init; }
     public bool IsPrivate { get; set; } = true;
     public bool IsVerified { get; set; }
+    public DateTimeOffset? IdentityApproved { get; set; }
+    public DateTimeOffset? AddressApproved { get; set; }
+    public bool PreviousAddress { get; set; }
+    public bool ResidenceLocked { get; set; }
+    public int? ResidentialLocalityId { get; set; }
+    public Trust Trust => new(IdentityApproved, AddressApproved, PreviousAddress);
+    // M3 locality remains the search origin and suggested pickup only.
     public int? LocalityId { get; set; }
     public bool LocationPromptDismissed { get; set; }
 

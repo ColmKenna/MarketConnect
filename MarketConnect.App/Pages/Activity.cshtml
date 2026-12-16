@@ -1,0 +1,34 @@
+@page
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.ActivityModel
+@{ ViewData["Title"] = "Activity"; }
+<h1>Activity</h1>
+@if (Model.Entries.Count == 0) { <p>No verification activity yet.</p> }
+@foreach (var entry in Model.Entries)
+{
+    var label = entry.Event switch {
+        Notice.Moved => "Re-verification required",
+        Notice.Overdue => "Waiting more than 48 hours",
+        _ => entry.Event.ToString()
+    };
+    <article>
+        @if (!entry.Seen) { <strong>New · </strong> }
+        <a asp-page="/Verification" asp-fragment="@(entry.CaseId == null ? "Address" : $"case-{entry.CaseId}")">@entry.Kind · @label</a>
+        <p>@entry.At.ToString("u")</p>
+    </article>
+}
+@if (Model.More) { <a asp-route-before="@Model.Entries.Last().Id">Older activity</a> }
+@if (Model.Entries.Any(x => !x.Seen))
+{
+    <form method="post" id="seen"><input type="hidden" name="receipt" value="@Model.Receipt" /></form>
+    <p role="status" id="updated"></p>
+    <script>
+    window.addEventListener('load', async () => {
+        try {
+            const response = await fetch('/Activity', {method:'POST', body:new FormData(document.getElementById('seen'))});
+            if (!response.ok) throw new Error();
+            document.querySelector('header a[href="/Activity"]').textContent = 'Activity (' + await response.json() + ')';
+        } catch { document.querySelector('#updated').textContent = 'Could not mark entries seen. Reload to retry.'; }
+    });
+    </script>
+}
