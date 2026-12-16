@@ -53,7 +53,7 @@ public sealed record ExchangeActionResult(ExchangeActionOutcome Outcome, IReadOn
     public static ExchangeActionResult Invalid(IReadOnlyList<string> errors) => new(ExchangeActionOutcome.Invalid, errors);
 }
 
-public sealed class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider time)
+public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider time)
 {
     // Lists show the most recent exchanges only. Paging arrives if real volumes need it.
     public const int ListLimit = 100;
