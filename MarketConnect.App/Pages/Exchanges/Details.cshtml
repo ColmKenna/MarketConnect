@@ -221,3 +221,5 @@
         }
     </section>
 }
+<p><a asp-page="/Report" asp-route-kind="conversation" asp-route-id="@exchange.Id"
+      asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this conversation</a></p>

@@ -16,6 +16,7 @@ public sealed partial class ModerationWorkflow(
     public DateTimeOffset Now => time.GetUtcNow();
 
     private const string ListingUnavailable = "This listing is no longer available to report.";
+    private const string ConversationUnavailable = "This conversation could not be found.";
 
     private DateTimeOffset RetainCaseUntil =>Now.AddYears(Math.Max(1, _options.CaseRetentionYears));
 
@@ -133,7 +134,7 @@ public sealed partial class ModerationWorkflow(
         string? detail,
         CancellationToken ct = default)
     {
-        if (subjectKind is not (ReportSubjectKind.Listing or ReportSubjectKind.Profile))
+        if (!Enum.IsDefined(subjectKind))
             return new ReportSubmissionResult(false, "This subject cannot be reported yet.");
 
         if (!Enum.IsDefined(reason))
@@ -169,6 +170,19 @@ public sealed partial class ModerationWorkflow(
                             return new ReportSubmissionResult(false, ListingUnavailable);
 
                         subjectOwnerId = listingOwnerId.Value;
+                    }
+                    else if (subjectKind == ReportSubjectKind.Conversation)
+                    {
+                        // Only a party can report a conversation, and the reported Member is the other party.
+                        // Ended exchanges can still be reported.
+                        var parties = await db.Exchanges.AsNoTracking()
+                            .Where(x => x.Id == subjectId && (x.SeekerId == reporterProfileId || x.SharerId == reporterProfileId))
+                            .Select(x => new { x.SeekerId, x.SharerId })
+                            .SingleOrDefaultAsync(ct);
+                        if (parties == null)
+                            return new ReportSubmissionResult(false, ConversationUnavailable);
+
+                        subjectOwnerId = parties.SeekerId == reporterProfileId ? parties.SharerId : parties.SeekerId;
                     }
                     else
                     {
@@ -309,7 +323,7 @@ public sealed partial class ModerationWorkflow(
                 item.UpdatedAt = Now;
                 Audit(actor, "Claim", item.Id, item.SubjectOwnerId);
 
-                return await BuildCaseDetailAsync(item, ct);
+                return await BuildCaseDetailAsync(item, viewer: null, ct);
             });
         }
         catch (DbUpdateConcurrencyException)
@@ -318,6 +332,8 @@ public sealed partial class ModerationWorkflow(
         }
     }
 
+    // Renders the case for its claimant. For a conversation case this is also the gate on private content: the
+    // messages and terms are included only after this Moderator opened them for this case, and each render is audited.
     public Task<ModerationCaseDetail?> GetCaseDetailAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default) =>
         Atomic<ModerationCaseDetail?>(async () =>
         {
@@ -343,7 +359,7 @@ public sealed partial class ModerationWorkflow(
                 return null;
             }
 
-            return await BuildCaseDetailAsync(item, ct);
+            return await BuildCaseDetailAsync(item, viewer: actor, ct);
         });
 
     public async Task<bool> RenewClaimAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default)
@@ -651,7 +667,7 @@ public sealed partial class ModerationWorkflow(
             return await Atomic(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "IssueWarning", allowResubmission: false, ct);
-                if (item == null || item.SubjectKind != ReportSubjectKind.Profile) return false;
+                if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
 
                 FinaliseMemberCase(item, actor, trimmedReason, ModerationCaseState.UpheldWarned);
                 Audit(actor, "Issued formal warning", item.Id, item.SubjectOwnerId, trimmedReason);
@@ -680,7 +696,7 @@ public sealed partial class ModerationWorkflow(
             return await Atomic(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Escalate", allowResubmission: false, ct);
-                if (item == null || item.SubjectKind != ReportSubjectKind.Profile) return false;
+                if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
 
                 item.State = ModerationCaseState.Escalated;
                 item.EscalationNote = trimmedNote;
@@ -804,7 +820,7 @@ public sealed partial class ModerationWorkflow(
             x.ClaimUntil)).ToList();
     }
 
-    private async Task<ModerationCaseDetail> BuildCaseDetailAsync(ModerationCase item, CancellationToken ct)
+    private async Task<ModerationCaseDetail> BuildCaseDetailAsync(ModerationCase item, string? viewer, CancellationToken ct)
     {
         Dictionary<Guid, string> listingTitles = await LoadListingTitlesAsync([item], ct);
         Dictionary<Guid, string> profileNames = await LoadProfileNamesAsync([item], ct);
@@ -841,17 +857,34 @@ public sealed partial class ModerationWorkflow(
             item.CreatedAt,
             item.ClaimToken!.Value,
             item.ClaimUntil!.Value,
-            reports);
+            reports)
+        {
+            ConversationAccess = item.SubjectKind == ReportSubjectKind.Conversation ? await ConversationAccessAsync(item.Id, ct) : [],
+            Conversation = item.SubjectKind == ReportSubjectKind.Conversation && viewer != null
+                ? await ViewConversationAsync(item, viewer, ct)
+                : null
+        };
     }
 
+    // Keyed by subject: a listing's own title, or for a conversation the title of the exchange's listing.
     private async Task<Dictionary<Guid, string>> LoadListingTitlesAsync(IReadOnlyCollection<ModerationCase> cases, CancellationToken ct)
     {
         Guid[] listingIds = cases.Where(x => x.SubjectKind == ReportSubjectKind.Listing).Select(x => x.SubjectId).Distinct().ToArray();
-        return listingIds.Length == 0
+        Guid[] exchangeIds = cases.Where(x => x.SubjectKind == ReportSubjectKind.Conversation).Select(x => x.SubjectId).Distinct().ToArray();
+        Dictionary<Guid, string> titles = listingIds.Length == 0
             ? []
             : await db.Listings.AsNoTracking()
                 .Where(x => listingIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, x => x.Title, ct);
+        if (exchangeIds.Length > 0)
+        {
+            var conversations = await (from e in db.Exchanges.AsNoTracking()
+                                       join l in db.Listings on e.ListingId equals l.Id
+                                       where exchangeIds.Contains(e.Id)
+                                       select new { e.Id, l.Title }).ToListAsync(ct);
+            foreach (var conversation in conversations) titles[conversation.Id] = conversation.Title;
+        }
+        return titles;
     }
 
     private async Task<Dictionary<Guid, string>> LoadProfileNamesAsync(IReadOnlyCollection<ModerationCase> cases, CancellationToken ct)
@@ -873,9 +906,14 @@ public sealed partial class ModerationWorkflow(
         ModerationCase item,
         IReadOnlyDictionary<Guid, string> listingTitles,
         IReadOnlyDictionary<Guid, string> profileNames) =>
-        item.SubjectKind == ReportSubjectKind.Listing
-            ? listingTitles.GetValueOrDefault(item.SubjectId, "Listing")
-            : profileNames.GetValueOrDefault(item.SubjectId, "Member profile");
+        item.SubjectKind switch
+        {
+            ReportSubjectKind.Listing => listingTitles.GetValueOrDefault(item.SubjectId, "Listing"),
+            ReportSubjectKind.Conversation => listingTitles.TryGetValue(item.SubjectId, out var title)
+                ? $"Conversation about “{title}”"
+                : "Conversation",
+            _ => profileNames.GetValueOrDefault(item.SubjectId, "Member profile")
+        };
 }
 
 public sealed record ReportSubmissionResult(
@@ -920,7 +958,14 @@ public sealed record ModerationCaseDetail(
     DateTimeOffset CreatedAt,
     Guid ClaimToken,
     DateTimeOffset ClaimUntil,
-    IReadOnlyList<ModerationReportDetail> Reports);
+    IReadOnlyList<ModerationReportDetail> Reports)
+{
+    // Who opened or viewed a reported conversation, oldest first. Empty for other kinds of case.
+    public IReadOnlyList<ConversationAccessEntry> ConversationAccess { get; init; } = [];
+
+    // The messages and terms, present only once the viewing Moderator has opened the conversation for this case.
+    public ConversationTranscript? Conversation { get; init; }
+}
 
 public sealed record ModerationHistoryItem(
     Guid CaseId,

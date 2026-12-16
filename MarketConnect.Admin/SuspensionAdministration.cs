@@ -26,7 +26,7 @@ public sealed class SuspensionAdministration(UserManager<ApplicationUser> users,
         var actor = users.GetUserId(user);
         var members = Members(user);
         return db.ModerationCases.AsNoTracking().Where(c => c.State == ModerationCaseState.Escalated &&
-            c.SubjectKind == ReportSubjectKind.Profile && members.Any(m => m.Id == c.SubjectOwnerId) &&
+            (c.SubjectKind == ReportSubjectKind.Profile || c.SubjectKind == ReportSubjectKind.Conversation) && members.Any(m => m.Id == c.SubjectOwnerId) &&
             !c.Reports.Any(r => db.Profiles.Any(p => p.Id == r.ReporterProfileId && p.Issuer == Issuer && p.Subject == actor)));
     }
 

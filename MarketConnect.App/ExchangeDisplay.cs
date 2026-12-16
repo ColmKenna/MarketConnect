@@ -7,7 +7,7 @@ namespace MarketConnect.App;
 // Exchange pages share one wording for states, and name a party whose profile has gone as a former member.
 public static class ExchangeDisplay
 {
-    public const string FormerMember = "Former member";
+    public const string FormerMember = ExchangeRules.FormerMember;
 
     public static string Party(string? profileName) => profileName ?? FormerMember;
 

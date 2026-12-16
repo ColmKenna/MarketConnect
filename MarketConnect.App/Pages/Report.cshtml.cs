@@ -40,7 +40,7 @@ public sealed class ReportModel(
 
         if (Submitted)
         {
-            SubjectKindLabel = subjectKind == ReportSubjectKind.Listing ? "listing" : "Member";
+            SubjectKindLabel = KindLabel(subjectKind);
             return Page();
         }
 
@@ -87,8 +87,25 @@ public sealed class ReportModel(
             if (listing == null) return NotFound();
             if (listing.OwnerId == viewerId) return Forbid();
 
-            SubjectKindLabel = "listing";
+            SubjectKindLabel = KindLabel(subjectKind);
             SubjectLabel = listing.Title;
+            return Page();
+        }
+
+        if (subjectKind == ReportSubjectKind.Conversation)
+        {
+            // Only the two parties can see, and so report, their conversation. Everyone else gets 404.
+            var conversation = await (from e in db.Exchanges.AsNoTracking()
+                                      join l in db.Listings on e.ListingId equals l.Id
+                                      where e.Id == id && (e.SeekerId == viewerId || e.SharerId == viewerId)
+                                      select new { l.Title, Other = e.SeekerId == viewerId ? e.SharerId : e.SeekerId })
+                .SingleOrDefaultAsync(ct);
+            if (conversation == null) return NotFound();
+            string? name = await db.Profiles.AsNoTracking().Where(p => p.Id == conversation.Other)
+                .Select(p => p.ProfileName).SingleOrDefaultAsync(ct);
+
+            SubjectKindLabel = KindLabel(subjectKind);
+            SubjectLabel = $"Your conversation with {ExchangeDisplay.Party(name)} about “{conversation.Title}”";
             return Page();
         }
 
@@ -99,13 +116,26 @@ public sealed class ReportModel(
         if (profile == null) return NotFound();
         if (profile.Id == viewerId) return Forbid();
 
-        SubjectKindLabel = "Member";
+        SubjectKindLabel = KindLabel(subjectKind);
         SubjectLabel = profile.ProfileName;
         return Page();
     }
 
+    private static string KindLabel(ReportSubjectKind kind) => kind switch
+    {
+        ReportSubjectKind.Listing => "listing",
+        ReportSubjectKind.Conversation => "conversation",
+        _ => "Member"
+    };
+
     private static bool TryParseKind(string kind, out ReportSubjectKind subjectKind)
     {
+        if (string.Equals(kind, "conversation", StringComparison.OrdinalIgnoreCase))
+        {
+            subjectKind = ReportSubjectKind.Conversation;
+            return true;
+        }
+
         if (string.Equals(kind, "listing", StringComparison.OrdinalIgnoreCase))
         {
             subjectKind = ReportSubjectKind.Listing;

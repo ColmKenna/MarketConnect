@@ -31,8 +31,10 @@ public sealed partial class ModerationWorkflow
         string actor, string issuer, Guid memberId, Guid caseId, CancellationToken ct)
     {
         var item = await LockCaseAsync(caseId, ct);
-        if (item is not { State: ModerationCaseState.Escalated, SubjectKind: ReportSubjectKind.Profile }
-            || item.SubjectOwnerId != memberId || item.SubjectId != memberId) return null;
+        // A conversation case names the reported Member as its subject owner, and the exchange as its subject.
+        if (item is not { State: ModerationCaseState.Escalated } || item.SubjectOwnerId != memberId ||
+            !(item.SubjectKind == ReportSubjectKind.Conversation ||
+              (item.SubjectKind == ReportSubjectKind.Profile && item.SubjectId == memberId))) return null;
         return IsInvolved(item, await ResolveStaffMemberProfileIdAsync(actor, issuer, ct)) ? null : item;
     }
 

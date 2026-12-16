@@ -66,6 +66,8 @@ public static class ExchangeRules
     public const int EndDetailMaxLength = 300;
     // A handover date may be set up to this many days ahead, on the Irish calendar.
     public const int HandoverLatestDays = 90;
+    // Shown for a party whose profile was erased, on the exchange page and to Moderators.
+    public const string FormerMember = "Former member";
 
     // An active exchange holds its listing. The filtered unique index on Exchanges.ListingId must use the same states.
     public static IReadOnlyCollection<ExchangeState> ActiveStates { get; } =

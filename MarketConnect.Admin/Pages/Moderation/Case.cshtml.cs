@@ -16,6 +16,8 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
 
     public ModerationCaseDetail? Detail { get; private set; }
     public string? Error { get; private set; }
+    // Staff user names for the Moderators in the conversation access list, keyed by staff id.
+    public IReadOnlyDictionary<string, string> StaffNames { get; private set; } = new Dictionary<string, string>();
 
     private string? _draftHandler;
     private string? _draft;
@@ -26,7 +28,18 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (token == null) return ConflictResult();
 
         Detail = await workflow.GetCaseDetailAsync(Actor, Issuer, id, token.Value, ct);
-        return Detail == null ? ConflictResult() : Page();
+        if (Detail == null) return ConflictResult();
+        await LoadStaffNamesAsync();
+        return Page();
+    }
+
+    // Only the claimant can open a reported conversation. The open is audited, and so is every page that shows it.
+    public async Task<IActionResult> OnPostOpenConversationAsync(Guid id, Guid token, CancellationToken ct)
+    {
+        if (!await workflow.OpenConversationAsync(Actor, Issuer, id, token, ct))
+            return ConflictResult();
+
+        return RedirectToPage(null, null, new { id, token }, "conversation");
     }
 
     public async Task<IActionResult> OnPostClaimAsync(Guid id, CancellationToken ct)
@@ -148,8 +161,17 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
     {
         Detail = await workflow.GetCaseDetailAsync(Actor, Issuer, id, token, ct);
         if (Detail == null) return ConflictResult();
+        await LoadStaffNamesAsync();
         Error = message;
         return Page();
+    }
+
+    private async Task LoadStaffNamesAsync()
+    {
+        var names = new Dictionary<string, string>();
+        foreach (var actor in Detail!.ConversationAccess.Select(a => a.Actor).Distinct())
+            names[actor] = (await users.FindByIdAsync(actor))?.UserName ?? actor;
+        StaffNames = names;
     }
 
     private static ContentResult ConflictResult() => new()
