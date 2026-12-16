@@ -69,6 +69,10 @@ public sealed class RequestSite : IAsyncLifetime
 
     public IServiceProvider Services => factory!.Services;
 
+    public WebApplicationFactory<Program> WithInterceptor(IInterceptor interceptor) =>
+        factory!.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<MarketConnectDbContext>(options => options.AddInterceptors(interceptor))));
+
     public HttpClient Client(string? subject)
     {
         var client = factory!.CreateClient(new WebApplicationFactoryClientOptions

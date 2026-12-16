@@ -7,7 +7,7 @@
     var ownerHome = Localities.Get(offer.Owner.ResidentialLocalityId);
 }
 <article>
-    <strong>@offer.Kind · @offer.Status(Model.Today)</strong>
+    <strong>@offer.Kind · @(Model.Held && !offer.Paused ? "Held for an exchange" : offer.Status(Model.Today))</strong>
     <h2>
         @if (Model.Detail || Model.Preview || offer.Paused) { @offer.Title }
         else

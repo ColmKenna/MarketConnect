@@ -207,6 +207,14 @@ public sealed partial class ExchangePageTests(RequestSite site)
         var edit = $"/Listings/Edit/{s.Ladder.Id}";
         var mine = await client.GetStringAsync("/Listings/Mine");
         Assert.DoesNotContain(edit, mine);
+        Assert.DoesNotContain("Item · Available", WebUtility.HtmlDecode(mine));
+        using var viewer = site.Client(s.Niamh.Subject);
+        foreach (var url in new[] { $"/profiles/{s.Dara.Id}", $"/Listings/Details/{s.Ladder.Id}" })
+        {
+            var html = await PageAsync(viewer, url);
+            Assert.Contains("Item · Held for an exchange", html);
+            Assert.DoesNotContain("Item · Available", html);
+        }
         Assert.Contains("Mark unavailable", mine);
         using var get = await client.GetAsync(edit);
         Assert.Equal(HttpStatusCode.Redirect, get.StatusCode);

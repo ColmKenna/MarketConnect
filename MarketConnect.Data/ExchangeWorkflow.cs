@@ -129,12 +129,13 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             else if (input.HandoverOn is { } start && returnBy < start)
                 errors.Add("The return-by date must be on or after the handover date.");
         }
-        else if (listedQuantity is { } listed)
-        {
-            if (input.Quantity is not { } quantity || quantity <= 0 || quantity > listed)
-                errors.Add($"Enter a quantity more than 0 and no more than {listed:0.###} {unit}".TrimEnd() + ".");
-        }
+        else if (listedQuantity is { } listed && (input.Quantity is null or <= 0 || input.Quantity > listed))
+            errors.Add($"Enter a quantity more than 0 and no more than {listed:0.###} {unit}".TrimEnd() + ".");
         else if (input.Quantity <= 0) errors.Add("Enter a quantity more than 0, or leave it blank.");
+        else if (input.Quantity is { } quantity && !ExchangeRules.ValidQuantity(quantity, unit))
+            errors.Add(quantity > ExchangeRules.MaxQuantity ? "Enter a quantity no greater than 999,999,999.999."
+                : ExchangeRules.WholeUnits(unit) ? "Use a whole number for individual items and bunches."
+                : "Use up to three decimal places for the quantity.");
 
         if ((input.InReturn?.Trim().Length ?? 0) > ExchangeRules.InReturnMaxLength)
             errors.Add($"Keep what you offer in return to {ExchangeRules.InReturnMaxLength} characters or fewer.");
@@ -263,23 +264,33 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         _ => "Other"
     };
 
+    private IQueryable<ActivityEntry> UnseenMessages(Guid memberId, Guid exchangeId) =>
+        db.Set<ActivityEntry>().Where(a => a.OwnerId == memberId && !a.Seen &&
+            a.Target == ActivityTarget.Exchange && a.TargetId == exchangeId &&
+            a.Summary != null && a.Summary.StartsWith(MessageAlertPrefix));
+
+    public Task<long?> UnseenMessageIdAsync(Guid memberId, Guid exchangeId, CancellationToken ct) =>
+        UnseenMessages(memberId, exchangeId).Select(a => (long?)a.Id).SingleOrDefaultAsync(ct);
+
+    public Task MarkMessageSeenAsync(Guid memberId, Guid exchangeId, long alertId, CancellationToken ct) =>
+        UnseenMessages(memberId, exchangeId).Where(a => a.Id == alertId)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.Seen, true), ct);
+
     // Messages don't check or change the exchange version, so chatting never makes an open proposal form stale.
     // The exchange row is still locked, so two messages can't both add a message alert.
     public async Task<ExchangeActionResult> SendMessageAsync(Guid memberId, Guid exchangeId, string? body,
         CancellationToken ct = default)
     {
-        if (ValidateMessage(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
         return await Atomic(async () =>
         {
             if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
+            if (ValidateMessage(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
             db.ExchangeMessages.Add(new ExchangeMessage
                 { ExchangeId = exchangeId, AuthorId = memberId, Body = body!.Trim(), SentAt = Now });
             // One unseen message alert per recipient and exchange: a newer message replaces it, so it moves to the top.
-            var unseen = await db.Set<ActivityEntry>().Where(a => a.OwnerId == acting.CounterpartyId && !a.Seen &&
-                a.Target == ActivityTarget.Exchange && a.TargetId == exchangeId &&
-                a.Summary != null && a.Summary.StartsWith(MessageAlertPrefix)).ToListAsync(ct);
+            var unseen = await UnseenMessages(acting.CounterpartyId, exchangeId).ToListAsync(ct);
             db.RemoveRange(unseen);
             db.Add(Alert(acting.CounterpartyId, exchangeId, MessageAlertPrefix + acting.ActorName, seen: false));
             return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
@@ -415,13 +426,16 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         var parties = await db.Profiles.AsNoTracking()
             .Where(p => p.Id == exchange.SeekerId || p.Id == exchange.SharerId)
             .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
-        var title = await db.Listings.Where(l => l.Id == exchange.ListingId).Select(l => l.Title).SingleAsync(ct);
+        var listing = await db.Listings.Where(l => l.Id == exchange.ListingId)
+            .Select(l => new { l.Title, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
+            .SingleAsync(ct);
         ExchangeActionOutcome? refusal =
             !ExchangeRules.ActiveStates.Contains(exchange.State) ? ExchangeActionOutcome.Ended
-            : parties.Count != 2 || parties.Any(p => p.Suspended) ? ExchangeActionOutcome.NoLongerActive
+            : listing.Removed || parties.Count != 2 || parties.Any(p => p.Suspended) ? ExchangeActionOutcome.NoLongerActive
             : null;
         var counterparty = exchange.SeekerId == memberId ? exchange.SharerId : exchange.SeekerId;
-        return new Acting(exchange, counterparty, parties.Single(p => p.Id == memberId).ProfileName, title, refusal);
+        var actor = parties.SingleOrDefault(p => p.Id == memberId)?.ProfileName ?? ExchangeRules.FormerMember;
+        return new Acting(exchange, counterparty, actor, listing.Title, refusal);
     }
 
     private Task<T> Atomic<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>

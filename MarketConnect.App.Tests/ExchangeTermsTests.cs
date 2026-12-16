@@ -55,6 +55,49 @@ public sealed class ExchangeTermsTests(RequestSite site)
 
     private ExchangeWorkflow Exchanges(MarketConnectDbContext db) => new(db, clock);
 
+    [Theory]
+    [InlineData("kg", "0.0001")]
+    [InlineData("litres", "1.2345")]
+    [InlineData("bunches", "1.5")]
+    [InlineData("individual items", "1.5")]
+    [InlineData("kg", "1000000000")]
+    public void RejectsUnrepresentableProduceQuantities(string unit, string value)
+    {
+        var amount = decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+        var terms = new TermsInput(Dec20, null, amount, null);
+        Assert.Single(ExchangeWorkflow.ValidateTerms(terms, OfferKind.Produce, null, unit, Today, null));
+        Assert.Single(ExchangeWorkflow.ValidateTerms(terms, OfferKind.Produce, 5, unit, Today, null));
+        Assert.Empty(ExchangeWorkflow.ValidateTerms(terms with { Quantity = 1 }, OfferKind.Produce, 5, unit, Today, null));
+    }
+
+    [Theory]
+    [InlineData(ListingModerationStatus.ModerationRemoved)]
+    [InlineData(ListingModerationStatus.SoftRemoved)]
+    [InlineData(ListingModerationStatus.None)]
+    public async Task UnavailableListingBlocksAllActionsBeforeSweep(ListingModerationStatus status)
+    {
+        await using var db = database.Open();
+        var s = await OpenExchangeAsync(db);
+        var id = s.ExchangeId;
+        var flow = Exchanges(db);
+        await ProposeAsync(db, s.Niamh, id, Eggs);
+        var proposal = Assert.Single(await ProposalsAsync(db, id));
+        var exchange = await ExchangeAsync(db, id);
+        await db.Listings.Where(l => l.Id == exchange.ListingId).ExecuteUpdateAsync(set => set
+            .SetProperty(l => l.ModerationStatus, status)
+            .SetProperty(l => l.SuspensionHidden, status == ListingModerationStatus.None));
+
+        const ExchangeActionOutcome refused = ExchangeActionOutcome.NoLongerActive;
+        Assert.Equal(refused, (await flow.SendMessageAsync(s.Dara.Id, id, "Hello")).Outcome);
+        Assert.Equal(refused, (await flow.ProposeAsync(s.Dara.Id, id, exchange.Version, Eggs)).Outcome);
+        Assert.Equal(refused, (await flow.RespondAsync(s.Dara.Id, proposal.Id, true)).Outcome);
+        Assert.Equal(refused, (await flow.WithdrawAsync(s.Niamh.Id, proposal.Id)).Outcome);
+        Assert.Equal(refused, (await flow.EndAsync(s.Niamh.Id, id, exchange.Version, null, null)).Outcome);
+        Assert.Equal(ExchangeActionOutcome.NotFound, (await flow.SendMessageAsync(s.Eoin.Id, id, "")).Outcome);
+        await flow.SweepAsync();
+        Assert.Equal(ExchangeActionOutcome.Ended, (await flow.SendMessageAsync(s.Dara.Id, id, "")).Outcome);
+    }
+
     private static Task<Exchange> ExchangeAsync(MarketConnectDbContext db, Guid id) =>
         db.Exchanges.AsNoTracking().SingleAsync(e => e.Id == id);
 

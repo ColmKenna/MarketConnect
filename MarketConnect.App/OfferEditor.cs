@@ -23,8 +23,7 @@ public sealed class OfferEditor
         if (kind == OfferKind.Item && PhotoIds.Length == 0) yield return "Add at least one item photograph.";
         if (kind != OfferKind.Produce) yield break;
         if (!Units.Contains(Unit)) yield return "Select a quantity unit.";
-        if (Quantity is not (> 0 and <= 999999999.999m) || decimal.Round(Quantity.Value, 3) != Quantity
-            || (Unit is "individual items" or "bunches" && Quantity % 1 != 0))
+        if (Quantity is not { } quantity || !ExchangeRules.ValidQuantity(quantity, Unit))
             yield return "Enter a positive quantity with up to three decimals. Use whole items and bunches.";
         if (SpoilBy == null || SpoilBy < today) yield return "Choose today or a later spoil-by date.";
     }

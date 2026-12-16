@@ -6,7 +6,10 @@ using Microsoft.EntityFrameworkCore;
 namespace MarketConnect.App;
 
 public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
-    SharingProfile? Viewer, bool Detail = false, bool Preview = false);
+    SharingProfile? Viewer, bool Detail = false, bool Preview = false)
+{
+    public bool Held { get; init; }
+}
 
 // The public trust signals one Member sees about another. Signed-out viewers see the profile name only.
 // ExplainMissingDistance says "Distance unavailable" instead of leaving distance out when a residence is missing.
@@ -27,6 +30,10 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 
     public Task<List<Listing>> ProfileOffersAsync(Guid id, CancellationToken ct) =>
         Summaries(Current.Where(x => x.OwnerId == id).OrderBy(x => x.Paused).ThenBy(x => x.Title)).ToListAsync(ct);
+
+    public Task<HashSet<Guid>> HeldIdsAsync(Guid ownerId, CancellationToken ct) =>
+        db.Exchanges.Where(ExchangeRules.IsActive).Where(e => e.SharerId == ownerId)
+            .Select(e => e.ListingId).ToHashSetAsync(ct);
 
     // Keep image bytes and private account data out of list queries.
     public static IQueryable<Listing> Summaries(IQueryable<Listing> query) =>

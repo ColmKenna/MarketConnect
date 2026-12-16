@@ -63,6 +63,12 @@ public sealed class ExchangeMessage
 // Product rules agreed for M7. They don't vary by environment, so they aren't options.
 public static class ExchangeRules
 {
+    public const decimal MaxQuantity = 999_999_999.999m;
+    public static bool WholeUnits(string? unit) => unit is "individual items" or "bunches";
+    public static bool ValidQuantity(decimal quantity, string? unit) =>
+        quantity is > 0 and <= MaxQuantity && decimal.Round(quantity, 3) == quantity &&
+        (!WholeUnits(unit) || quantity % 1 == 0);
+
     public const int MessageMaxLength = 2000;
     public const int InReturnMaxLength = 200;
     public const int EndDetailMaxLength = 300;

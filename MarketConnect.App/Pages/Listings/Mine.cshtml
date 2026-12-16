@@ -9,9 +9,10 @@
 @if (Model.Offers.Count == 0) { <p>Your offers will appear here.</p> }
 @foreach (var offer in Model.Offers)
 {
+    var status = offer.Status(Model.Today);
     <article>
         <h2>@offer.Title</h2>
-        <p>@offer.Kind · @offer.Status(Model.Today) · @MarketConnect.App.Localities.Get(offer.PickupId)?.Name</p>
+        <p>@offer.Kind · @(Model.HeldIds.Contains(offer.Id) && status == "Available" ? "Held" : status) · @MarketConnect.App.Localities.Get(offer.PickupId)?.Name</p>
         @if (Model.HeldIds.Contains(offer.Id))
         {
             <p><strong>Held for an exchange</strong> · <a asp-page="/Exchanges/Index">Exchanges</a></p>

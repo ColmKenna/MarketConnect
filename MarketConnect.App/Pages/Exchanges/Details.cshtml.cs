@@ -47,7 +47,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     {
         if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
         // Anyone other than the two parties sees the same 404 as an exchange that doesn't exist.
-        if (!await LoadAsync(member.Id, id, ct)) return NotFound();
+        if (!await LoadAsync(member.Id, id, ct, markRead: true)) return NotFound();
         Version = Exchange!.Version;
         if (ProposeOpen) Prefill();
         ConfirmEnd &= CanAct;
@@ -74,16 +74,18 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     private async Task<IActionResult> ActAsync(Guid id, ExchangeAction action,
         Func<Guid, Task<ExchangeActionResult>> act, CancellationToken ct)
     {
-        if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
+        SharingProfile? member = null;
         ExchangeActionResult result;
         try
         {
+            member = await profiles.EnsureAsync(User, ct);
+            if (member == null) return Forbid();
             result = await act(member.Id);
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {
             logger.LogError(ex, "Could not save an exchange action {Action}", action);
-            try { await LoadAsync(member.Id, id, ct); }
+            try { if (member != null) await LoadAsync(member.Id, id, ct); }
             catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
             FailedAction = action;
             SaveFailed = true;
@@ -135,12 +137,22 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         InReturn = from?.InReturn;
     }
 
-    private async Task<bool> LoadAsync(Guid memberId, Guid id, CancellationToken ct)
+    private async Task<bool> LoadAsync(Guid memberId, Guid id, CancellationToken ct, bool markRead = false)
     {
         if (await exchanges.LoadForPartyAsync(memberId, id, ct) is not { } exchange) return false;
         Exchange = exchange;
         MemberId = memberId;
+        // A message arriving after the history query replaces the alert. Leave its new ID unseen.
+        var alert = markRead ? await exchanges.UnseenMessageIdAsync(memberId, id, ct) : null;
         var history = await exchanges.HistoryAsync(id, ct);
+        if (alert != null)
+        {
+            try { await exchanges.MarkMessageSeenAsync(memberId, id, alert.Value, ct); }
+            catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
+            {
+                logger.LogWarning(ex, "Could not mark messages seen for exchange {ExchangeId}", id);
+            }
+        }
         Agreed = history.Proposals.SingleOrDefault(p => p.Id == exchange.AgreedProposalId);
         Pending = history.Proposals.SingleOrDefault(p => p.State == ProposalState.Pending);
         Conversation = Lines(exchange, history);

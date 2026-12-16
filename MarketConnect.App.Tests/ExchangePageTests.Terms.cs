@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using MarketConnect.Data;
@@ -163,6 +164,8 @@ public sealed partial class ExchangePageTests
         Assert.Contains($"name=\"HandoverOn\" value=\"{Iso(produce.From)}\"", produceForm);
         Assert.DoesNotContain("name=\"ReturnBy\"", produceForm);
         Assert.Contains("Quantity (kg)", produceForm);
+        Assert.Contains("step=\"0.001\"", produceForm);
+        Assert.Contains("min=\"0.001\"", produceForm);
         Assert.Contains("max=\"5\"", produceForm);
     }
 
@@ -373,6 +376,111 @@ public sealed partial class ExchangePageTests
         // A tab opened before the exchange ended gets a clear answer.
         var posted = await PostFormAsync(dara, $"{path}?handler=Respond", open, ("ProposalId", proposal.Id.ToString()), ("accept", "true"));
         Assert.Contains("This exchange has ended.", await PageAsync(dara, posted.Headers.Location!.OriginalString));
+    }
+
+    [Fact]
+    public async Task OpeningExchangeMarksOnlyCurrentViewersMessageAlertSeen()
+    {
+        var n = await NegotiationAsync();
+        await using var db = site.Database.Open();
+        var flow = Exchanges(db);
+        await flow.SendMessageAsync(n.Niamh.Id, n.ExchangeId, "First");
+        var old = await flow.UnseenMessageIdAsync(n.Dara.Id, n.ExchangeId, default);
+        await flow.SendMessageAsync(n.Niamh.Id, n.ExchangeId, "Second");
+        await flow.MarkMessageSeenAsync(n.Dara.Id, n.ExchangeId, old!.Value, default);
+        Assert.NotNull(await flow.UnseenMessageIdAsync(n.Dara.Id, n.ExchangeId, default));
+        await flow.SendMessageAsync(n.Dara.Id, n.ExchangeId, "Reply");
+        await ProposeAsync(n, n.Niamh, new TermsInput(n.From, n.Until, null, null));
+        using var client = site.Client(n.Dara.Subject);
+        await client.GetStringAsync($"/Exchanges/Details/{n.ExchangeId}");
+        Assert.Null(await flow.UnseenMessageIdAsync(n.Dara.Id, n.ExchangeId, default));
+        Assert.NotNull(await flow.UnseenMessageIdAsync(n.Niamh.Id, n.ExchangeId, default));
+        Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == n.Dara.Id &&
+            a.TargetId == n.ExchangeId && !a.Seen && a.Summary!.Contains("proposed terms")));
+    }
+
+    private sealed class ExchangeOutage : DbCommandInterceptor
+    {
+        public bool Offline { get; set; }
+        public bool FailSeenUpdate { get; init; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (FailSeenUpdate && command.CommandText.Contains("[Seen]", StringComparison.Ordinal))
+                throw new DbUpdateException("Alert update failed");
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Offline && command.CommandText.Contains("Exchanges", StringComparison.Ordinal))
+                throw new DbUpdateException("Exchange storage unavailable");
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task FailedAlertUpdateDoesNotBlockReadingMessages()
+    {
+        var n = await NegotiationAsync();
+        await using var db = site.Database.Open();
+        var flow = Exchanges(db);
+        await flow.SendMessageAsync(n.Niamh.Id, n.ExchangeId, "Still readable");
+        await using var host = site.WithInterceptor(new ExchangeOutage { FailSeenUpdate = true });
+        using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, n.Dara.Subject);
+        Assert.Contains("Still readable", await client.GetStringAsync($"/Exchanges/Details/{n.ExchangeId}"));
+        Assert.NotNull(await flow.UnseenMessageIdAsync(n.Dara.Id, n.ExchangeId, default));
+    }
+
+    [Theory, Trait("AC", "AC-13")]
+    [InlineData("Message", "")]
+    [InlineData("Propose", "")]
+    [InlineData("Propose", "", OfferKind.Produce)]
+    [InlineData("Respond", "true")]
+    [InlineData("Respond", "false")]
+    [InlineData("Withdraw", "")]
+    [InlineData("End", "")]
+    public async Task OutagePreservesRetryFormWhenReloadAlsoFails(string handler, string accept, OfferKind kind = OfferKind.Item)
+    {
+        var n = await NegotiationAsync(kind);
+        var proposal = await ProposeAsync(n, n.Niamh, new TermsInput(n.From, n.Until, 2, null));
+        var outage = new ExchangeOutage();
+        await using var host = site.WithInterceptor(outage);
+        using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, handler == "Respond" ? n.Dara.Subject : n.Niamh.Subject);
+        var path = $"/Exchanges/Details/{n.ExchangeId}";
+        var page = await client.GetStringAsync(path);
+        await using var db = site.Database.Open();
+        var version = (await db.Exchanges.SingleAsync(e => e.Id == n.ExchangeId)).Version.ToString();
+        outage.Offline = true;
+        using var response = await PostFormAsync(client, $"{path}?handler={handler}", page,
+            ("Body", "Keep this message"), ("Version", version), ("HandoverOn", Iso(n.From)),
+            ("ReturnBy", kind == OfferKind.Item ? Iso(n.Until) : ""), ("Quantity", kind == OfferKind.Produce ? "2.5" : ""),
+            ("InReturn", "a dozen eggs"), ("ProposalId", proposal.Id.ToString()),
+            ("accept", accept), ("EndReason", "PlansChanged"), ("EndDetail", "Changed my plans"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+        var form = Between(html, $"action=\"{path}?handler={handler}\"", "</form>");
+        Assert.Contains("Try again", form);
+        Assert.Contains("__RequestVerificationToken", form);
+        if (handler == "Message") Assert.Contains("Keep this message", form);
+        if (handler is "Propose" or "End") Assert.Contains(version, form);
+        if (handler == "Propose")
+        {
+            Assert.Contains(Iso(n.From), form);
+            Assert.Contains(kind == OfferKind.Item ? Iso(n.Until) : "value=\"2.5\"", form);
+            Assert.Contains("a dozen eggs", form);
+        }
+        if (handler == "End")
+        {
+            Assert.Contains("Changed my plans", form);
+            Assert.Contains("value=\"PlansChanged\" checked", form);
+        }
+        if (handler is "Respond" or "Withdraw") Assert.Contains(proposal.Id.ToString(), form);
+        if (handler == "Respond") Assert.Contains($"name=\"accept\" value=\"{accept}\"", form);
     }
 
     private sealed class FailExchangeContentSaves : SaveChangesInterceptor

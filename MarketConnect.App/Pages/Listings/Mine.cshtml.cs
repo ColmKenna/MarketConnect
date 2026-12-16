@@ -32,10 +32,7 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
             .GroupBy(r => r.ListingId)
             .Select(g => new { ListingId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ListingId, x => x.Count, ct);
-        HeldIds = (await db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
-            .Where(e => e.SharerId == owner.Id)
-            .Select(e => e.ListingId)
-            .ToListAsync(ct)).ToHashSet();
+        HeldIds = await discovery.HeldIdsAsync(owner.Id, ct);
         return Page();
     }
 
