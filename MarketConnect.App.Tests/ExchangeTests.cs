@@ -252,6 +252,34 @@ public sealed class ExchangeTests(RequestSite site)
         Assert.NotNull(nudged.NudgedAt);
     }
 
+    [Fact]
+    public async Task AcceptanceInvalidatesPendingEditAndPreservesUnitAfterRelease()
+    {
+        await using var db = database.Open();
+        var s = await SeedAsync(db);
+        await db.Listings.Where(l => l.Id == s.Ladder.Id).ExecuteUpdateAsync(set => set
+            .SetProperty(l => l.Kind, OfferKind.Produce).SetProperty(l => l.Unit, "kg")
+            .SetProperty(l => l.Quantity, 5m).SetProperty(l => l.SpoilBy, Today.AddDays(7)));
+        var request = await OpenRequestAsync(db, s, s.Niamh);
+        await using var editor = database.Open();
+        var stale = await editor.Listings.SingleAsync(l => l.Id == s.Ladder.Id);
+        var id = (await Requests(db).AcceptAsync(s.Dara.Id, request.Id, request.Version)).ExchangeId!.Value;
+        stale.Unit = "litres";
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => editor.SaveChangesAsync());
+
+        var workflow = new ExchangeWorkflow(db, clock);
+        var exchange = await workflow.LoadForPartyAsync(s.Dara.Id, id);
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.ProposeAsync(s.Dara.Id, id, exchange!.Version,
+            new TermsInput(Today, null, 3m, null))).Outcome);
+        var proposal = Assert.Single((await workflow.HistoryAsync(id)).Proposals);
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.RespondAsync(s.Niamh.Id, proposal.Id, true)).Outcome);
+        var agreed = await workflow.LoadForPartyAsync(s.Dara.Id, id);
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.EndAsync(s.Dara.Id, id, agreed!.Version,
+            ExchangeEndReason.PlansChanged, null)).Outcome);
+        await db.Listings.Where(l => l.Id == s.Ladder.Id).ExecuteUpdateAsync(set => set.SetProperty(l => l.Unit, "litres"));
+        Assert.Equal("kg", (await workflow.LoadForPartyAsync(s.Niamh.Id, id))!.ListingUnit);
+    }
+
     [Fact, Trait("AC", "AC-10")]
     public async Task HoldReportsAgreedReturnDateOnlyWhileActive()
     {

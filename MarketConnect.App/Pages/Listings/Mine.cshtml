@@ -37,7 +37,7 @@
             {
                 <p>Resubmitted — awaiting Moderator review</p>
             }
-            else if (!offer.Expired(Model.Today))
+            else if (!offer.Expired(Model.Today) && !Model.HeldIds.Contains(offer.Id))
             {
                 <a asp-page="Edit" asp-route-id="@offer.Id">Edit and resubmit</a>
             }
@@ -52,7 +52,10 @@
             <form method="post">
                 <input type="hidden" name="id" value="@offer.Id" />
                 <input type="hidden" name="version" value="@offer.Version" />
-                <a asp-page="Edit" asp-route-id="@offer.Id">Edit</a>
+                @if (!Model.HeldIds.Contains(offer.Id))
+                {
+                    <a asp-page="Edit" asp-route-id="@offer.Id">Edit</a>
+                }
                 <button>@(offer.Paused ? "Make available" : "Mark unavailable")</button>
             </form>
         }

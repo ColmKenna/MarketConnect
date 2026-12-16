@@ -197,6 +197,37 @@ public sealed partial class ExchangePageTests(RequestSite site)
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeldListingBlocksEditsUntilReleased(bool agreed)
+    {
+        var s = await SeedHeldAsync(agreedReturnBy: agreed ? ListingVisibility.Today(Clock).AddDays(7) : null);
+        using var client = site.Client(s.Dara.Subject);
+        var edit = $"/Listings/Edit/{s.Ladder.Id}";
+        var mine = await client.GetStringAsync("/Listings/Mine");
+        Assert.DoesNotContain(edit, mine);
+        Assert.Contains("Mark unavailable", mine);
+        using var get = await client.GetAsync(edit);
+        Assert.Equal(HttpStatusCode.Redirect, get.StatusCode);
+        using var post = await client.PostAsync(edit, new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", AntiforgeryToken().Match(mine).Groups[1].Value),
+            new("PublicationId", s.Ladder.Id.ToString()), new("Version", s.Ladder.Version.ToString()),
+            new("Kind", "Item"), new("Input.Title", "Changed")
+        ]));
+        Assert.Equal("/Listings/Mine", post.Headers.Location?.OriginalString);
+        Assert.Contains("You can edit this listing when the exchange ends.", await client.GetStringAsync("/Listings/Mine"));
+        await using var db = site.Database.Open();
+        Assert.Equal(s.Ladder.Title, (await db.Listings.SingleAsync(l => l.Id == s.Ladder.Id)).Title);
+        var result = await new ExchangeWorkflow(db, Clock).EndAsync(s.Dara.Id, s.Exchange.Id, s.Exchange.Version,
+            ExchangeEndReason.PlansChanged, null);
+        Assert.Equal(ExchangeActionOutcome.Done, result.Outcome);
+        Assert.Contains(edit, await client.GetStringAsync("/Listings/Mine"));
+        using var released = await client.GetAsync(edit);
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+    }
+
     [Fact, Trait("AC", "AC-1")]
     public async Task SharerAcceptsThroughConfirmStepAndLandsOnExchange()
     {

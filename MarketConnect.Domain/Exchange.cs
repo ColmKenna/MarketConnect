@@ -18,6 +18,8 @@ public sealed class Exchange
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid RequestId { get; set; }
     public Guid ListingId { get; set; }
+    // Keep historical quantities in the original unit after the listing becomes editable again.
+    public string? ListingUnit { get; set; }
     public Guid SeekerId { get; set; }
     public Guid SharerId { get; set; }
     public ExchangeState State { get; set; }

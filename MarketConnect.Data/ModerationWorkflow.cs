@@ -200,6 +200,7 @@ public sealed partial class ModerationWorkflow(
                     ModerationCase? existing = await db.ModerationCases.SingleOrDefaultAsync(x =>
                         x.SubjectKind == subjectKind &&
                         x.SubjectId == subjectId &&
+                        x.SubjectOwnerId == subjectOwnerId &&
                         (x.State == ModerationCaseState.Open ||
                          x.State == ModerationCaseState.Escalated ||
                          x.State == ModerationCaseState.PendingResubmissionReview), ct);

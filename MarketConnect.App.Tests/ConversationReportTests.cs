@@ -115,11 +115,13 @@ public sealed class ConversationReportTests(RequestSite site)
         var afterEnd = await ReportAsync(db, p.Niamh, ended);
 
         Assert.Equal(first, again);
-        Assert.Equal(first, counter);
-        Assert.Equal(3, new HashSet<Guid> { first, other, afterEnd }.Count);
+        Assert.NotEqual(first, counter);
+        Assert.Equal(4, new HashSet<Guid> { first, counter, other, afterEnd }.Count);
         var cases = await db.ModerationCases.AsNoTracking().Include(c => c.Reports)
-            .Where(c => c.Id == first || c.Id == other || c.Id == afterEnd).ToDictionaryAsync(c => c.Id);
-        Assert.Equal((ReportSubjectKind.Conversation, p.ExchangeId, p.Dara.Id, 3),
+            .Where(c => c.Id == first || c.Id == counter || c.Id == other || c.Id == afterEnd).ToDictionaryAsync(c => c.Id);
+        Assert.Equal(p.Niamh.Id, cases[counter].SubjectOwnerId);
+        Assert.Equal(p.Dara.Id, Assert.Single(cases[counter].Reports).ReporterProfileId);
+        Assert.Equal((ReportSubjectKind.Conversation, p.ExchangeId, p.Dara.Id, 2),
             (cases[first].SubjectKind, cases[first].SubjectId, cases[first].SubjectOwnerId, cases[first].Reports.Count));
         Assert.Equal((drill, p.Dara.Id), (cases[other].SubjectId, cases[other].SubjectOwnerId));
         // Niamh lent the rake, so the reported Member is again the other party.
@@ -127,6 +129,13 @@ public sealed class ConversationReportTests(RequestSite site)
 
         var queued = Assert.Single(await Moderation(db).GetQueueAsync(aoife, issuer) ?? [], q => q.CaseId == first);
         Assert.Equal(("Conversation about “Ladder”", "Dara"), (queued.SubjectTitle, queued.SubjectOwnerName));
+
+        Assert.True(await Moderation(db).IssueWarningAsync(aoife, issuer, first,
+            await ClaimAsync(db, aoife, first), "Harassment"));
+        Assert.Equal(p.Dara.Id, (await db.ModerationWarnings.SingleAsync(w => w.CaseId == first)).MemberProfileId);
+        Assert.Equal(p.Niamh.Id, (await db.Set<ActivityEntry>().SingleAsync(a =>
+            a.TargetId == first && a.Target == ActivityTarget.ReportOutcome)).OwnerId);
+        Assert.Equal(ModerationCaseState.Open, (await db.ModerationCases.AsNoTracking().SingleAsync(c => c.Id == counter)).State);
     }
 
     [Fact]

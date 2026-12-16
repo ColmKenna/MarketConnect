@@ -259,7 +259,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 var listing = await db.Listings
                     .FromSql($"SELECT * FROM Listings WITH (UPDLOCK) WHERE Id = {request.ListingId}")
                     .WhereCurrent(ListingVisibility.Today(time))
-                    .Select(x => new { x.Title }).SingleOrDefaultAsync(ct);
+                    .SingleOrDefaultAsync(ct);
                 var parties = await db.Profiles.AsNoTracking()
                     .Where(p => p.Id == request.SeekerId || p.Id == request.SharerId)
                     .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
@@ -268,6 +268,8 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 if (await db.Exchanges.Where(ExchangeRules.IsActive).AnyAsync(e => e.ListingId == request.ListingId, ct))
                     return new RequestActionResult(RequestActionOutcome.Held);
 
+                // Invalidate any listing edit that passed its hold check before this transaction committed.
+                listing.Version = Guid.NewGuid();
                 request.State = RequestState.Accepted;
                 request.ResolvedAt = Now;
                 request.Version = Guid.NewGuid();
@@ -275,6 +277,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 {
                     RequestId = request.Id,
                     ListingId = request.ListingId,
+                    ListingUnit = listing.Unit,
                     SeekerId = request.SeekerId,
                     SharerId = request.SharerId,
                     State = ExchangeState.Negotiating,

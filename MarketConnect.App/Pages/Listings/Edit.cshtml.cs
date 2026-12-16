@@ -40,6 +40,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
             return RedirectToPage("Removed", new { id = offer.Id });
         if (offer.Expired(Today)) return RedirectToPage("Mine");
+        if (await HeldAsync(offer.Id, ct)) return Held();
         if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
         {
             bool awaitingReview = await db.ModerationCases.AnyAsync(x =>
@@ -85,6 +86,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             }
             if (prior != null && prior.ModerationStatus == ListingModerationStatus.ModerationRemoved)
                 return StatusCode(403);
+            if (prior != null && await HeldAsync(prior.Id, ct)) return Held();
             if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
                 SoftRemovalReason = prior.ModerationReason;
             if (id.HasValue != (prior != null) || (prior != null &&
@@ -179,6 +181,15 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             Response.StatusCode = 503;
             return ProblemPage("Could not confirm the save. Check your edits and retry. Reattach any missing files.");
         }
+    }
+
+    private Task<bool> HeldAsync(Guid id, CancellationToken ct) =>
+        db.Exchanges.Where(ExchangeRules.IsActive).AnyAsync(e => e.ListingId == id, ct);
+
+    private IActionResult Held()
+    {
+        TempData["Notice"] = "You can edit this listing when the exchange ends.";
+        return RedirectToPage("Mine");
     }
 
     private bool Reviewed(string content)

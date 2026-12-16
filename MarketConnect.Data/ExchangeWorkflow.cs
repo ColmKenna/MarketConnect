@@ -74,7 +74,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         select new ExchangeSummary
         {
             Id = e.Id, RequestId = e.RequestId, ListingId = e.ListingId, ListingTitle = l.Title, Kind = l.Kind,
-            ListingQuantity = l.Quantity, ListingUnit = l.Unit, RequestFrom = r.From, RequestUntil = r.Until,
+            ListingQuantity = l.Quantity, ListingUnit = e.ListingUnit ?? l.Unit, RequestFrom = r.From, RequestUntil = r.Until,
             SeekerId = e.SeekerId, SeekerName = seeker == null ? null : seeker.ProfileName,
             SharerId = e.SharerId, SharerName = sharer == null ? null : sharer.ProfileName,
             State = e.State, OpenedAt = e.OpenedAt, AgreedProposalId = e.AgreedProposalId, AgreedAt = e.AgreedAt,

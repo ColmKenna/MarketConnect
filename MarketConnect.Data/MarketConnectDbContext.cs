@@ -59,7 +59,7 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
 
         var modCases = builder.Entity<ModerationCase>();
         modCases.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.SubjectOwnerId).OnDelete(DeleteBehavior.NoAction);
-        modCases.HasIndex(x => new { x.SubjectKind, x.SubjectId }).IsUnique().HasFilter("[State] IN (0, 1, 7)");
+        modCases.HasIndex(x => new { x.SubjectKind, x.SubjectId, x.SubjectOwnerId }).IsUnique().HasFilter("[State] IN (0, 1, 7)");
         modCases.HasIndex(x => new { x.State, x.Severity, x.CreatedAt });
         modCases.Property(x => x.ClaimToken).IsConcurrencyToken();
         modCases.Property(x => x.State).IsConcurrencyToken();
