@@ -5,6 +5,8 @@
     ViewData["Restricted"] = true;
 }
 <h1>Account suspended</h1>
+@* Confirming a return closes the loan and with it wind-down access, so its notice lands here. *@
+@if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
 <p>You’re signed in as <strong>@Model.Name</strong>.</p>
 @if (Model.Since.HasValue)
 {

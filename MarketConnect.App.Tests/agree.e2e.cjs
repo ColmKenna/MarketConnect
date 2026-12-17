@@ -195,8 +195,14 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
         await other.goto(app + '/Listings/Details/' + ladderId);
         await other.getByText('Held for an exchange.').waitFor();
         console.log('US-0062 demo 1 passed');
-        if (process.env.Features__Handover === 'true')
+        const handoverOn = process.env.Features__Handover === 'true';
+        const lending = require('./lend.e2e.cjs');
+        const helpers = {app, pickup, quoted, button, link, main, addDays, list, request, accept, activity, inDiscovery, send};
+        let loan = null;
+        if (handoverOn) {
             await require('./collect.e2e.cjs')(sharer, seeker, {app, pickup, button, link, accept, addDays});
+            loan = await lending.lend(sharer, seeker, helpers);
+        }
 
         // Demo 2, AC-5: Niamh abandons a negotiation. Dara is told and the trimmer is requestable again.
         const trimmer = 'Hedge trimmer';
@@ -286,6 +292,7 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
         assert.doesNotMatch(closed, /suspen|Threatening/i);
         assert((await activity(other)).includes('Your report was upheld and action was taken.'));
         console.log('US-0062 demo 2 passed');
+        if (loan) await lending.windDown(sharer, seeker, helpers, loan);
         console.log('US-0062 AC-8 deletion step deferred to M2 US-0057 T-5');
     } catch (error) {
         for (const context of browser.contexts())
