@@ -41,6 +41,7 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
         {
             Id = x.Id, OwnerId = x.OwnerId, Kind = x.Kind, Title = x.Title, Description = x.Description,
             PickupId = x.PickupId, SpoilBy = x.SpoilBy, Quantity = x.Quantity, Unit = x.Unit,
+            CollectedAt = x.CollectedAt,
             Paused = x.Paused, ModerationStatus = x.ModerationStatus, ModerationReason = x.ModerationReason,
             SuspensionHidden = x.SuspensionHidden, Version = x.Version,
             Owner = new SharingProfile

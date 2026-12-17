@@ -26,7 +26,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public bool CanAct => Exchange is { IsActive: true };
     public bool CanPropose => CanAct && Exchange!.FirstConfirmedById == null;
     public bool ShowProposalForm => CanPropose && (ProposeOpen || FailedAction == ExchangeAction.Propose);
-    // Keep the first-confirmation preview on explicitly opted-in development hosts until completion ships.
+    // Keep collection on explicitly opted-in development hosts until the review workflow is ready.
     public bool HandoverEnabled => HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
         && HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Features:ProduceHandover");
     [BindProperty(SupportsGet = true)] public bool ConfirmHandover { get; set; }
@@ -198,7 +198,9 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             };
             if (said != null) lines.Add(new(at, null, said));
         }
-        if (exchange.EndedAt is { } ended)
+        if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+            lines.Add(new(completed, null, "Both parties confirmed collection."));
+        else if (exchange.EndedAt is { } ended)
             lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));
         return [.. lines.OrderBy(l => l.At)];
     }

@@ -18,7 +18,7 @@ public sealed class PhotoModel(MarketConnectDbContext db, Discovery discovery, S
         var today = discovery.Today;
         var bytes = await db.ListingPhotos.Where(p => p.Id == id &&
             (p.Listing == null ? p.OwnerId == viewer && p.Expires > clock.GetUtcNow()
-                : p.OwnerId == viewer || (p.Listing.ModerationStatus == ListingModerationStatus.None &&
+                : p.OwnerId == viewer || (p.Listing.CollectedAt == null && p.Listing.ModerationStatus == ListingModerationStatus.None &&
                     !p.Listing.SuspensionHidden && !p.Listing.Owner.Suspended && (!p.Listing.Paused || viewer != null) &&
                     (p.Listing.SpoilBy == null || p.Listing.SpoilBy >= today))))
             .Select(p => p.Jpeg).SingleOrDefaultAsync(ct);

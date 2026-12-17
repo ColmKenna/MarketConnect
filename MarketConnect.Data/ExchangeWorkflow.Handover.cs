@@ -10,19 +10,43 @@ public sealed partial class ExchangeWorkflow
         CancellationToken ct = default) =>
         Atomic(async () =>
         {
+            // Match request acceptance's listing-before-exchange order. The initial lookup only locates
+            // the listing. ActAsync rechecks membership and state under the exchange lock.
+            var listingId = await db.Exchanges
+                .Where(e => e.Id == exchangeId && (e.SharerId == memberId || e.SeekerId == memberId))
+                .Select(e => (Guid?)e.ListingId).SingleOrDefaultAsync(ct);
+            if (listingId == null) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+            var listing = await db.Listings
+                .FromSql($"SELECT * FROM Listings WITH (UPDLOCK) WHERE Id = {listingId.Value}")
+                .SingleAsync(ct);
             if (await ActAsync(memberId, exchangeId, ct) is not { } acting)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
             var exchange = acting.Exchange;
             if (exchange.State != ExchangeState.Agreed || exchange.AgreedProposalId == null ||
-                !await db.Listings.AnyAsync(l => l.Id == exchange.ListingId && l.Kind == OfferKind.Produce, ct))
+                exchange.ListingId != listing.Id || listing.Kind != OfferKind.Produce || listing.CollectedAt != null)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (exchange.FirstConfirmedById == memberId) return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
-            if (exchange.Version != version || exchange.FirstConfirmedById != null)
+            if (exchange.Version != version)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
 
             var now = Now;
+            if (exchange.FirstConfirmedById != null || exchange.FirstConfirmedAt != null)
+            {
+                if (exchange.FirstConfirmedById != acting.CounterpartyId || exchange.FirstConfirmedAt == null)
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+
+                exchange.State = ExchangeState.Completed;
+                exchange.EndedAt = now;
+                exchange.Version = Guid.NewGuid();
+                listing.CollectedAt = now;
+                listing.Version = Guid.NewGuid();
+                db.Add(Alert(acting.CounterpartyId, exchangeId,
+                    $"Collection completed for “{acting.Title}”. Both of you have confirmed.", seen: false));
+                return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+            }
+
             exchange.FirstConfirmedById = memberId;
             exchange.FirstConfirmedAt = now;
             exchange.Version = Guid.NewGuid();

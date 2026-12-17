@@ -36,7 +36,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         if (id == null) return Page();
         var offer = await Discovery.Summaries(db.Listings.Where(x => x.Id == id && x.OwnerId == owner.Id))
             .SingleOrDefaultAsync(ct);
-        if (offer == null) return NotFound();
+        if (offer == null || offer.CollectedAt != null) return NotFound();
         if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
             return RedirectToPage("Removed", new { id = offer.Id });
         if (offer.Expired(Today)) return RedirectToPage("Mine");
@@ -84,6 +84,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 await audit.RecordAsync(owner.Id, prior.OwnerId);
                 return StatusCode(403);
             }
+            if (prior?.CollectedAt != null) return NotFound();
             if (prior != null && prior.ModerationStatus == ListingModerationStatus.ModerationRemoved)
                 return StatusCode(403);
             if (prior != null && await HeldAsync(prior.Id, ct)) return Held();

@@ -18,6 +18,7 @@ public static class ExchangeDisplay
         ExchangeState.Abandoned => "Abandoned",
         ExchangeState.Cancelled => "Cancelled",
         ExchangeState.Closed => "No longer active",
+        ExchangeState.Completed => "Completed",
         _ => state.ToString()
     };
 

@@ -193,7 +193,9 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 Id = r.Id, ListingId = r.ListingId, ListingTitle = l.Title, Kind = l.Kind,
                 SeekerId = r.SeekerId, SeekerName = seeker.ProfileName, SharerId = r.SharerId, SharerName = sharer.ProfileName,
                 Purpose = r.Purpose, From = r.From, Until = r.Until, WindowDays = r.WindowDays,
-                CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State, Version = r.Version,
+                CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, Version = r.Version,
+                // Hide stale acceptance actions immediately, before the request sweep records closure.
+                State = r.State == RequestState.Open && l.CollectedAt != null ? RequestState.Closed : r.State,
                 SeekerTrust = new Trust(seeker.IdentityApproved, seeker.AddressApproved, seeker.PreviousAddress),
                 SeekerResidence = seeker.ResidentialLocalityId,
                 ExchangeId = db.Exchanges.Where(e => e.RequestId == r.Id).Select(e => (Guid?)e.Id).FirstOrDefault(),

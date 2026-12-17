@@ -19,6 +19,8 @@ public sealed class Listing
     [MaxLength(24)] public string? Unit { get; set; }
     public DateOnly? SpoilBy { get; set; }
     public bool Paused { get; set; }
+    // Permanent closure of a produce listing, independent of temporary pauses and moderation.
+    public DateTimeOffset? CollectedAt { get; set; }
     public ListingModerationStatus ModerationStatus { get; set; }
     [MaxLength(500)] public string? ModerationReason { get; set; }
     public bool SuspensionHidden { get; set; }
@@ -27,8 +29,9 @@ public sealed class Listing
 
     public bool Expired(DateOnly today) => SpoilBy < today;
     public bool IsPubliclyVisible(DateOnly today) =>
-        !Expired(today) && !Paused && ModerationStatus == ListingModerationStatus.None && !SuspensionHidden;
+        CollectedAt == null && !Expired(today) && !Paused && ModerationStatus == ListingModerationStatus.None && !SuspensionHidden;
     public string Status(DateOnly today) =>
+        CollectedAt != null ? "Collected" :
         ModerationStatus == ListingModerationStatus.ModerationRemoved ? "Removed" :
         ModerationStatus == ListingModerationStatus.SoftRemoved ? "Needs revision" :
         SuspensionHidden ? "Hidden" :

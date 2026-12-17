@@ -4,7 +4,7 @@ using System.Linq.Expressions;
 namespace MarketConnect.Domain;
 
 // Negotiating and Agreed are active and hold the listing. M8 adds the handover states.
-public enum ExchangeState { Negotiating = 0, Agreed = 1, Abandoned = 2, Cancelled = 3, Closed = 4 }
+public enum ExchangeState { Negotiating = 0, Agreed = 1, Abandoned = 2, Cancelled = 3, Closed = 4, Completed = 5 }
 
 public enum ExchangeEndReason { PlansChanged = 0, NoLongerAvailable = 1, CouldNotAgree = 2, Other = 3 }
 
@@ -86,7 +86,5 @@ public static class ExchangeRules
 
     public static Expression<Func<Exchange, bool>> IsActive { get; } = e => ActiveStates.Contains(e.State);
 
-    // Only a completed exchange may be reviewed. Completion arrives with M8, which makes this true for that state only.
-    // Until then no state permits a review, including abandoned, cancelled and closed exchanges.
-    public static bool ReviewsPermitted(ExchangeState state) => false;
+    public static bool ReviewsPermitted(ExchangeState state) => state == ExchangeState.Completed;
 }

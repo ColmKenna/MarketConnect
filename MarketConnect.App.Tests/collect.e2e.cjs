@@ -46,4 +46,21 @@ module.exports = async function confirmProduceHandover(sharer, seeker, {app, pic
     assert.equal(await seeker.getByText('Propose a change').count(), 0);
     await sharer.setViewportSize(size);
     console.log('US-0063 confirmProduceHandover passed');
+
+    // AC-5: only the outstanding party can complete. Both retain read-only history.
+    await link(seeker, "I've collected the produce");
+    await seeker.getByText(/cannot be cancelled/).waitFor();
+    await button(seeker, 'Confirm');
+    await seeker.getByText('Completed', {exact:true}).waitFor();
+    for (const page of [sharer, seeker]) {
+        await page.goto(exchange);
+        await page.reload();
+        await page.getByText('Completed', {exact:true}).waitFor();
+        assert.equal(await page.getByText('Cancel exchange').count(), 0);
+        assert.doesNotMatch(await page.innerText('main'), /Return by|Return item|no longer active/i);
+    }
+    await sharer.goto(app + '/Listings/Mine');
+    await row.getByText(/Collected/).first().waitFor();
+    assert.equal(await row.getByRole('button').count(), 0);
+    console.log('US-0063 completeProduceCollection passed');
 };

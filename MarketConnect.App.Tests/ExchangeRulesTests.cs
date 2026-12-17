@@ -11,5 +11,5 @@ public sealed class ExchangeRulesTests
     [Theory, Trait("AC", "AC-7")]
     [MemberData(nameof(States))]
     public void ReviewsPermittedOnlyWhenCompleted(ExchangeState state) =>
-        Assert.False(ExchangeRules.ReviewsPermitted(state));
+        Assert.Equal(state == ExchangeState.Completed, ExchangeRules.ReviewsPermitted(state));
 }

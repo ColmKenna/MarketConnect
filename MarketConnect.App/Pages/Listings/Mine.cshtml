@@ -17,16 +17,20 @@
         {
             <p><strong>Held for an exchange</strong> · <a asp-page="/Exchanges/Index">Exchanges</a></p>
         }
-        @if (Model.OpenRequests.TryGetValue(offer.Id, out var open))
+        @if (offer.CollectedAt == null && Model.OpenRequests.TryGetValue(offer.Id, out var open))
         {
             <p><a asp-page="/Requests/Index">@open open request@(open == 1 ? "" : "s")</a></p>
         }
-        @if (offer.SpoilBy is { } date)
+        @if (offer.CollectedAt == null && offer.SpoilBy is { } date)
         {
             <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
             @if (date == Model.Today) { <strong>Expires today</strong> }</p>
         }
-        @if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+        @if (offer.CollectedAt is { } collected)
+        {
+            <p>Listing closed · @MarketConnect.App.RequestDisplay.IrishTime(collected)</p>
+        }
+        else if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
         {
             @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Removed: @offer.ModerationReason</p> }
             <a asp-page="Removed" asp-route-id="@offer.Id">View removal notice</a>

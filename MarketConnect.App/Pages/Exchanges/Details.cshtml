@@ -87,7 +87,15 @@
     <dd>@RequestDisplay.IrishTime(exchange.OpenedAt)</dd>
 </dl>
 <p><a asp-page="/Requests/Details" asp-route-id="@exchange.RequestId">View the request</a></p>
-@if (!Model.CanAct)
+@if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+{
+    <section id="handover" aria-labelledby="completed-heading">
+        <h2 id="completed-heading">Collection complete</h2>
+        <p>Both of you confirmed collection · @RequestDisplay.IrishTime(completed)</p>
+        <p>The listing is closed. This exchange cannot be cancelled. There is nothing to return.</p>
+    </section>
+}
+else if (!Model.CanAct)
 {
     <section aria-labelledby="ended-heading">
         <h2 id="ended-heading">This exchange has ended</h2>
@@ -218,17 +226,18 @@
             <p role="status">@Model.NameOf(first) has confirmed. Waiting for @Model.NameOf(waiting) to confirm collection.</p>
             <p>The agreed terms are fixed. Either of you can still cancel.</p>
         }
-        else if (Model.ConfirmHandover)
+        @if (exchange.FirstConfirmedById != Model.MemberId && Model.ConfirmHandover)
         {
             <form method="post" asp-page-handler="Handover" asp-route-id="@exchange.Id">
                 <input type="hidden" name="Version" value="@exchange.Version" />
-                <p id="handover-warning">Confirm collection on the agreed terms? This fixes the terms and withdraws any
-                    pending change. Once both of you confirm, the exchange is complete and cannot be cancelled.</p>
+                <p id="handover-warning">@(exchange.FirstConfirmedById == null
+                    ? "Confirm collection on the agreed terms? This fixes the terms and withdraws any pending change. Once both of you confirm, the exchange is complete and cannot be cancelled."
+                    : "Confirm collection? This completes the exchange and closes the listing. The exchange cannot be cancelled afterwards.")</p>
                 <button type="submit" aria-describedby="handover-warning">Confirm</button>
                 <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="handover-action">Go back</a>
             </form>
         }
-        else
+        else if (exchange.FirstConfirmedById != Model.MemberId)
         {
             <a id="handover-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
                asp-route-confirmHandover="true" asp-fragment="handover">@(Model.IsSharer ? "I've handed over the produce" : "I've collected the produce")</a>
