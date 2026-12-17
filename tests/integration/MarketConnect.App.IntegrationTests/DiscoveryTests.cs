@@ -401,6 +401,216 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         Assert.True(profile.LocationPromptDismissed);
     }
 
+    [Theory]
+    [InlineData(0, "Each photograph must be between 1 byte and 6 MB.")]
+    [InlineData(PhotoProcessor.MaxBytes, "Could not read the photograph. Try a different JPEG or PNG.")]
+    [InlineData(PhotoProcessor.MaxBytes + 1, "Each photograph must be between 1 byte and 6 MB.")]
+    public async Task Should_RejectInvalidPhotoBeforeStaging_When_UploadHitsSizeBoundary(int length, string message)
+    {
+        await using var db = database.Open();
+        string subject = Guid.NewGuid().ToString("N");
+        var page = Editor(db, subject);
+        await page.OnGetAsync(null, OfferKind.Item, default);
+        using var stream = new MemoryStream(new byte[length]);
+        var file = new FormFile(stream, 0, length, "uploads", "invalid.png");
+
+        Assert.IsType<PageResult>(await page.OnPostAsync(null, "revise", [file], [], default));
+
+        Assert.Equal(message, Assert.Single(page.ModelState[string.Empty]!.Errors).ErrorMessage);
+        Assert.Empty(page.Input.PhotoIds);
+        var ownerId = await db.Profiles.Where(p => p.Subject == subject).Select(p => p.Id).SingleAsync();
+        Assert.False(await db.ListingPhotos.AnyAsync(p => p.OwnerId == ownerId));
+    }
+
+    [Fact]
+    public async Task Should_RetainDraftOrderUntilExpiry_When_RevisingFivePhotographs()
+    {
+        await using var db = database.Open();
+        var page = Editor(db, Guid.NewGuid().ToString("N"));
+        await page.OnGetAsync(null, OfferKind.Item, default);
+        using var bitmap = new SKBitmap(32, 32);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = png.AsStream();
+        var file = new FormFile(stream, 0, stream.Length, "uploads", "item.png");
+        await page.OnPostAsync(null, "revise", [file, file, file, file, file], [], default);
+        Assert.True(page.ModelState.IsValid);
+        Assert.Equal(5, page.Input.PhotoIds.Distinct().Count());
+        var reversed = page.Input.PhotoIds.Reverse().ToArray();
+        page.Input.PhotoIds = reversed.ToArray();
+
+        await page.OnPostAsync(null, "revise", [], [], default);
+        Assert.Equal(reversed, page.Input.PhotoIds);
+        await page.OnPostAsync(null, "revise", [file], [], default);
+        Assert.Equal("Use up to five photographs.", Assert.Single(page.ModelState[string.Empty]!.Errors).ErrorMessage);
+        Assert.Equal(reversed, page.Input.PhotoIds);
+
+        page.ModelState.Clear();
+        clock.Advance(TimeSpan.FromHours(2));
+        await page.OnPostAsync(null, "revise", [], [], default);
+        Assert.Empty(page.Input.PhotoIds);
+        Assert.Equal("A photograph is no longer available. Add it again and review your changes.",
+            Assert.Single(page.ModelState[string.Empty]!.Errors).ErrorMessage);
+        Assert.False(await db.Listings.AnyAsync(l => l.Id == page.PublicationId));
+    }
+
+    [Fact]
+    public async Task Should_AdoptStagedPhotosInOrderAndReportEachOutcome_When_PublishingThenEditing()
+    {
+        await using var db = database.Open();
+        string subject = Guid.NewGuid().ToString("N");
+        var page = Editor(db, subject);
+        await page.OnGetAsync(null, OfferKind.Produce, default);
+        page.Input = new OfferEditor
+        {
+            Title = "Beans", Description = "Green", Pickup = Pickup.Name, Unit = "kg", Quantity = 2, SpoilBy = page.Today
+        };
+        using var bitmap = new SKBitmap(16, 16);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = png.AsStream();
+        var file = new FormFile(stream, 0, stream.Length, "uploads", "beans.png");
+
+        Assert.IsType<PageResult>(await page.OnPostAsync(null, "save", [file, file], [], default));
+        Assert.NotNull(page.Preview);
+        Guid[] staged = page.Input.PhotoIds;
+        Guid ownerId = await db.Profiles.Where(p => p.Subject == subject).Select(p => p.Id).SingleAsync();
+        await using (var check = database.Open())
+        {
+            var drafts = await check.ListingPhotos.Where(p => staged.Contains(p.Id)).ToListAsync();
+            Assert.Equal(2, drafts.Count);
+            Assert.All(drafts, p =>
+            {
+                Assert.Equal(ownerId, p.OwnerId);
+                Assert.Null(p.ListingId);
+                Assert.Equal(clock.GetUtcNow().AddHours(2), p.Expires);
+            });
+        }
+
+        page.Input.Title = "Runner beans";
+        Assert.IsType<PageResult>(await page.OnPostAsync(null, "confirm", [], [], default));
+        Assert.Equal("The offer changed. Review it again.", Assert.Single(page.ModelState[string.Empty]!.Errors).ErrorMessage);
+        Assert.False(await db.Listings.AnyAsync(l => l.Id == page.PublicationId));
+
+        page.ModelState.Clear();
+        var published = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(null, "confirm", [], [], default));
+        Assert.Equal("Mine", published.PageName);
+        Assert.Equal("Listing published.", page.TempData["Notice"]);
+        await using (var check = database.Open())
+        {
+            var adopted = await check.ListingPhotos.Where(p => p.ListingId == page.PublicationId)
+                .OrderBy(p => p.Position).ToListAsync();
+            Assert.Equal(staged, adopted.Select(p => p.Id));
+            Assert.Equal([0, 1], adopted.Select(p => p.Position));
+            Assert.All(adopted, p => Assert.Null(p.Expires));
+        }
+
+        var edit = Editor(db, subject);
+        await edit.OnGetAsync(page.PublicationId, OfferKind.Produce, default);
+        Guid staleVersion = edit.Version;
+        edit.Input.Quantity = 1;
+        Assert.IsType<PageResult>(await edit.OnPostAsync(page.PublicationId, "save", [], [staged[0]], default));
+        Assert.NotNull(edit.Preview);
+        var saved = Assert.IsType<RedirectToPageResult>(await edit.OnPostAsync(page.PublicationId, "confirm", [], [], default));
+        Assert.Equal("Mine", saved.PageName);
+        Assert.Equal("Changes saved.", edit.TempData["Notice"]);
+        await using (var check = database.Open())
+        {
+            Assert.False(await check.ListingPhotos.AnyAsync(p => p.Id == staged[0]));
+            var kept = await check.ListingPhotos.SingleAsync(p => p.ListingId == page.PublicationId);
+            Assert.Equal((staged[1], 0), (kept.Id, kept.Position));
+        }
+
+        var stale = Editor(db, subject);
+        await stale.OnGetAsync(page.PublicationId, OfferKind.Produce, default);
+        stale.Version = staleVersion;
+        stale.Input.Quantity = 3;
+        Assert.Equal("Mine", Assert.IsType<RedirectToPageResult>(
+            await stale.OnPostAsync(page.PublicationId, "save", [], [], default)).PageName);
+        Assert.Equal("This offer was already saved, changed or expired. Check its current status.", stale.TempData["Notice"]);
+        await using (var check = database.Open())
+            Assert.Equal(1, await check.Listings.Where(l => l.Id == page.PublicationId).Select(l => l.Quantity).SingleAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_ResubmitOrReportChanged_When_ConfirmingASoftRemovedListing(bool caseOpenedMeanwhile)
+    {
+        await using var db = database.Open();
+        string subject = Guid.NewGuid().ToString("N");
+        var owner = (await new SharingProfiles(db).EnsureAsync(Member(subject), default))!;
+        var listing = Apples(owner);
+        listing.ModerationStatus = ListingModerationStatus.SoftRemoved;
+        listing.ModerationReason = "Remove the phone number";
+        db.Add(listing);
+        await db.SaveChangesAsync();
+
+        var page = Editor(db, subject);
+        Assert.IsType<PageResult>(await page.OnGetAsync(listing.Id, listing.Kind, default));
+        Assert.Equal("Remove the phone number", page.SoftRemovalReason);
+        page.Input.Description = "Garden fruit, revised";
+        Assert.IsType<PageResult>(await page.OnPostAsync(listing.Id, "save", [], [], default));
+        Assert.NotNull(page.Preview);
+        if (caseOpenedMeanwhile)
+        {
+            // Another tab resubmitted after this preview was shown.
+            await using var other = database.Open();
+            other.ModerationCases.Add(new ModerationCase
+            {
+                SubjectKind = ReportSubjectKind.Listing, SubjectId = listing.Id, SubjectOwnerId = owner.Id,
+                State = ModerationCaseState.PendingResubmissionReview,
+                CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow()
+            });
+            await other.SaveChangesAsync();
+        }
+
+        var result = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(listing.Id, "confirm", [], [], default));
+
+        Assert.Equal("Mine", result.PageName);
+        Assert.Equal(caseOpenedMeanwhile
+                ? "This offer was already saved, changed or expired. Check its current status."
+                : "Listing resubmitted for Moderator review.",
+            page.TempData["Notice"]);
+        await using var check = database.Open();
+        var stored = await check.Listings.AsNoTracking().SingleAsync(l => l.Id == listing.Id);
+        Assert.Equal(caseOpenedMeanwhile ? "Garden fruit" : "Garden fruit, revised", stored.Description);
+        Assert.Equal(ListingModerationStatus.SoftRemoved, stored.ModerationStatus);
+        Assert.Equal(1, await check.ModerationCases.CountAsync(c =>
+            c.SubjectId == listing.Id && c.State == ModerationCaseState.PendingResubmissionReview));
+    }
+
+    [Fact]
+    public async Task Should_RedirectWithChangedNotice_When_ListingSaveLosesConcurrencyRace()
+    {
+        await using var db = database.Open();
+        var page = Editor(db, Guid.NewGuid().ToString("N"));
+        await page.OnGetAsync(null, OfferKind.Produce, default);
+        page.Input = new OfferEditor
+        {
+            Title = "Beans", Description = "Green", Pickup = Pickup.Name, Unit = "kg", Quantity = 2, SpoilBy = page.Today
+        };
+        await page.OnPostAsync(null, "save", [], [], default);
+        Assert.NotNull(page.Preview);
+        bool attempted = false;
+        db.SavingChanges += (sender, _) =>
+        {
+            var context = Assert.IsType<MarketConnectDbContext>(sender);
+            if (!context.ChangeTracker.Entries<Listing>().Any(e => e.State == EntityState.Added))
+                return;
+            attempted = true;
+            throw new DbUpdateConcurrencyException();
+        };
+
+        var result = await page.OnPostAsync(null, "confirm", [], [], default);
+
+        Assert.True(attempted);
+        Assert.Equal("Mine", Assert.IsType<RedirectToPageResult>(result).PageName);
+        Assert.Equal("This offer was already saved, changed or expired. Check its current status.", page.TempData["Notice"]);
+        await using var check = database.Open();
+        Assert.False(await check.Listings.AnyAsync(l => l.Id == page.PublicationId));
+    }
+
     [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-5"), Trait("AC", "AC-6"), Trait("AC", "AC-15")]
     public async Task StagedPhotosRemainPrivateAndCannotBeReusedByAnotherMember()
     {
