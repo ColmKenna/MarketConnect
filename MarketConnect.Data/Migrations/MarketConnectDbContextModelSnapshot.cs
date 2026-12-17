@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217110613_PrivateReviews";
+    public override string LastMigrationId => "20261217114525_ReviewProfileRetention";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -140,6 +140,12 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("RequestId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<DateTimeOffset?>("ReviewReminderAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ReviewsReleasedAt")
+                    .HasColumnType("datetimeoffset");
+
                 b.Property<Guid>("SeekerId")
                     .HasColumnType("uniqueidentifier");
 
@@ -167,6 +173,8 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SeekerId", "State");
 
                 b.HasIndex("SharerId", "State");
+
+                b.HasIndex("State", "ReviewsReleasedAt", "EndedAt");
 
                 b.ToTable("Exchanges");
             });
@@ -757,6 +765,9 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("Communication")
                     .HasColumnType("int");
 
+                b.Property<DateTimeOffset?>("EditedAt")
+                    .HasColumnType("datetimeoffset");
+
                 b.Property<Guid>("ExchangeId")
                     .HasColumnType("uniqueidentifier");
 
@@ -767,6 +778,9 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("Overall")
                     .HasColumnType("int");
+
+                b.Property<DateTimeOffset?>("PublishedAt")
+                    .HasColumnType("datetimeoffset");
 
                 b.Property<int?>("Punctuality")
                     .HasColumnType("int");
@@ -792,12 +806,10 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("AuthorId");
-
                 b.HasIndex("ExchangeId", "AuthorId")
                     .IsUnique();
 
-                b.HasIndex("RecipientId", "SubmittedAt");
+                b.HasIndex("RecipientId", "PublishedAt", "Id");
 
                 b.ToTable("SharingReviews");
             });
@@ -1076,21 +1088,9 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("MarketConnect.Domain.SharingReview", b =>
             {
-                b.HasOne("MarketConnect.Domain.SharingProfile", null)
-                    .WithMany()
-                    .HasForeignKey("AuthorId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
-
                 b.HasOne("MarketConnect.Domain.Exchange", null)
                     .WithMany()
                     .HasForeignKey("ExchangeId")
-                    .OnDelete(DeleteBehavior.NoAction)
-                    .IsRequired();
-
-                b.HasOne("MarketConnect.Domain.SharingProfile", null)
-                    .WithMany()
-                    .HasForeignKey("RecipientId")
                     .OnDelete(DeleteBehavior.NoAction)
                     .IsRequired();
             });

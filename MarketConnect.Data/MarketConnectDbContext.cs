@@ -108,6 +108,7 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         exchanges.HasIndex(x => x.ListingId).IsUnique().HasFilter("[State] IN (0, 1)");
         exchanges.HasIndex(x => new { x.SeekerId, x.State });
         exchanges.HasIndex(x => new { x.SharerId, x.State });
+        exchanges.HasIndex(x => new { x.State, x.ReviewsReleasedAt, x.EndedAt });
 
         var proposals = builder.Entity<TermsProposal>();
         proposals.Property(x => x.Quantity).HasPrecision(12, 3);
@@ -124,10 +125,9 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
 
         var reviews = builder.Entity<SharingReview>();
         reviews.HasOne<Exchange>().WithMany().HasForeignKey(x => x.ExchangeId).OnDelete(DeleteBehavior.NoAction);
-        reviews.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
-        reviews.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.NoAction);
+        // No FK to Profiles so M2 account erasure can delete a profile while retaining published reviews as Former member.
         // At most one review per exchange and author, including concurrent submissions.
         reviews.HasIndex(x => new { x.ExchangeId, x.AuthorId }).IsUnique();
-        reviews.HasIndex(x => new { x.RecipientId, x.SubmittedAt });
+        reviews.HasIndex(x => new { x.RecipientId, x.PublishedAt, x.Id });
     }
 }
