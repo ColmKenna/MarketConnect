@@ -16,6 +16,10 @@
         <form method="post" asp-page-handler="@handler" asp-route-id="@RouteData.Values["id"]">
             @switch (action)
             {
+                case ExchangeAction.Handover:
+                    <input type="hidden" asp-for="Version" />
+                    <p>Retry confirming collection against the terms you saw.</p>
+                    break;
                 case ExchangeAction.Message:
                     <label asp-for="Body">Message</label>
                     <textarea asp-for="Body" rows="4"></textarea>
@@ -193,12 +197,44 @@
             <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="terms">Cancel</a></p>
         </form>
     }
-    else if (Model.CanAct)
+    else if (Model.CanPropose)
     {
         <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-route-proposeOpen="true"
               asp-fragment="propose">@(Model.Agreed is null ? pending is null ? "Propose terms" : "Propose different terms" : "Propose a change")</a></p>
     }
 </section>
+
+@if (Model.Cancelling && exchange.Kind == OfferKind.Produce && Model.HandoverEnabled)
+{
+    <section id="handover" aria-labelledby="handover-heading">
+        <h2 id="handover-heading">@(exchange.FirstConfirmedById == null ? "Collection" : "Pending handover")</h2>
+        @if (Model.FailedAction == ExchangeAction.Handover)
+        {
+            <p role="alert">We couldn't save that. Check the latest terms before trying again.</p>
+        }
+        @if (exchange.FirstConfirmedById is { } first)
+        {
+            var waiting = first == exchange.SharerId ? exchange.SeekerId : exchange.SharerId;
+            <p role="status">@Model.NameOf(first) has confirmed. Waiting for @Model.NameOf(waiting) to confirm collection.</p>
+            <p>The agreed terms are fixed. Either of you can still cancel.</p>
+        }
+        else if (Model.ConfirmHandover)
+        {
+            <form method="post" asp-page-handler="Handover" asp-route-id="@exchange.Id">
+                <input type="hidden" name="Version" value="@exchange.Version" />
+                <p id="handover-warning">Confirm collection on the agreed terms? This fixes the terms and withdraws any
+                    pending change. Once both of you confirm, the exchange is complete and cannot be cancelled.</p>
+                <button type="submit" aria-describedby="handover-warning">Confirm</button>
+                <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="handover-action">Go back</a>
+            </form>
+        }
+        else
+        {
+            <a id="handover-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
+               asp-route-confirmHandover="true" asp-fragment="handover">@(Model.IsSharer ? "I've handed over the produce" : "I've collected the produce")</a>
+        }
+    </section>
+}
 
 <section aria-labelledby="conversation-heading">
     <h2 id="conversation-heading">Conversation</h2>

@@ -26,6 +26,9 @@ public sealed class Exchange
     public DateTimeOffset OpenedAt { get; set; }
     public Guid? AgreedProposalId { get; set; }
     public DateTimeOffset? AgreedAt { get; set; }
+    public Guid? FirstConfirmedById { get; set; }
+    public DateTimeOffset? FirstConfirmedAt { get; set; }
+    public DateTimeOffset? HandoverReminderAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
     public Guid? EndedById { get; set; }
     public ExchangeEndReason? EndReason { get; set; }

@@ -49,6 +49,7 @@ public sealed class RequestSite : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:MarketConnectDb", connection);
             builder.UseSetting("Identity:Authority", Issuer);
             builder.UseSetting("Identity:ClientSecret", "request-test");
+            builder.UseSetting("Features:ProduceHandover", "true");
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton(new RequestTestIdentity(Issuer));
@@ -68,6 +69,9 @@ public sealed class RequestSite : IAsyncLifetime
     }
 
     public IServiceProvider Services => factory!.Services;
+
+    public WebApplicationFactory<Program> WithSetting(string key, string value) =>
+        factory!.WithWebHostBuilder(builder => builder.UseSetting(key, value));
 
     public WebApplicationFactory<Program> WithInterceptor(IInterceptor interceptor) =>
         factory!.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>

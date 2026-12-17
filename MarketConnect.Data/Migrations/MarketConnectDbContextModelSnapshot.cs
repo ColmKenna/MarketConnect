@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216230721_ExchangeSafeguards";
+    public override string LastMigrationId => "20261217093437_ProduceHandover";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -118,6 +118,15 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid?>("EndedById")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("FirstConfirmedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("FirstConfirmedById")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("HandoverReminderAt")
+                    .HasColumnType("datetimeoffset");
 
                 b.Property<Guid>("ListingId")
                     .HasColumnType("uniqueidentifier");

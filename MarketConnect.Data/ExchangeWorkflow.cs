@@ -27,6 +27,7 @@ public sealed record ExchangeSummary
     public DateTimeOffset OpenedAt { get; init; }
     public Guid? AgreedProposalId { get; init; }
     public DateTimeOffset? AgreedAt { get; init; }
+    public Guid? FirstConfirmedById { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
     public Guid? EndedById { get; init; }
     public ExchangeEndReason? EndReason { get; init; }
@@ -78,6 +79,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             SeekerId = e.SeekerId, SeekerName = seeker == null ? null : seeker.ProfileName,
             SharerId = e.SharerId, SharerName = sharer == null ? null : sharer.ProfileName,
             State = e.State, OpenedAt = e.OpenedAt, AgreedProposalId = e.AgreedProposalId, AgreedAt = e.AgreedAt,
+            FirstConfirmedById = e.FirstConfirmedById,
             EndedAt = e.EndedAt, EndedById = e.EndedById, EndReason = e.EndReason, EndDetail = e.EndDetail,
             Version = e.Version
         };
@@ -223,6 +225,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                                                 (l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden)))
             .OrderBy(e => e.OpenedAt).Select(e => e.Id).Take(SweepBatch).ToListAsync(ct);
         foreach (var id in ids) await Atomic(() => CloseLockedAsync(id, ct));
+        await RemindOutstandingAsync(ct);
     }
 
     // Rechecked under the lock, so the notifier and the clock close each exchange once. The alert gives no reason, and
@@ -309,7 +312,8 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                 if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
                 if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
                 var exchange = acting.Exchange;
-                if (exchange.Version != exchangeVersion) return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+                if (exchange.FirstConfirmedById != null || exchange.Version != exchangeVersion)
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
 
                 var listing = await db.Listings.AsNoTracking().Where(l => l.Id == exchange.ListingId)
                     .Select(l => new { l.Kind, l.Quantity, l.Unit }).SingleAsync(ct);

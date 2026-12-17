@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages.Exchanges;
 
-public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw, End }
+public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw, End, Handover }
 
 // One line of the conversation: a message with its author, or a proposal event told in words.
 public sealed record ConversationLine(DateTimeOffset At, string? Author, string Text);
@@ -24,7 +24,12 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public bool SaveFailed { get; private set; }
     public bool IsSharer => Exchange?.SharerId == MemberId;
     public bool CanAct => Exchange is { IsActive: true };
-    public bool ShowProposalForm => CanAct && (ProposeOpen || FailedAction == ExchangeAction.Propose);
+    public bool CanPropose => CanAct && Exchange!.FirstConfirmedById == null;
+    public bool ShowProposalForm => CanPropose && (ProposeOpen || FailedAction == ExchangeAction.Propose);
+    // Keep the first-confirmation preview on explicitly opted-in development hosts until completion ships.
+    public bool HandoverEnabled => HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
+        && HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Features:ProduceHandover");
+    [BindProperty(SupportsGet = true)] public bool ConfirmHandover { get; set; }
     // Agreed terms are cancelled. A negotiation without them is abandoned.
     public bool Cancelling => Exchange?.State == ExchangeState.Agreed;
 
@@ -53,6 +58,11 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         ConfirmEnd &= CanAct;
         return Page();
     }
+
+    public Task<IActionResult> OnPostHandoverAsync(Guid id, CancellationToken ct) =>
+        HandoverEnabled
+            ? ActAsync(id, ExchangeAction.Handover, member => exchanges.ConfirmHandoverAsync(member, id, Version, ct), ct)
+            : Task.FromResult<IActionResult>(NotFound());
 
     public Task<IActionResult> OnPostMessageAsync(Guid id, CancellationToken ct) =>
         ActAsync(id, ExchangeAction.Message, member => exchanges.SendMessageAsync(member, id, Body, ct), ct);
@@ -112,15 +122,18 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             (ExchangeActionOutcome.Done, ExchangeAction.Accept) => "Terms agreed.",
             (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
             (ExchangeActionOutcome.Done, ExchangeAction.Withdraw) => "Proposal withdrawn.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Handover) => "Confirmation recorded.",
             (ExchangeActionOutcome.Done, _) => "Exchange ended.",
             (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
             (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
             (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
+            (_, ExchangeAction.Handover) => "The exchange changed. Check the current agreement before confirming.",
             (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
             _ => "The terms changed. Check the latest terms before proposing."
         };
         return RedirectToPage("/Exchanges/Details", null, new { id }, action switch
         {
+            ExchangeAction.Handover => "handover",
             ExchangeAction.Message => "latest",
             ExchangeAction.End => null,
             _ => "terms"
