@@ -208,118 +208,26 @@ public partial class ClientCreateService(
         if (input is null)
             throw new ArgumentNullException(nameof(input));
 
-        var errors = new ValidationErrorDictionary();
+        ValidatedClientInput validated = await ValidateCreateInputAsync(input, cancellationToken);
+        if (validated.Errors.HasErrors)
+            return await DenyClientCreationValidationFailureAsync(validated.ClientId, validated.ClientName,
+                validated.Errors, cancellationToken);
 
-        string? clientId = input.ClientId?.Trim();
-        if (string.IsNullOrWhiteSpace(clientId))
-            errors.AddError("ClientId", "Client ID is required.");
-        else if (clientId.Length > ValidationConstants.MaxClientIdLength)
-            errors.AddError("ClientId", $"Client ID cannot exceed {ValidationConstants.MaxClientIdLength} characters.");
-
-        string? clientName = input.ClientName?.Trim();
-        if (string.IsNullOrWhiteSpace(clientName))
-            errors.AddError("ClientName", "Client Name is required.");
-        else if (clientName.Length > ValidationConstants.MaxNameLength)
-            errors.AddError("ClientName", $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
-
-        string? description = input.Description?.Trim();
-        if (description is not null && description.Length > ValidationConstants.MaxDescriptionLength)
-            errors.AddError("Description",
-                $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
-
-        List<string> redirectUris = input.RedirectUris?
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim())
-            .Distinct()
-            .ToList() ?? [];
-
-        foreach (string uri in redirectUris)
-            if (!UriValidationHelper.IsValidHttpOrHttpsUri(uri, ValidationConstants.MaxClientRedirectUriLength))
-            {
-                errors.AddError("RedirectUris", $"Redirect URI '{uri}' must be an absolute HTTP or HTTPS URL.");
-                break;
-            }
-
-        List<string> postLogoutUris = input.PostLogoutRedirectUris?
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim())
-            .Distinct()
-            .ToList() ?? [];
-
-        foreach (string uri in postLogoutUris)
-            if (!UriValidationHelper.IsValidHttpOrHttpsUri(uri,
-                    ValidationConstants.MaxClientPostLogoutRedirectUriLength))
-            {
-                errors.AddError("PostLogoutRedirectUris",
-                    $"Post-logout redirect URI '{uri}' must be an absolute HTTP or HTTPS URL.");
-                break;
-            }
-
-        List<string> rawCorsOrigins = input.CorsOrigins?
-            .Where(o => !string.IsNullOrWhiteSpace(o))
-            .Select(o => o.Trim())
-            .ToList() ?? [];
-        var corsOrigins = new List<string>();
-        foreach (string origin in rawCorsOrigins)
-        {
-            if (!UriValidationHelper.TryNormalizeCorsOrigin(origin, ValidationConstants.MaxClientCorsOriginLength,
-                    out string normalizedOrigin))
-            {
-                errors.AddError("CorsOrigins",
-                    $"CORS origin '{origin}' must contain only an HTTP or HTTPS scheme, host, and optional port.");
-                break;
-            }
-
-            if (!corsOrigins.Contains(normalizedOrigin, StringComparer.OrdinalIgnoreCase))
-                corsOrigins.Add(normalizedOrigin);
-        }
-
-        List<string> grantTypes = input.GrantTypes?
-            .Where(grantType => !string.IsNullOrWhiteSpace(grantType))
-            .Select(grantType => grantType.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList() ?? [];
-        if (grantTypes.Any(grantType => grantType.Length > ValidationConstants.MaxGrantTypeLength))
-            errors.AddError("GrantTypes",
-                $"Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters.");
-
-        // Validate scopes against the durable resource sets. Never invent fallback scopes:
-        // a name absent from both stores must be rejected rather than becoming active later.
-        var validSystemScopes =
-            new HashSet<string>(await GetAvailableScopesAsync(cancellationToken), StringComparer.Ordinal);
-
-        List<string> scopes = input.AllowedScopes?
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList() ?? [];
-
-        if (scopes.Any(scope => scope.Length > ValidationConstants.MaxScopeNameLength))
-            errors.AddError("AllowedScopes",
-                $"Scopes cannot exceed {ValidationConstants.MaxScopeNameLength} characters.");
-        else
-        {
-            string? unknownScope = scopes.FirstOrDefault(scope => !validSystemScopes.Contains(scope));
-            if (unknownScope is not null)
-                errors.AddError("AllowedScopes",
-                    $"Scope '{unknownScope}' is not a valid API scope or identity resource.");
-        }
-
-        if (errors.HasErrors)
-            return await DenyClientCreationValidationFailureAsync(clientId, clientName, errors, cancellationToken);
+        string clientId = validated.ClientId!;
+        string clientName = validated.ClientName!;
 
         bool clientIdIsInUse = await _configurationDbContext.Clients
             .AsNoTracking()
             .AnyAsync(c => c.ClientId == clientId, cancellationToken);
 
         if (clientIdIsInUse)
-            return await DenyClientIdInUseAsync(clientId!, clientName!, cancellationToken);
+            return await DenyClientIdInUseAsync(clientId, clientName, cancellationToken);
 
         var client = new Client
         {
-            ClientId = clientId!,
-            ClientName = clientName!,
-            Description = description,
+            ClientId = clientId,
+            ClientName = clientName,
+            Description = validated.Description,
             Enabled = true,
             RequirePkce = input.RequirePkce,
             RequireClientSecret = input.RequireClientSecret,
@@ -341,6 +249,7 @@ public partial class ClientCreateService(
                 Value = input.SelectedPreset
             });
 
+        List<string> grantTypes = validated.GrantTypes;
         if (grantTypes.Count == 0)
             grantTypes = input.SelectedPreset == "m2m"
                 ? ["client_credentials"]
@@ -349,20 +258,21 @@ public partial class ClientCreateService(
         foreach (string grantType in grantTypes)
             client.AllowedGrantTypes.Add(new ClientGrantType { GrantType = grantType });
 
-        foreach (string uri in redirectUris) client.RedirectUris.Add(new ClientRedirectUri { RedirectUri = uri });
+        foreach (string uri in validated.RedirectUris) client.RedirectUris.Add(new ClientRedirectUri { RedirectUri = uri });
 
-        foreach (string uri in postLogoutUris)
+        foreach (string uri in validated.PostLogoutRedirectUris)
             client.PostLogoutRedirectUris.Add(new ClientPostLogoutRedirectUri { PostLogoutRedirectUri = uri });
 
-        foreach (string origin in corsOrigins) client.AllowedCorsOrigins.Add(new ClientCorsOrigin { Origin = origin });
+        foreach (string origin in validated.CorsOrigins) client.AllowedCorsOrigins.Add(new ClientCorsOrigin { Origin = origin });
 
+        List<string> scopes = validated.Scopes;
         if (scopes.Count == 0 && input.SelectedPreset != "m2m")
         {
-            if (!validSystemScopes.Contains("openid"))
-                return await DenyMissingOpenIdAsync(clientId!, clientName!, cancellationToken);
+            if (!validated.ValidSystemScopes.Contains("openid"))
+                return await DenyMissingOpenIdAsync(clientId, clientName, cancellationToken);
 
             scopes.Add("openid");
-            if (validSystemScopes.Contains("profile")) scopes.Add("profile");
+            if (validated.ValidSystemScopes.Contains("profile")) scopes.Add("profile");
         }
 
         foreach (string scope in scopes) client.AllowedScopes.Add(new ClientScope { Scope = scope });
@@ -385,7 +295,7 @@ public partial class ClientCreateService(
         await _clientConfigurationValidator.ValidateAsync(validationContext, cancellationToken);
 
         if (!validationContext.IsValid)
-            return await DenyInvalidClientConfigurationAsync(clientId!, clientName!, validationContext.ErrorMessage, cancellationToken);
+            return await DenyInvalidClientConfigurationAsync(clientId, clientName, validationContext.ErrorMessage, cancellationToken);
 
         try
         {
@@ -397,18 +307,18 @@ public partial class ClientCreateService(
                 clientId, clientName,
                 Details: $"Created client '{clientName}'"), cancellationToken);
 
-            return ClientCreateResult.Succeeded(clientId!, plaintextSecret);
+            return ClientCreateResult.Succeeded(clientId, plaintextSecret);
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
-            await AuditDeniedAsync(AuditReasonCode.NameCollision, clientId!, clientName!,
+            await AuditDeniedAsync(AuditReasonCode.NameCollision, clientId, clientName,
                 $"A client with ID '{clientId}' already exists.", cancellationToken);
             return ClientCreateResult.Failed("ClientId", $"A client with ID '{clientId}' already exists.",
                 AdminMutationStatus.Conflict);
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(clientId!, clientName!, ex, cancellationToken);
+            await AuditFailedAsync(clientId, clientName, ex, cancellationToken);
             throw;
         }
     }
