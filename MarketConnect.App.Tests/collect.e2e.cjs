@@ -63,4 +63,38 @@ module.exports = async function confirmProduceHandover(sharer, seeker, {app, pic
     await row.getByText(/Collected/).first().waitFor();
     assert.equal(await row.getByRole('button').count(), 0);
     console.log('US-0063 completeProduceCollection passed');
+
+    // AC-8, AC-9, AC-11, AC-18: keyboard submission, clearing an aspect and author-only editing.
+    await seeker.setViewportSize({width:375, height:720});
+    await link(seeker, 'Review exchange');
+    await link(seeker, 'Maybe later');
+    await link(seeker, 'Review exchange');
+    await seeker.getByRole('button', {name:'Submit review'}).waitFor();
+    const overall = seeker.getByRole('group', {name:'Overall experience'});
+    const stars = overall.getByRole('radio');
+    await stars.first().focus();
+    await seeker.keyboard.press('ArrowRight');
+    assert(await stars.nth(1).isChecked());
+    const quality = seeker.getByRole('group', {name:/Quality and condition/});
+    await quality.getByRole('radio', {name:'5 stars'}).check();
+    await quality.getByRole('radio', {name:'Skip'}).check();
+    assert.equal(await quality.getByRole('radio', {name:'5 stars'}).isChecked(), false);
+    assert(await seeker.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await seeker.fill('#Input_Feedback', 'Ready at the agreed time');
+    await button(seeker, 'Submit review');
+    await seeker.getByText('Review saved.').waitFor();
+    assert.equal(await seeker.inputValue('#Input_Feedback'), 'Ready at the agreed time');
+    assert(await quality.getByRole('radio', {name:'Skip'}).isChecked());
+    await seeker.fill('#Input_Feedback', 'Very fresh apples');
+    await button(seeker, 'Save changes');
+    await seeker.getByText('Review saved.').waitFor();
+    await seeker.reload();
+    assert.equal(await seeker.inputValue('#Input_Feedback'), 'Very fresh apples');
+    await sharer.goto(exchange);
+    await link(sharer, 'Review exchange');
+    assert.equal(await sharer.inputValue('#Input_Feedback'), '');
+    assert.equal(await sharer.locator('input[name="Input.Quality"]').count(), 0);
+    assert(!(await sharer.content()).includes('Very fresh apples'));
+    await seeker.setViewportSize(size);
+    console.log('US-0063 privateReview passed');
 };

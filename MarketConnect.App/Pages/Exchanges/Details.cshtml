@@ -93,6 +93,10 @@
         <h2 id="completed-heading">Collection complete</h2>
         <p>Both of you confirmed collection · @RequestDisplay.IrishTime(completed)</p>
         <p>The listing is closed. This exchange cannot be cancelled. There is nothing to return.</p>
+        @if (Model.HandoverEnabled && exchange.Kind == OfferKind.Produce)
+        {
+            <p><a asp-page="/Exchanges/Review" asp-route-id="@exchange.Id">Review exchange</a></p>
+        }
     </section>
 }
 else if (!Model.CanAct)

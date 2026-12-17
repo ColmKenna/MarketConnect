@@ -11,6 +11,7 @@ builder.Services.AddScoped<VerificationWorkflow>();
 builder.Services.AddScoped<ModerationWorkflow>();
 builder.Services.AddScoped<RequestWorkflow>();
 builder.Services.AddScoped<ExchangeWorkflow>();
+builder.Services.AddScoped<ReviewWorkflow>();
 builder.Services.AddHostedService<ReviewClock>();
 builder.Services.AddHostedService<RequestClock>();
 builder.Services.AddHostedService<ExchangeClock>();

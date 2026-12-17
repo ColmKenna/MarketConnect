@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217095905_ProduceCollection";
+    public override string LastMigrationId => "20261217110613_PrivateReviews";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -739,6 +739,69 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Profiles");
             });
 
+        modelBuilder.Entity("MarketConnect.Domain.SharingReview", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("Accuracy")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("AuthorId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("AuthorRole")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Communication")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ExchangeId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Feedback")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<int>("Overall")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Punctuality")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Quality")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("RecipientId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("Respect")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("SubmittedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("Version")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AuthorId");
+
+                b.HasIndex("ExchangeId", "AuthorId")
+                    .IsUnique();
+
+                b.HasIndex("RecipientId", "SubmittedAt");
+
+                b.ToTable("SharingReviews");
+            });
+
         modelBuilder.Entity("MarketConnect.Domain.TermsProposal", b =>
             {
                 b.Property<Guid>("Id")
@@ -1007,6 +1070,27 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("MarketConnect.Domain.SharingProfile", null)
                     .WithMany()
                     .HasForeignKey("MemberProfileId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("MarketConnect.Domain.SharingReview", b =>
+            {
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("AuthorId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.Exchange", null)
+                    .WithMany()
+                    .HasForeignKey("ExchangeId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("MarketConnect.Domain.SharingProfile", null)
+                    .WithMany()
+                    .HasForeignKey("RecipientId")
                     .OnDelete(DeleteBehavior.NoAction)
                     .IsRequired();
             });

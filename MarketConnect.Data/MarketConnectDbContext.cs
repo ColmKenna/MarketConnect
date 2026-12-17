@@ -20,6 +20,7 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
     public DbSet<Exchange> Exchanges => Set<Exchange>();
     public DbSet<TermsProposal> TermsProposals => Set<TermsProposal>();
     public DbSet<ExchangeMessage> ExchangeMessages => Set<ExchangeMessage>();
+    public DbSet<SharingReview> SharingReviews => Set<SharingReview>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -120,5 +121,13 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         messages.HasOne<Exchange>().WithMany().HasForeignKey(x => x.ExchangeId).OnDelete(DeleteBehavior.NoAction);
         messages.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
         messages.HasIndex(x => new { x.ExchangeId, x.SentAt });
+
+        var reviews = builder.Entity<SharingReview>();
+        reviews.HasOne<Exchange>().WithMany().HasForeignKey(x => x.ExchangeId).OnDelete(DeleteBehavior.NoAction);
+        reviews.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
+        reviews.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.NoAction);
+        // At most one review per exchange and author, including concurrent submissions.
+        reviews.HasIndex(x => new { x.ExchangeId, x.AuthorId }).IsUnique();
+        reviews.HasIndex(x => new { x.RecipientId, x.SubmittedAt });
     }
 }

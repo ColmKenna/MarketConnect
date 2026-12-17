@@ -86,5 +86,13 @@ public static class ExchangeRules
 
     public static Expression<Func<Exchange, bool>> IsActive { get; } = e => ActiveStates.Contains(e.State);
 
+    public const int ReviewFeedbackMaxLength = 500;
+    public const int ReviewMinScore = 1;
+    public const int ReviewMaxScore = 5;
+    public static readonly TimeSpan ReviewWindow = TimeSpan.FromDays(14);
+
     public static bool ReviewsPermitted(ExchangeState state) => state == ExchangeState.Completed;
+
+    public static bool ReviewEligible(ExchangeState state, OfferKind kind, DateTimeOffset? endedAt) =>
+        ReviewsPermitted(state) && kind == OfferKind.Produce && endedAt != null;
 }
