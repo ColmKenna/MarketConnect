@@ -18,7 +18,19 @@
     <input type="hidden" asp-for="Version" />
     <div hidden="@(Model.Preview != null)">
         <strong>@Model.Kind</strong>
-        <label>Title<input asp-for="Input.Title" maxlength="100" required /></label>
+        @if (Model.OnLoanUntil is { } due)
+        {
+            <input type="hidden" asp-for="Input.Title" />
+            <dl>
+                <dt>Title</dt><dd>@Model.Input.Title</dd>
+                <dt>Availability</dt><dd>On loan · back by @RequestDisplay.Date(due)</dd>
+            </dl>
+            <p>Managed by the loan. Change the due date from the exchange.</p>
+        }
+        else
+        {
+            <label>Title<input asp-for="Input.Title" maxlength="100" required /></label>
+        }
         <aside>Keep addresses, email and phone numbers private. Check your description and photographs before publishing.</aside>
         <label>Description<textarea asp-for="Input.Description" maxlength="2000" rows="5" required></textarea></label>
         <label>Pickup town or locality<input asp-for="Input.Pickup" list="towns" required autocomplete="off" /></label>

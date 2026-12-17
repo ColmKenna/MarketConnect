@@ -52,6 +52,8 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
             TempData["Notice"] = "This produce was collected. The listing is closed.";
         else if (offer.ModerationStatus != ListingModerationStatus.None || offer.SuspensionHidden)
             TempData["Notice"] = "This offer cannot be changed while under moderation or suspension.";
+        else if (await db.Exchanges.AnyAsync(e => e.ListingId == id && e.State == ExchangeState.OnLoan, ct))
+            TempData["Notice"] = "The item is on loan, so the loan manages its availability.";
         else if (offer.Expired(Today) || version != offer.Version)
             TempData["Notice"] = "This offer changed or expired. Check its current status.";
         else

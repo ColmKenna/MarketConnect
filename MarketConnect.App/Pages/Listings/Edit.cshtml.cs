@@ -23,6 +23,8 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
     [BindProperty] public string? Confirmation { get; set; }
     public OfferView? Preview { get; private set; }
     public string? SoftRemovalReason { get; private set; }
+    // Set while the item is on loan. Its title, availability and due date are then managed by the loan.
+    public DateOnly? OnLoanUntil { get; private set; }
     public DateOnly Today => discovery.Today;
 
     public async Task<IActionResult> OnGetAsync(Guid? id, OfferKind kind, CancellationToken ct)
@@ -40,7 +42,11 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
             return RedirectToPage("Removed", new { id = offer.Id });
         if (offer.Expired(Today)) return RedirectToPage("Mine");
-        if (await HeldAsync(offer.Id, ct)) return Held();
+        if (await HoldAsync(offer.Id, ct) is { } hold)
+        {
+            if (!hold.OnLoan) return Held();
+            OnLoanUntil = hold.DueOn;
+        }
         if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
         {
             bool awaitingReview = await db.ModerationCases.AnyAsync(x =>
@@ -87,7 +93,13 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             if (prior?.CollectedAt != null) return NotFound();
             if (prior != null && prior.ModerationStatus == ListingModerationStatus.ModerationRemoved)
                 return StatusCode(403);
-            if (prior != null && await HeldAsync(prior.Id, ct)) return Held();
+            if (prior != null && await HoldAsync(prior.Id, ct) is { } hold)
+            {
+                if (!hold.OnLoan) return Held();
+                OnLoanUntil = hold.DueOn;
+                // Exchange history names the listing by its title, so the title stays as agreed until the return.
+                if (Input.Title != prior.Title) return ProblemPage("The title can't change while the item is on loan.");
+            }
             if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
                 SoftRemovalReason = prior.ModerationReason;
             if (id.HasValue != (prior != null) || (prior != null &&
@@ -187,8 +199,13 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         }
     }
 
-    private Task<bool> HeldAsync(Guid id, CancellationToken ct) =>
-        db.Exchanges.Where(ExchangeRules.IsActive).AnyAsync(e => e.ListingId == id, ct);
+    private sealed record Hold(bool OnLoan, DateOnly? DueOn);
+
+    // Before handover a hold locks the whole listing. During a loan the description, photographs and pickup area
+    // can change.
+    private Task<Hold?> HoldAsync(Guid id, CancellationToken ct) =>
+        db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive).Where(e => e.ListingId == id)
+            .Select(e => new Hold(e.State == ExchangeState.OnLoan, e.DueOn)).SingleOrDefaultAsync(ct);
 
     private IActionResult Held()
     {

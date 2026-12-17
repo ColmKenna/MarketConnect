@@ -271,5 +271,65 @@ public sealed class LoanPageTests(RequestSite site)
         Assert.Contains(drillTitle, lent[lent.IndexOf("id=\"lent-out-heading\"", StringComparison.Ordinal)..]);
         Assert.Contains("with James", lent);
     }
+
+    private static Dictionary<string, string> FormFields(string html)
+    {
+        using var document = new HtmlParser().ParseDocument(html);
+        var form = document.QuerySelector("form[enctype]")!;
+        return form.QuerySelectorAll("input[name], textarea[name]")
+            .Where(x => x.GetAttribute("type") is not ("checkbox" or "file"))
+            .GroupBy(x => x.GetAttribute("name")!)
+            .ToDictionary(g => g.Key, g => g.First() is AngleSharp.Html.Dom.IHtmlTextAreaElement area
+                ? area.Value : g.First().GetAttribute("value") ?? "");
+    }
+
+    [Fact, Trait("AC", "AC-6")]
+    public async Task SharerEditsTheDescriptionDuringALoanWhileTitleAndAvailabilityStayLocked()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var edit = $"/Listings/Edit/{c.Exchange.ListingId}";
+        await using (var seed = site.Database.Open())
+        {
+            // Item listings need a photograph to save.
+            seed.ListingPhotos.Add(new ListingPhoto { OwnerId = c.Sharer.Id, Jpeg = [1], ListingId = c.Exchange.ListingId });
+            await seed.SaveChangesAsync();
+        }
+        using var sarah = site.Client(c.Sharer.Subject);
+        var mine = WebUtility.HtmlDecode(await sarah.GetStringAsync("/Listings/Mine"));
+        Assert.Contains(edit, mine);
+        Assert.DoesNotContain("Mark unavailable", mine);
+
+        var form = WebUtility.HtmlDecode(await sarah.GetStringAsync(edit));
+        Assert.Contains("Managed by the loan. Change the due date from the exchange.", form);
+        Assert.Contains($"On loan · back by {RequestDisplay.Date(c.DueOn)}", form);
+
+        var fields = FormFields(form);
+        fields["Input.Description"] = "Cordless, with two batteries";
+        fields["action"] = "save";
+        using var preview = await sarah.PostAsync(edit, new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var confirm = FormFields(await preview.Content.ReadAsStringAsync());
+        confirm["action"] = "confirm";
+        using var saved = await sarah.PostAsync(edit, new FormUrlEncodedContent(confirm));
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        await using var db = site.Database.Open();
+        var listing = await db.Listings.AsNoTracking().SingleAsync(l => l.Id == c.Exchange.ListingId);
+        Assert.Equal("Cordless, with two batteries", listing.Description);
+
+        var forged = FormFields(await sarah.GetStringAsync(edit));
+        forged["Input.Title"] = "Renamed drill";
+        forged["action"] = "save";
+        using var refused = await sarah.PostAsync(edit, new FormUrlEncodedContent(forged));
+        Assert.Contains("The title can't change while the item is on loan.", WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync()));
+
+        using var pause = await sarah.PostAsync("/Listings/Mine", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = Token(mine), ["id"] = listing.Id.ToString(), ["version"] = listing.Version.ToString()
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, pause.StatusCode);
+        Assert.Contains("the loan manages its availability", WebUtility.HtmlDecode(await sarah.GetStringAsync("/Listings/Mine")));
+        var after = await db.Listings.AsNoTracking().SingleAsync(l => l.Id == listing.Id);
+        Assert.Equal((listing.Title, false, listing.Version), (after.Title, after.Paused, after.Version));
+    }
 }
 

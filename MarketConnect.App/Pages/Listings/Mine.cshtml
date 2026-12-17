@@ -62,11 +62,14 @@
             <form method="post">
                 <input type="hidden" name="id" value="@offer.Id" />
                 <input type="hidden" name="version" value="@offer.Version" />
-                @if (!held)
+                @if (!held || onLoanUntil != null)
                 {
                     <a asp-page="Edit" asp-route-id="@offer.Id">Edit</a>
                 }
-                <button>@(offer.Paused ? "Make available" : "Mark unavailable")</button>
+                @if (onLoanUntil == null)
+                {
+                    <button>@(offer.Paused ? "Make available" : "Mark unavailable")</button>
+                }
             </form>
         }
     </article>
