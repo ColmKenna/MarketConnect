@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
+using Duende.IdentityServer.Services;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Registration;
 using MarketConnect.Admin.Services.Users;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Identity;
@@ -768,6 +770,250 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.Null(await userManager.FindByIdAsync(userId));
             Assert.Single(grantDb.PersistedGrants.Where(grant => grant.SubjectId == userId));
+        });
+    }
+
+    private static async Task<ApplicationUser> CreateConfirmedMemberAsync(UserManager<ApplicationUser> userManager,
+        string tag, string suffix, Guid? sessionVersion = null)
+    {
+        var user = new ApplicationUser
+        {
+            UserName = $"{tag}-member-{suffix}",
+            Email = $"{tag}-member-{suffix}@sales.local",
+            FullName = $"{tag} Member {suffix}",
+            ProfileNameSeed = $"Profile{suffix}",
+            EmailConfirmed = true,
+            RegistrationConsentUtc = DateTimeOffset.UtcNow,
+            SessionVersion = sessionVersion ?? Guid.NewGuid(),
+            LockoutEnabled = true
+        };
+        IdentityResult result = await userManager.CreateAsync(user, "Password123!");
+        Assert.True(result.Succeeded);
+        return user;
+    }
+
+    [Fact]
+    public async Task RevokeUserAccessAsync_Member_RotatesSecurityStampAndSessionVersionAndInvalidatesOldSession()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        const string issuer = "https://localhost";
+        string userId = string.Empty;
+        string? initialStamp = null;
+        Guid initialVersion = Guid.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser member = await CreateConfirmedMemberAsync(userManager, tag, "revoke");
+            userId = member.Id;
+            initialStamp = member.SecurityStamp;
+            initialVersion = member.SessionVersion!.Value;
+
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, initialVersion.ToString("N"), CancellationToken.None));
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserAccessRevokeResult result = await service.RevokeUserAccessAsync(
+                new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            ApplicationUser? updated = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(updated);
+            Assert.NotEqual(initialStamp, updated!.SecurityStamp);
+            Assert.NotNull(updated.SessionVersion);
+            Assert.NotEqual(initialVersion, updated.SessionVersion);
+
+            Assert.False(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, initialVersion.ToString("N"), CancellationToken.None));
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, updated.SessionVersion!.Value.ToString("N"), CancellationToken.None));
+        });
+    }
+
+    [Fact]
+    public async Task RevokeUserAccessAsync_StaffAccountWithoutMemberSession_LeavesSessionVersionNull()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+        string? initialStamp = null;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser staff = await CreateUserAsync(userManager, tag, "staff-revoke");
+            userId = staff.Id;
+            initialStamp = staff.SecurityStamp;
+            Assert.Null(staff.RegistrationConsentUtc);
+            Assert.Null(staff.SessionVersion);
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserAccessRevokeResult result = await service.RevokeUserAccessAsync(
+                new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser? updated = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(updated);
+            Assert.NotEqual(initialStamp, updated!.SecurityStamp);
+            Assert.Null(updated.RegistrationConsentUtc);
+            Assert.Null(updated.SessionVersion);
+        });
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_Member_RotatesSecurityStampAndSessionVersionAndInvalidatesOldSession()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        const string issuer = "https://localhost";
+        string userId = string.Empty;
+        string? initialStamp = null;
+        Guid initialVersion = Guid.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser member = await CreateConfirmedMemberAsync(userManager, tag, "reset");
+            userId = member.Id;
+            initialStamp = member.SecurityStamp;
+            initialVersion = member.SessionVersion!.Value;
+
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, initialVersion.ToString("N"), CancellationToken.None));
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            PasswordResetResult result = await service.ResetPasswordAsync(UserId.Create(userId), "NewPassword123!");
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            ApplicationUser? updated = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(updated);
+            Assert.NotEqual(initialStamp, updated!.SecurityStamp);
+            Assert.NotNull(updated.SessionVersion);
+            Assert.NotEqual(initialVersion, updated.SessionVersion);
+
+            Assert.False(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, initialVersion.ToString("N"), CancellationToken.None));
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, updated.SessionVersion!.Value.ToString("N"), CancellationToken.None));
+        });
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_StaffAccountWithoutMemberSession_LeavesSessionVersionNull()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser staff = await CreateUserAsync(userManager, tag, "staff-reset");
+            userId = staff.Id;
+            Assert.Null(staff.RegistrationConsentUtc);
+            Assert.Null(staff.SessionVersion);
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            PasswordResetResult result = await service.ResetPasswordAsync(UserId.Create(userId), "NewPassword123!");
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser? updated = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(updated);
+            Assert.Null(updated!.RegistrationConsentUtc);
+            Assert.Null(updated.SessionVersion);
+        });
+    }
+
+    [Fact]
+    public async Task SuspendUserAsync_Member_InvalidatesSessionAndProfileServiceImmediately()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        const string issuer = "https://localhost";
+        string userId = string.Empty;
+        string sessionVersion = string.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser member = await CreateConfirmedMemberAsync(userManager, tag, "suspend");
+            userId = member.Id;
+            sessionVersion = member.SessionVersion!.Value.ToString("N");
+
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, sessionVersion, CancellationToken.None));
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserSuspendResult result = await service.SuspendUserAsync(
+                new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            MemberAccess access = sp.GetRequiredService<MemberAccess>();
+            IProfileService profileService = sp.GetRequiredService<IProfileService>();
+            var memberClient = new Duende.IdentityServer.Models.Client { ClientId = MemberClient.Id };
+            var subject = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim("sub", userId),
+                new Claim(MemberClient.SessionVersionClaim, sessionVersion)
+            ], "Identity.Application"));
+
+            Assert.False(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, sessionVersion, CancellationToken.None));
+
+            var isActiveContext = new Duende.IdentityServer.Models.IsActiveContext(subject, memberClient, "test");
+            await profileService.IsActiveAsync(isActiveContext, CancellationToken.None);
+            Assert.False(isActiveContext.IsActive);
+
+            var profileContext = new Duende.IdentityServer.Models.ProfileDataRequestContext(subject, memberClient, "test",
+                ["member", "profile_name", "email", MemberClient.SessionVersionClaim]);
+            await profileService.GetProfileDataAsync(profileContext, CancellationToken.None);
+            Assert.Empty(profileContext.IssuedClaims);
+
+            // Unlocking restores session and profile eligibility.
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserUnlockResult unlockResult = await service.UnlockUserAsync(UserId.Create(userId));
+            Assert.Equal(UserUnlockStatus.Succeeded, unlockResult.Status);
+
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, sessionVersion, CancellationToken.None));
+
+            var restoredActiveContext = new Duende.IdentityServer.Models.IsActiveContext(subject, memberClient, "test");
+            await profileService.IsActiveAsync(restoredActiveContext, CancellationToken.None);
+            Assert.True(restoredActiveContext.IsActive);
+
+            var restoredProfileContext = new Duende.IdentityServer.Models.ProfileDataRequestContext(subject, memberClient, "test",
+                ["member", "profile_name", "email", MemberClient.SessionVersionClaim]);
+            await profileService.GetProfileDataAsync(restoredProfileContext, CancellationToken.None);
+            Assert.Contains(restoredProfileContext.IssuedClaims, c => c.Type == "member" && c.Value == "true");
         });
     }
 }

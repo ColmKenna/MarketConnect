@@ -394,6 +394,9 @@ public sealed class EfIdentityUserAdministrationStore(
             if (!stampResult.Succeeded)
                 throw new InvalidOperationException("The user's security stamp could not be updated.");
 
+            if (RotateSessionVersionIfMember(user))
+                await _dbContext.SaveChangesAsync(cancellationToken);
+
             await transaction.CommitAsync(cancellationToken);
             outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.Succeeded, targetName);
         });
@@ -431,6 +434,8 @@ public sealed class EfIdentityUserAdministrationStore(
                 outcome = new PasswordResetOutcome(PasswordResetStatus.ValidationFailed, targetName, errorMessage);
                 return;
             }
+
+            RotateSessionVersionIfMember(user);
 
             await _dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -533,6 +538,20 @@ public sealed class EfIdentityUserAdministrationStore(
         });
 
         return outcome;
+    }
+
+    private static bool RotateSessionVersionIfMember(ApplicationUser user)
+    {
+        if (user.RegistrationConsentUtc is null && user.SessionVersion is null)
+            return false;
+
+        Guid updated = Guid.NewGuid();
+        while (updated == user.SessionVersion)
+            updated = Guid.NewGuid();
+
+        user.SessionVersion = updated;
+        user.ConcurrencyStamp = Guid.NewGuid().ToString();
+        return true;
     }
 
     private static IQueryable<ApplicationUser> ApplyFilter(IQueryable<ApplicationUser> query, string? filter)
