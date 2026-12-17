@@ -26,4 +26,14 @@ public static class ListingVisibility
         var held = exchanges.Where(ExchangeRules.IsActive).Select(e => e.ListingId);
         return listings.WhereCurrent(today).Where(x => !x.Paused && !held.Contains(x.Id));
     }
+
+    // Listings search shows: the requestable ones, and items out on loan, which show when they are due back but can't
+    // be requested. A hold before handover stays out of search.
+    public static IQueryable<Listing> WhereSearchable(this IQueryable<Listing> listings, DateOnly today,
+        IQueryable<Exchange> exchanges)
+    {
+        var heldBeforeHandover = exchanges.Where(ExchangeRules.IsActive).Where(e => e.State != ExchangeState.OnLoan)
+            .Select(e => e.ListingId);
+        return listings.WhereCurrent(today).Where(x => !x.Paused && !heldBeforeHandover.Contains(x.Id));
+    }
 }

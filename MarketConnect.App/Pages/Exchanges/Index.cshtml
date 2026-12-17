@@ -1,8 +1,30 @@
 @page
 @using MarketConnect.App
+@using MarketConnect.Data
 @model MarketConnect.App.Pages.Exchanges.IndexModel
 @{ ViewData["Title"] = "Exchanges"; }
 <h1>Exchanges</h1>
+@foreach (var (heading, id, loans) in new[] { ("Borrowed", "borrowed", Model.Borrowed), ("Lent out", "lent-out", Model.LentOut) })
+{
+    <section aria-labelledby="@id-heading">
+        <h2 id="@id-heading">@heading</h2>
+        @if (loans.Count == 0)
+        {
+            <p>Items appear here once both of you confirm the handover.</p>
+        }
+        @foreach (ExchangeSummary loan in loans)
+        {
+            var counterparty = ExchangeDisplay.Counterparty(loan, Model.MemberId);
+            var status = Model.Overdue(loan) ? "Overdue" : loan.DueOn == Model.Today ? "Due today" : "On loan";
+            <article>
+                <a asp-page="/Exchanges/Details" asp-route-id="@loan.Id" asp-fragment="loan">@loan.ListingTitle</a>
+                <p><strong>@status</strong> · due back by @RequestDisplay.Date(loan.DueOn!.Value) ·
+                    @(loan.SeekerId == Model.MemberId ? "from" : "with") @counterparty.Name</p>
+            </article>
+        }
+    </section>
+}
+<h2>All exchanges</h2>
 @if (Model.Exchanges.Count == 0) { <p>When you accept a request, or one of yours is accepted, the exchange appears here.</p> }
 @foreach (var exchange in Model.Exchanges)
 {

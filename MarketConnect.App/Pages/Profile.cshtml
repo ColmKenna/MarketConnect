@@ -110,10 +110,10 @@ else if (Model.Profile is { } profile)
         }
     </section>
     <h2>Listings</h2>
-    var held = await DiscoveryService.HeldIdsAsync(profileId, HttpContext.RequestAborted);
+    var holds = await DiscoveryService.HoldsAsync(profileId, HttpContext.RequestAborted);
     @foreach (var offer in await DiscoveryService.ProfileOffersAsync(profileId, HttpContext.RequestAborted))
     {
-        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = held.Contains(offer.Id), Reputation = Model.Reviews?.Summary }" />
+        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = holds.ContainsKey(offer.Id), OnLoanUntil = holds.GetValueOrDefault(offer.Id), Reputation = Model.Reviews?.Summary }" />
     }
     @if (Model.IsOwner)
     {

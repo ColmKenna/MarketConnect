@@ -10,6 +10,7 @@
     <label>Radius<select asp-for="Radius">
         @foreach (int radius in MarketConnect.App.Pages.DiscoverModel.Radii) { <option value="@radius">@radius km</option> }
     </select></label>
+    <label><input type="checkbox" name="AvailableNow" value="true" checked="@Model.AvailableNow" /> Available now only</label>
     <button class="action">@(Model.Error == null ? "Search" : "Try again")</button>
     <span role="status" id="searching"></span>
 </form>
@@ -24,14 +25,14 @@
     }
     @if (next > 0)
     {
-        <a asp-page="/Discover" asp-route-areaName="@Model.AreaName" asp-route-radius="@next" asp-route-kind="@Model.Kind" asp-route-keyword="@Model.Keyword">Expand search to @next km</a>
+        <a asp-page="/Discover" asp-route-areaName="@Model.AreaName" asp-route-radius="@next" asp-route-kind="@Model.Kind" asp-route-keyword="@Model.Keyword" asp-route-availableNow="@(Model.AvailableNow ? "true" : null)">Expand search to @next km</a>
     }
     @foreach (var result in results) { <partial name="_Offer" model="result" /> }
     @if (Model.Batch > 1 || Model.More)
     {
         @foreach (int batch in new[]{Model.Batch - 1, Model.Batch + 1}.Where(b => b > 0 && (b < Model.Batch || Model.More)))
         {
-            <a asp-page="/Discover" asp-route-areaName="@Model.AreaName" asp-route-kind="@Model.Kind" asp-route-keyword="@Model.Keyword" asp-route-radius="@Model.Radius" asp-route-batch="@batch">@(batch < Model.Batch ? "Previous" : "Next") results</a>
+            <a asp-page="/Discover" asp-route-areaName="@Model.AreaName" asp-route-kind="@Model.Kind" asp-route-keyword="@Model.Keyword" asp-route-radius="@Model.Radius" asp-route-availableNow="@(Model.AvailableNow ? "true" : null)" asp-route-batch="@batch">@(batch < Model.Batch ? "Previous" : "Next") results</a>
         }
     }
     <partial name="_Prompt" model="Model.Viewer" />

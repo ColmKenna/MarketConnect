@@ -8,8 +8,15 @@
     <partial name="_Offer" model="result" />
     @if (Model.Hold is { } hold)
     {
-        <p role="status"><strong>Held for an exchange.</strong>
-            @(hold.ExpectedBack is { } back ? $"Expected back by {RequestDisplay.Date(back)}." : "It can't be requested at the moment.")</p>
+        @if (hold is { OnLoan: true, ExpectedBack: { } due })
+        {
+            <p role="status"><strong>On loan · back by @RequestDisplay.Date(due).</strong> It can't be requested until it's returned.</p>
+        }
+        else
+        {
+            <p role="status"><strong>Held for an exchange.</strong>
+                @(hold.ExpectedBack is { } back ? $"Expected back by {RequestDisplay.Date(back)}." : "It can't be requested at the moment.")</p>
+        }
     }
     else if (result.Viewer == null)
     {

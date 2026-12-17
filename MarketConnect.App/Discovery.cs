@@ -9,6 +9,8 @@ public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
     SharingProfile? Viewer, bool Detail = false, bool Preview = false)
 {
     public bool Held { get; init; }
+    // The due date when the hold is a loan. Nothing else about the loan or the borrower is shown.
+    public DateOnly? OnLoanUntil { get; init; }
     public ReputationSummary? Reputation { get; init; }
 }
 
@@ -26,8 +28,11 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 
     public IQueryable<Listing> Current => db.Listings.AsNoTracking().WhereCurrent(Today);
 
-    // What Members can find and request. A paused or held listing stays out of search and request forms.
+    // What Members can request. A paused or held listing stays out of request forms.
     public IQueryable<Listing> Requestable => db.Listings.AsNoTracking().WhereRequestable(Today, db.Exchanges);
+
+    // What Members can find: the requestable listings and items out on loan.
+    public IQueryable<Listing> Searchable => db.Listings.AsNoTracking().WhereSearchable(Today, db.Exchanges);
 
     public async Task<Locality?> ProfileLocationAsync(Guid id, CancellationToken ct) =>
         Localities.Get(await db.Profiles.Where(p => p.Id == id).Select(p => p.ResidentialLocalityId).SingleOrDefaultAsync(ct));
@@ -35,9 +40,16 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
     public Task<List<Listing>> ProfileOffersAsync(Guid id, CancellationToken ct) =>
         Summaries(Current.Where(x => x.OwnerId == id).OrderBy(x => x.Paused).ThenBy(x => x.Title)).ToListAsync(ct);
 
-    public Task<HashSet<Guid>> HeldIdsAsync(Guid ownerId, CancellationToken ct) =>
-        db.Exchanges.Where(ExchangeRules.IsActive).Where(e => e.SharerId == ownerId)
-            .Select(e => e.ListingId).ToHashSetAsync(ct);
+    // The owner's listings held by an active exchange, with the due date when the hold is a loan.
+    public Task<Dictionary<Guid, DateOnly?>> HoldsAsync(Guid ownerId, CancellationToken ct) =>
+        db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive).Where(e => e.SharerId == ownerId)
+            .Select(e => new { e.ListingId, Due = e.State == ExchangeState.OnLoan ? e.DueOn : null })
+            .ToDictionaryAsync(x => x.ListingId, x => x.Due, ct);
+
+    // Due dates of the listings among these that are out on loan.
+    public Task<Dictionary<Guid, DateOnly>> LoanDueDatesAsync(IReadOnlyCollection<Guid> listingIds, CancellationToken ct) =>
+        db.Exchanges.AsNoTracking().Where(e => e.State == ExchangeState.OnLoan && listingIds.Contains(e.ListingId))
+            .Select(e => new { e.ListingId, e.DueOn }).ToDictionaryAsync(x => x.ListingId, x => x.DueOn!.Value, ct);
 
     // Keep image bytes and private account data out of list queries.
     public static IQueryable<Listing> Summaries(IQueryable<Listing> query) =>
@@ -60,21 +72,22 @@ public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
         });
 
     public async Task<List<Listing>> SearchAsync(Locality origin, int radius, OfferKind? kind, string? keyword,
-        int skip, CancellationToken ct)
+        int skip, CancellationToken ct, bool availableNow = false)
     {
         // The OPENJSON rank rows have no EF key. Page their IDs first so photo collections
         // are correlated only against keyed listings, rechecking visibility before rendering.
-        var page = await Nearby(origin, radius, kind, keyword).Skip(skip).Take(21)
+        var page = await Nearby(origin, radius, kind, keyword, availableNow).Skip(skip).Take(21)
             .Select(x => new { x.Id, x.Version }).ToListAsync(ct);
         if (page.Count == 0) return [];
         var ids = page.Select(x => x.Id).ToArray();
-        var rows = await Summaries(Requestable.Where(x => ids.Contains(x.Id))).ToListAsync(ct);
+        var rows = await Summaries((availableNow ? Requestable : Searchable).Where(x => ids.Contains(x.Id))).ToListAsync(ct);
         return page.Join(rows, key => key, x => new { x.Id, x.Version }, (_, offer) => offer).ToList();
     }
 
-    public IQueryable<Listing> Nearby(Locality origin, int radius, OfferKind? kind, string? keyword)
+    public IQueryable<Listing> Nearby(Locality origin, int radius, OfferKind? kind, string? keyword,
+        bool availableNow = false)
     {
-        var matches = Requestable;
+        var matches = availableNow ? Requestable : Searchable;
         if (kind != null) matches = matches.Where(x => x.Kind == kind);
         if (!string.IsNullOrWhiteSpace(keyword))
         {

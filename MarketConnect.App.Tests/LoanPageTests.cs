@@ -196,5 +196,80 @@ public sealed class LoanPageTests(RequestSite site)
         using var result = await Post(client, c.Exchange.Id, "ConfirmReturn", html, new() { ["Version"] = c.Exchange.Version.ToString() });
         Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
     }
+
+    // Gives the loan's listing a unique title, so search finds it among other tests' listings.
+    private async Task<string> RetitleAsync(Guid listingId)
+    {
+        var title = $"Drill {Guid.NewGuid():N}";
+        await using var db = site.Database.Open();
+        await db.Listings.Where(l => l.Id == listingId).ExecuteUpdateAsync(set => set.SetProperty(l => l.Title, title));
+        return title;
+    }
+
+    [Fact, Trait("AC", "AC-3"), Trait("AC", "AC-20")]
+    public async Task ListingProfileAndMyListingsShowOnlyTheDueDate()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var marker = $"On loan · back by {RequestDisplay.Date(c.DueOn)}";
+        using var visitor = site.Client(null);
+        using var sarah = site.Client(c.Sharer.Subject);
+        var other = await LoanCase.AgreeAsync(site, TimeProvider.System);
+        using var aoife = site.Client(other.Seeker.Subject);
+        foreach (var client in new[] { visitor, aoife, sarah })
+        {
+            var details = WebUtility.HtmlDecode(await client.GetStringAsync($"/Listings/Details/{c.Exchange.ListingId}"));
+            Assert.Contains(marker, details);
+            Assert.DoesNotContain("Request this listing", details);
+            Assert.DoesNotContain("James", details);
+        }
+        var profile = WebUtility.HtmlDecode(await aoife.GetStringAsync($"/profiles/{c.Sharer.Id}"));
+        Assert.Contains(marker, profile);
+        Assert.DoesNotContain("James", profile);
+        Assert.Contains(marker, WebUtility.HtmlDecode(await sarah.GetStringAsync("/Listings/Mine")));
+    }
+
+    [Fact, Trait("AC", "AC-4")]
+    public async Task SearchMarksOnLoanItemsAndAvailableNowLeavesThemOut()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var title = await RetitleAsync(c.Exchange.ListingId);
+        var pending = await LoanCase.AgreeAsync(site, TimeProvider.System);
+        var pendingTitle = await RetitleAsync(pending.Exchange.ListingId);
+        using var visitor = site.Client(null);
+
+        var all = WebUtility.HtmlDecode(await visitor.GetStringAsync($"/Discover?AreaName=Maynooth&Keyword={title}"));
+        Assert.Contains(title, all);
+        Assert.Contains($"On loan · back by {RequestDisplay.Date(c.DueOn)}", all);
+        Assert.Contains("Available now only", all);
+        var now = WebUtility.HtmlDecode(await visitor.GetStringAsync($"/Discover?AreaName=Maynooth&Keyword={title}&AvailableNow=true"));
+        Assert.DoesNotContain(title, now.Replace($"value=\"{title}\"", ""));
+        var held = WebUtility.HtmlDecode(await visitor.GetStringAsync($"/Discover?AreaName=Maynooth&Keyword={pendingTitle}"));
+        Assert.Contains("It’s quiet here", held);
+    }
+
+    [Fact, Trait("AC", "AC-7")]
+    public async Task ExchangesListBorrowedAndLentOutLoansSoonestDueFirst()
+    {
+        var drill = await LoanCase.StartAsync(site, TimeProvider.System);
+        var ladder = await LoanCase.StartAsync(site, TimeProvider.System);
+        await using (var db = site.Database.Open())
+            await db.Exchanges.Where(e => e.Id == ladder.Exchange.Id).ExecuteUpdateAsync(set => set
+                .SetProperty(e => e.SeekerId, drill.Seeker.Id).SetProperty(e => e.DueOn, drill.DueOn.AddDays(-1)));
+        var drillTitle = await RetitleAsync(drill.Exchange.ListingId);
+        var ladderTitle = await RetitleAsync(ladder.Exchange.ListingId);
+
+        using var james = site.Client(drill.Seeker.Subject);
+        var html = WebUtility.HtmlDecode(await james.GetStringAsync("/Exchanges"));
+        var borrowed = html[html.IndexOf("id=\"borrowed-heading\"", StringComparison.Ordinal)..html.IndexOf("id=\"lent-out-heading\"", StringComparison.Ordinal)];
+        Assert.True(borrowed.IndexOf(ladderTitle, StringComparison.Ordinal) < borrowed.IndexOf(drillTitle, StringComparison.Ordinal));
+        Assert.Contains($"due back by {RequestDisplay.Date(drill.DueOn)}", borrowed);
+        Assert.Contains("from Sarah", borrowed);
+        Assert.Contains("Items appear here once both of you confirm the handover", html[html.IndexOf("id=\"lent-out-heading\"", StringComparison.Ordinal)..]);
+
+        using var sarah = site.Client(drill.Sharer.Subject);
+        var lent = WebUtility.HtmlDecode(await sarah.GetStringAsync("/Exchanges"));
+        Assert.Contains(drillTitle, lent[lent.IndexOf("id=\"lent-out-heading\"", StringComparison.Ordinal)..]);
+        Assert.Contains("with James", lent);
+    }
 }
 

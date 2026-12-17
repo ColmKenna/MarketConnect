@@ -12,7 +12,8 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
     public List<Listing> Offers { get; private set; } = [];
     public Dictionary<Guid, int> OpenRequests { get; private set; } = [];
     public HashSet<Guid> PendingResubmissionIds { get; private set; } = [];
-    public HashSet<Guid> HeldIds { get; private set; } = [];
+    // Listings held by an active exchange, with the due date when the hold is a loan.
+    public Dictionary<Guid, DateOnly?> Holds { get; private set; } = [];
     public DateOnly Today => discovery.Today;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
@@ -32,7 +33,7 @@ public sealed class MineModel(SharingProfiles profiles, Discovery discovery, Mar
             .GroupBy(r => r.ListingId)
             .Select(g => new { ListingId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ListingId, x => x.Count, ct);
-        HeldIds = await discovery.HeldIdsAsync(owner.Id, ct);
+        Holds = await discovery.HoldsAsync(owner.Id, ct);
         return Page();
     }
 
