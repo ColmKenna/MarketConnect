@@ -66,7 +66,7 @@ module.exports = async function discover(browser, owner, reader, app, profile) {
     assert.doesNotMatch(await visitor.content(), /verified|vouches|\/profiles\/|@example\.test/i);
     assert(await visitor.locator('article img').evaluate(img => img.naturalWidth > 0));
     assert(await visitor.evaluate(() => document.body.scrollWidth <= window.innerWidth));
-    await visitor.screenshot({path:'../artifacts/discover/visitor.png', fullPage:true});
+    await visitor.screenshot({path:'../../artifacts/discover/visitor.png', fullPage:true});
 
     // AC-13, AC-14, AC-8
     await reader.goto(detail);
@@ -87,7 +87,7 @@ module.exports = async function discover(browser, owner, reader, app, profile) {
     await reader.goto(detail);
     await reader.getByText(/Member distance · About/).waitFor();
     await reader.getByText('In your area').waitFor();
-    await reader.screenshot({path:'../artifacts/discover/member.png', fullPage:true});
+    await reader.screenshot({path:'../../artifacts/discover/member.png', fullPage:true});
     await link(owner, 'My listings');
     await button(owner, 'Mark unavailable');
     await owner.getByText(/Item · Unavailable/).waitFor();

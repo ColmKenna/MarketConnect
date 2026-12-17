@@ -29,12 +29,12 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\MarketConnect.Admin\MarketConnect.Admin.csproj"/>
-        <ProjectReference Include="..\MarketConnect.Admin.Services\MarketConnect.Admin.Services.csproj"/>
+        <ProjectReference Include="..\..\..\src\MarketConnect.Admin\MarketConnect.Admin.csproj"/>
+        <ProjectReference Include="..\..\..\src\MarketConnect.Admin.Services\MarketConnect.Admin.Services.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Content Include="..\MarketConnect.Admin\Data\AdoptionScripts\MigrationAdoption.sql"
+        <Content Include="..\..\..\src\MarketConnect.Admin\Data\AdoptionScripts\MigrationAdoption.sql"
                  Link="Data\AdoptionScripts\MigrationAdoption.sql"
                  CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>

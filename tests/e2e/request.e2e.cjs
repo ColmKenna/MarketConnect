@@ -117,7 +117,7 @@ async function listingRow(page) {
         const prompt = await main(seeker);
         assert(prompt.includes('Request ' + quoted));
         assert(prompt.includes('An account lets you request listings, receive Activity alerts and see Member distance and verification details.'));
-        await seeker.screenshot({path:'../artifacts/request/join.png', fullPage:true});
+        await seeker.screenshot({path:'../../artifacts/request/join.png', fullPage:true});
         await link(seeker, 'Not now');
         assert.equal(seeker.url(), search);
         assert.equal(await seeker.inputValue('#Keyword'), 'ladder');
@@ -154,7 +154,7 @@ async function listingRow(page) {
         const review = await main(sharer);
         assert(review.includes('NiamhAsks') && review.includes(purpose));
         assert.doesNotMatch(review, /Niamh Byrne|@example\.test/);
-        await sharer.screenshot({path:'../artifacts/request/review.png', fullPage:true});
+        await sharer.screenshot({path:'../../artifacts/request/review.png', fullPage:true});
 
         // AC-10: a material edit alerts the Seeker with the changed fields.
         await link(await listingRow(sharer), 'Edit');
@@ -199,7 +199,7 @@ async function listingRow(page) {
             await seeker.waitForTimeout(2000);
             await seeker.reload();
         }
-        await seeker.screenshot({path:'../artifacts/request/nudge.png', fullPage:true});
+        await seeker.screenshot({path:'../../artifacts/request/nudge.png', fullPage:true});
         await attention.getByRole('button', {name:'Keep open'}).click();
         await seeker.waitForURL(app + '/Requests/Details/' + secondRequest);
         await seeker.getByText(/^Kept open until /).waitFor();

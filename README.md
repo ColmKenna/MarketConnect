@@ -2,17 +2,20 @@
 
 Open `MarketConnect.slnx` with .NET 11. Aspire runs two web hosts and a SQL Server container.
 
-| Project | Responsibility |
-| --- | --- |
-| MarketConnect.Domain | Sharing profiles, visibility rules and denied profile writes. |
-| MarketConnect.App | Member sign-in, sharing home, profile views and privacy settings. |
-| MarketConnect.App.Tests | Member unit tests, SQL integration tests and the Chromium profile journey. |
-| MarketConnect.Data | SQL Server persistence for the domain. Its only project reference is Domain. |
-| MarketConnect.Admin | Duende IdentityServer, ASP.NET Core Identity and the Razor Pages console at /Admin. |
-| MarketConnect.Admin.Services | Identity administration services independent of the web host. |
-| MarketConnect.Admin.Tests | Admin unit and integration tests. |
-| MarketConnect.AppHost | Aspire orchestration and database connections. |
-| MarketConnect.ServiceDefaults | Shared telemetry and health checks. |
+| Project | Path | Responsibility |
+| --- | --- | --- |
+| MarketConnect.Domain | `src/MarketConnect.Domain` | Sharing profiles, visibility rules and denied profile writes. |
+| MarketConnect.App | `src/MarketConnect.App` | Member sign-in, sharing home, profile views and privacy settings. |
+| MarketConnect.Data | `src/MarketConnect.Data` | SQL Server persistence for the domain. Its only project reference is Domain. |
+| MarketConnect.Admin | `src/MarketConnect.Admin` | Duende IdentityServer, ASP.NET Core Identity and the Razor Pages console at /Admin. |
+| MarketConnect.Admin.Services | `src/MarketConnect.Admin.Services` | Identity administration services independent of the web host. |
+| MarketConnect.AppHost | `src/MarketConnect.AppHost` | Aspire orchestration and database connections. |
+| MarketConnect.ServiceDefaults | `src/MarketConnect.ServiceDefaults` | Shared telemetry and health checks. |
+| MarketConnect.App.UnitTests | `tests/unit/MarketConnect.App.UnitTests` | Fast member domain and authentication unit tests. |
+| MarketConnect.Admin.UnitTests | `tests/unit/MarketConnect.Admin.UnitTests` | Fast admin service, policy, validation, and page model unit tests. |
+| MarketConnect.App.IntegrationTests | `tests/integration/MarketConnect.App.IntegrationTests` | Member SQL Server and WebApplicationFactory integration tests. |
+| MarketConnect.Admin.IntegrationTests | `tests/integration/MarketConnect.Admin.IntegrationTests` | Admin WebApplicationFactory, SQLite, and SQL Server integration tests. |
+| Playwright E2E suite | `tests/e2e` | Chromium end-to-end journeys against both running hosts. |
 
 ## Application database
 
@@ -27,8 +30,8 @@ migrations. EF tooling has no default LocalDB target.
 
 ```pwsh
 dotnet tool restore
-dotnet ef dbcontext info --context MarketConnectDbContext --project MarketConnect.Data --startup-project MarketConnect.App
-dotnet ef database update --context MarketConnectDbContext --project MarketConnect.Data --startup-project MarketConnect.App
+dotnet ef dbcontext info --context MarketConnectDbContext --project src/MarketConnect.Data --startup-project src/MarketConnect.App
+dotnet ef database update --context MarketConnectDbContext --project src/MarketConnect.Data --startup-project src/MarketConnect.App
 ```
 
 For deployment, apply the `sharing` bundle to `MarketConnectDb` as described below.
@@ -65,7 +68,7 @@ purpose so existing keys can still be used. Development account names are unchan
 Before launching via Aspire, configure the required development secrets for `AppHost`:
 
 ```pwsh
-cd MarketConnect.AppHost
+cd src/MarketConnect.AppHost
 
 dotnet user-secrets set "Parameters:sql-password"            "YourStrong@SA!Password"
 dotnet user-secrets set "Parameters:razor-client-secret"     "dev-secret-for-razor-client"
@@ -73,7 +76,7 @@ dotnet user-secrets set "Parameters:blazor-client-secret"    "dev-secret-for-bla
 dotnet user-secrets set "Parameters:member-client-secret"    "dev-secret-for-member-client"
 dotnet user-secrets set "Parameters:seed-sysadmin-password"  "SysAdminPass123!"
 dotnet user-secrets set "Parameters:seed-test-user-password" "TestUserPass123!"
-cd ..
+cd ../..
 ```
 
 None of these have a built-in default. AppHost fails fast naming the missing key rather than
@@ -84,7 +87,7 @@ falling back to a committed credential.
 The AppHost uses Aspire 17.0.1. If you have an older Aspire CLI on your PATH, run `aspire update --self` before starting the AppHost.
 
 ```pwsh
-dotnet run --project MarketConnect.AppHost
+dotnet run --project src/MarketConnect.AppHost
 ```
 
 Aspire will output the URL for the **Aspire Dashboard**, from which you can monitor logs, traces, metrics, and inspect running endpoints.
@@ -136,7 +139,7 @@ dotnet user-secrets set "AdminBootstrap:Email"    "admin@your-company.example"
 dotnet user-secrets set "AdminBootstrap:Password" "<a strong password>"
 
 $env:ConnectionStrings__IdentityDb = "Server=...;Database=IdentityDb;User ID=...;Password=...;TrustServerCertificate=True"
-dotnet run --project MarketConnect.Admin -- --bootstrap-admin
+dotnet run --project src/MarketConnect.Admin -- --bootstrap-admin
 ```
 
 Credentials come from configuration — user secrets, environment variables, or your platform's
@@ -160,16 +163,16 @@ are not set.
 
 | Bundle | Database | Migrations |
 |---|---|---|
-| identity | IdentityDb | MarketConnect.Admin/Migrations/Application |
-| configuration | IdentityConfigDb | MarketConnect.Admin/Migrations/Configuration |
-| operational | IdentityOperationalDb | MarketConnect.Admin/Migrations/Operational |
-| sharing | MarketConnectDb | MarketConnect.Data/Migrations |
+| identity | IdentityDb | src/MarketConnect.Admin/Migrations/Application |
+| configuration | IdentityConfigDb | src/MarketConnect.Admin/Migrations/Configuration |
+| operational | IdentityOperationalDb | src/MarketConnect.Admin/Migrations/Operational |
+| sharing | MarketConnectDb | src/MarketConnect.Data/Migrations |
 
 ### First Run with .NET Aspire
 
 **In Development, both hosts apply their pending migrations.** A fresh clone with the
 required secrets configured reaches a running application with a single
-`dotnet run --project MarketConnect.AppHost`. Re-running is a no-op once the schema is current.
+`dotnet run --project src/MarketConnect.AppHost`. Re-running is a no-op once the schema is current.
 
 **Outside Development, apply migrations before starting the hosts.** Each host checks its
 databases and refuses to start with pending migrations. Schema changes stay a
@@ -194,7 +197,7 @@ $sqlContainer = docker ps --filter "name=sqlserver" --format "{{.Names}}" | Sele
 if (-not $sqlContainer) { throw "No running AppHost SQL Server container was found." }
 
 $sqlPort = (docker port $sqlContainer 1433/tcp | Select-Object -First 1) -replace '^.*:', ''
-$secretLine = dotnet user-secrets list --project MarketConnect.AppHost/MarketConnect.AppHost.csproj |
+$secretLine = dotnet user-secrets list --project src/MarketConnect.AppHost/MarketConnect.AppHost.csproj |
     Where-Object { $_ -match '^Parameters:sql-password\s*=\s*(.+)$' } |
     Select-Object -First 1
 if (-not $secretLine) { throw "The AppHost SQL password is not configured." }
@@ -239,8 +242,13 @@ runtime on the deployment runner. Supply the intended database with `--connectio
 # Whole solution
 dotnet test MarketConnect.slnx
 
-# The admin services, page models, and integration suites
-dotnet test MarketConnect.Admin.Tests/MarketConnect.Admin.Tests.csproj
+# Fast unit tests only (no Docker required)
+dotnet test tests/unit/MarketConnect.Admin.UnitTests/MarketConnect.Admin.UnitTests.csproj
+dotnet test tests/unit/MarketConnect.App.UnitTests/MarketConnect.App.UnitTests.csproj
+
+# Integration suites
+dotnet test tests/integration/MarketConnect.Admin.IntegrationTests/MarketConnect.Admin.IntegrationTests.csproj
+dotnet test tests/integration/MarketConnect.App.IntegrationTests/MarketConnect.App.IntegrationTests.csproj
 
 ```
 
@@ -258,11 +266,11 @@ disposable SQL Server and Mailpit containers. It uses its own credentials and da
 ```pwsh
 dotnet dev-certs https
 dotnet build MarketConnect.slnx
-cd MarketConnect.App.Tests
+cd tests/e2e
 npm ci
 npm run install:browser
 npm run test:e2e
-cd ..
+cd ../..
 ```
 
 On Linux, use `npm run install:browser -- --with-deps` to install Chromium system libraries.
@@ -273,7 +281,7 @@ writes, antiforgery and sign-out.
 ### Admin component tests
 
 ```pwsh
-cd MarketConnect.Admin
+cd src/MarketConnect.Admin
 npm install
 npm run test:admin-ui
 ```

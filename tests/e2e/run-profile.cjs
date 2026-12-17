@@ -47,7 +47,7 @@ async function startHost(name, url) {
     if (await listening(port)) throw Error('Test port already in use: ' + port);
     const project = 'MarketConnect.' + name;
     const host = spawn('dotnet', ['bin/Debug/net11.0/' + project + '.dll', '--urls', url], {
-        cwd: join(__dirname, '..', project), env, stdio: 'inherit'
+        cwd: join(__dirname, '..', '..', 'src', project), env, stdio: 'inherit'
     });
     hosts.push(host);
     await waitFor(project, () => listening(port));

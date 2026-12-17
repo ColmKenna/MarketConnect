@@ -6,7 +6,7 @@ param (
 $ErrorActionPreference = "Stop"
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$projectPath = Join-Path $repositoryRoot "MarketConnect.Admin/MarketConnect.Admin.csproj"
+$projectPath = Join-Path $repositoryRoot "src/MarketConnect.Admin/MarketConnect.Admin.csproj"
 $resolvedOutputDir = [System.IO.Path]::GetFullPath((Join-Path $repositoryRoot $OutputDir))
 
 New-Item -ItemType Directory -Path $resolvedOutputDir -Force | Out-Null
@@ -29,8 +29,8 @@ $bundles = @(
     @{
         Context = "MarketConnectDbContext"
         Name = "sharing"
-        Project = Join-Path $repositoryRoot "MarketConnect.Data/MarketConnect.Data.csproj"
-        Startup = Join-Path $repositoryRoot "MarketConnect.App/MarketConnect.App.csproj"
+        Project = Join-Path $repositoryRoot "src/MarketConnect.Data/MarketConnect.Data.csproj"
+        Startup = Join-Path $repositoryRoot "src/MarketConnect.App/MarketConnect.App.csproj"
     }
 )
 

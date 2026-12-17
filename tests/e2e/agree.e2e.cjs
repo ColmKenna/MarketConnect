@@ -182,7 +182,7 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
             assert.equal(await agreedTerms(page), original);
             await page.getByText(/^Return by: .+ → .+$/).waitFor();
         }
-        await seeker.screenshot({path:'../artifacts/agree/proposed-change.png', fullPage:true});
+        await seeker.screenshot({path:'../../artifacts/agree/proposed-change.png', fullPage:true});
         await button(seeker, 'Accept change');
         await seeker.getByText('Terms agreed.').waitFor();
         assert.notEqual(await agreedTerms(seeker), original);
@@ -232,7 +232,7 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
         assert.doesNotMatch(ended, /Leave a review|Write a review/);
         assert.equal(await seeker.locator('main form').count(), 0);
         assert.equal(await inDiscovery(other, ladder), true);
-        await seeker.screenshot({path:'../artifacts/agree/cancelled.png', fullPage:true});
+        await seeker.screenshot({path:'../../artifacts/agree/cancelled.png', fullPage:true});
 
         // AC-9: Ciara reports her conversation with Dara about the washer.
         const washer = 'Pressure washer';
@@ -263,7 +263,7 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
         await moderator.getByText(/opened the conversation/).waitFor();
         await moderator.reload();
         await moderator.getByText(/viewed the conversation/).first().waitFor();
-        await moderator.screenshot({path:'../artifacts/agree/moderator-opened.png', fullPage:true});
+        await moderator.screenshot({path:'../../artifacts/agree/moderator-opened.png', fullPage:true});
         assert.doesNotMatch(await activity(sharer), /opened|Moderator/);
 
         // The Moderator escalates, and the Administrator suspends Dara from the escalation.

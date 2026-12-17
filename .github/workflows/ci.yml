@@ -34,7 +34,7 @@ jobs:
           node-version: '24'
 
       - name: Verify the two-member profile journey
-        working-directory: MarketConnect.App.Tests
+        working-directory: tests/e2e
         run: |
           npm ci
           npm run install:browser -- --with-deps

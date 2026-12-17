@@ -1,11 +1,20 @@
 <Solution>
-  <Project Path="MarketConnect.Admin/MarketConnect.Admin.csproj" />
-  <Project Path="MarketConnect.Admin.Services/MarketConnect.Admin.Services.csproj" />
-  <Project Path="MarketConnect.Admin.Tests/MarketConnect.Admin.Tests.csproj" />
-  <Project Path="MarketConnect.AppHost/MarketConnect.AppHost.csproj" />
-  <Project Path="MarketConnect.ServiceDefaults/MarketConnect.ServiceDefaults.csproj" />
-  <Project Path="MarketConnect.Domain/MarketConnect.Domain.csproj" />
-  <Project Path="MarketConnect.App/MarketConnect.App.csproj" />
-  <Project Path="MarketConnect.App.Tests/MarketConnect.App.Tests.csproj" />
-  <Project Path="MarketConnect.Data/MarketConnect.Data.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/MarketConnect.Admin/MarketConnect.Admin.csproj" />
+    <Project Path="src/MarketConnect.Admin.Services/MarketConnect.Admin.Services.csproj" />
+    <Project Path="src/MarketConnect.App/MarketConnect.App.csproj" />
+    <Project Path="src/MarketConnect.AppHost/MarketConnect.AppHost.csproj" />
+    <Project Path="src/MarketConnect.Data/MarketConnect.Data.csproj" />
+    <Project Path="src/MarketConnect.Domain/MarketConnect.Domain.csproj" />
+    <Project Path="src/MarketConnect.ServiceDefaults/MarketConnect.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/MarketConnect.Admin.UnitTests/MarketConnect.Admin.UnitTests.csproj" />
+    <Project Path="tests/unit/MarketConnect.App.UnitTests/MarketConnect.App.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/integration/">
+    <Project Path="tests/integration/MarketConnect.Admin.IntegrationTests/MarketConnect.Admin.IntegrationTests.csproj" />
+    <Project Path="tests/integration/MarketConnect.App.IntegrationTests/MarketConnect.App.IntegrationTests.csproj" />
+  </Folder>
 </Solution>
