@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages.Exchanges;
 
-public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw, End, Handover }
+public enum ExchangeAction { Message, Propose, Accept, Decline, Withdraw, End, Handover, Extend, ReportReturn, ConfirmReturn }
 
 // One line of the conversation: a message with its author, or a proposal event told in words.
 public sealed record ConversationLine(DateTimeOffset At, string? Author, string Text);
@@ -30,6 +30,10 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public bool HandoverEnabled => HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
         && HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Features:Handover");
     [BindProperty(SupportsGet = true)] public bool ConfirmHandover { get; set; }
+    [BindProperty(SupportsGet = true)] public bool ConfirmReturn { get; set; }
+    [BindProperty(SupportsGet = true)] public bool ReportReturn { get; set; }
+    [BindProperty] public DateOnly? NewDueOn { get; set; }
+    public bool LoanActionFailed => FailedAction is ExchangeAction.Extend or ExchangeAction.ReportReturn or ExchangeAction.ConfirmReturn;
     // Agreed terms are cancelled. A negotiation without them is abandoned. A loan can't be ended: it is returned.
     public bool Cancelling => Exchange?.State == ExchangeState.Agreed;
     public bool OnLoan => Exchange?.State == ExchangeState.OnLoan;
@@ -68,6 +72,20 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         HandoverEnabled
             ? ActAsync(id, ExchangeAction.Handover, member => exchanges.ConfirmHandoverAsync(member, id, Version, ct), ct)
             : Task.FromResult<IActionResult>(NotFound());
+
+    public Task<IActionResult> OnPostExtendAsync(Guid id, CancellationToken ct) =>
+        Gated(id, ExchangeAction.Extend, member => exchanges.ExtendLoanAsync(member, id, Version, NewDueOn, ct), ct);
+
+    public Task<IActionResult> OnPostReportReturnAsync(Guid id, CancellationToken ct) =>
+        Gated(id, ExchangeAction.ReportReturn, member => exchanges.ReportReturnAsync(member, id, ct), ct);
+
+    public Task<IActionResult> OnPostConfirmReturnAsync(Guid id, CancellationToken ct) =>
+        Gated(id, ExchangeAction.ConfirmReturn, member => exchanges.ConfirmReturnAsync(member, id, Version, ct), ct);
+
+    // Loan actions sit behind the same development switch as the handover that starts a loan.
+    private Task<IActionResult> Gated(Guid id, ExchangeAction action, Func<Guid, Task<ExchangeActionResult>> act,
+        CancellationToken ct) =>
+        HandoverEnabled ? ActAsync(id, action, act, ct) : Task.FromResult<IActionResult>(NotFound());
 
     public Task<IActionResult> OnPostMessageAsync(Guid id, CancellationToken ct) =>
         ActAsync(id, ExchangeAction.Message, member => exchanges.SendMessageAsync(member, id, Body, ct), ct);
@@ -128,18 +146,23 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
             (ExchangeActionOutcome.Done, ExchangeAction.Withdraw) => "Proposal withdrawn.",
             (ExchangeActionOutcome.Done, ExchangeAction.Handover) => "Confirmation recorded.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Extend) => "Loan extended.",
+            (ExchangeActionOutcome.Done, ExchangeAction.ReportReturn) => "Return reported.",
+            (ExchangeActionOutcome.Done, ExchangeAction.ConfirmReturn) => "Return confirmed. The loan is closed.",
             (ExchangeActionOutcome.Done, _) => "Exchange ended.",
             (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
             (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
             (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
             (ExchangeActionOutcome.OnLoan, _) => "The item is on loan, so the exchange can't be cancelled. It ends when the Sharer confirms the return.",
             (_, ExchangeAction.Handover) => "The exchange changed. Check the current agreement before confirming.",
+            (_, ExchangeAction.Extend or ExchangeAction.ConfirmReturn) => "The loan changed. Check it before trying again.",
             (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
             _ => "The terms changed. Check the latest terms before proposing."
         };
         return RedirectToPage("/Exchanges/Details", null, new { id }, action switch
         {
             ExchangeAction.Handover => "handover",
+            ExchangeAction.Extend or ExchangeAction.ReportReturn or ExchangeAction.ConfirmReturn => "loan",
             ExchangeAction.Message => "latest",
             ExchangeAction.End => null,
             _ => "terms"
@@ -206,7 +229,11 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         }
         if (exchange.LoanStartedAt is { } started)
             lines.Add(new(started, null, "Both parties confirmed the handover. The loan started."));
-        if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Produce, EndedAt: { } completed })
+        if (exchange.ReturnReportedAt is { } reported)
+            lines.Add(new(reported, null, $"{NameOf(exchange.SeekerId)} reported giving the item back."));
+        if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Item, EndedAt: { } returned })
+            lines.Add(new(returned, null, $"{NameOf(exchange.SharerId)} confirmed the return. The loan is closed."));
+        else if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
             lines.Add(new(completed, null, "Both parties confirmed collection."));
         else if (exchange.EndedAt is { } ended)
             lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));

@@ -198,4 +198,141 @@ public sealed class LoanTests(RequestSite site)
             (await new ExchangeWorkflow(db, time).ConfirmHandoverAsync(Guid.NewGuid(), c.Exchange.Id, c.Exchange.Version)).Outcome);
         Assert.Null(await db.Exchanges.Where(x => x.Id == c.Exchange.Id).Select(x => x.FirstConfirmedById).SingleAsync());
     }
+
+    private async Task<Guid> VersionAsync(MarketConnectDbContext db, Guid id) =>
+        await db.Exchanges.Where(x => x.Id == id).Select(x => x.Version).SingleAsync();
+
+    [Fact, Trait("AC", "AC-11")]
+    public async Task SharerExtendsWithinBoundsAndTheSeekerIsTold()
+    {
+        var c = await LoanCase.StartAsync(site, time);
+        var e = c.Exchange;
+        await using var db = site.Database.Open();
+        var workflow = new ExchangeWorkflow(db, time);
+        var today = workflow.Today;
+        foreach (var bad in new DateOnly?[] { null, c.DueOn, c.DueOn.AddDays(-1), today.AddDays(ExchangeRules.HandoverLatestDays + 1) })
+        {
+            var refused = await workflow.ExtendLoanAsync(e.SharerId, e.Id, e.Version, bad);
+            Assert.Equal(ExchangeActionOutcome.Invalid, refused.Outcome);
+            Assert.Single(refused.Errors);
+        }
+        Assert.Equal(ExchangeActionOutcome.NotFound,
+            (await workflow.ExtendLoanAsync(e.SeekerId, e.Id, e.Version, c.DueOn.AddDays(7))).Outcome);
+        Assert.Equal(c.DueOn, await db.Exchanges.Where(x => x.Id == e.Id).Select(x => x.DueOn).SingleAsync());
+
+        var extended = await workflow.ExtendLoanAsync(e.SharerId, e.Id, e.Version, c.DueOn.AddDays(7));
+        Assert.Equal(ExchangeActionOutcome.Done, extended.Outcome);
+        var saved = await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == e.Id);
+        Assert.Equal(c.DueOn.AddDays(7), saved.DueOn);
+        Assert.NotEqual(e.Version, saved.Version);
+        Assert.Equal(e.SeekerId, (await LoanCase.Alerts(db, e.Id, "extended the loan").SingleAsync()).OwnerId);
+        Assert.Equal(new ListingHold(c.DueOn.AddDays(7), OnLoan: true), await workflow.HoldAsync(e.ListingId));
+    }
+
+    [Fact, Trait("AC", "AC-11"), Trait("AC", "AC-19")]
+    public async Task ExtendingAnOverdueLoanClearsTheFlagAndRearmsTheClock()
+    {
+        var c = await LoanCase.StartAsync(site, time);
+        var e = c.Exchange;
+        time.Advance(TimeSpan.FromDays(6));
+        await using var db = site.Database.Open();
+        var workflow = new ExchangeWorkflow(db, time);
+        await workflow.SweepAsync();
+        Assert.NotNull(await db.Exchanges.Where(x => x.Id == e.Id).Select(x => x.OverdueAt).SingleAsync());
+
+        // Later than the due date but before today is still in the past.
+        var past = await workflow.ExtendLoanAsync(e.SharerId, e.Id, await VersionAsync(db, e.Id), workflow.Today.AddDays(-1));
+        Assert.Equal(ExchangeActionOutcome.Invalid, past.Outcome);
+
+        var newDue = workflow.Today.AddDays(2);
+        Assert.Equal(ExchangeActionOutcome.Done,
+            (await workflow.ExtendLoanAsync(e.SharerId, e.Id, await VersionAsync(db, e.Id), newDue)).Outcome);
+        var saved = await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == e.Id);
+        Assert.Null(saved.OverdueAt);
+        Assert.Null(saved.DueReminderAt);
+        Assert.Empty(await workflow.OverdueForMemberAsync(e.SeekerId));
+
+        await workflow.SweepAsync();
+        Assert.Equal(2, await LoanCase.Alerts(db, e.Id, "is overdue").CountAsync());
+        time.Advance(TimeSpan.FromDays(2));
+        await workflow.SweepAsync();
+        Assert.Equal(1, await LoanCase.Alerts(db, e.Id, "is due back today").CountAsync());
+    }
+
+    [Fact, Trait("AC", "AC-13")]
+    public async Task SeekerReportsAReturnOnceWithoutClosingTheLoan()
+    {
+        var c = await LoanCase.StartAsync(site, time);
+        var e = c.Exchange;
+        await using var db = site.Database.Open();
+        var workflow = new ExchangeWorkflow(db, time);
+        Assert.Equal(ExchangeActionOutcome.NotFound, (await workflow.ReportReturnAsync(e.SharerId, e.Id)).Outcome);
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.ReportReturnAsync(e.SeekerId, e.Id)).Outcome);
+        var reportedAt = time.GetUtcNow();
+        time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.ReportReturnAsync(e.SeekerId, e.Id)).Outcome);
+
+        var saved = await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == e.Id);
+        Assert.Equal(ExchangeState.OnLoan, saved.State);
+        Assert.Equal(reportedAt, saved.ReturnReportedAt);
+        Assert.Equal(e.Version, saved.Version);
+        Assert.Equal(e.SharerId, (await LoanCase.Alerts(db, e.Id, "has been given back").SingleAsync()).OwnerId);
+
+        time.Advance(TimeSpan.FromDays(6));
+        await workflow.SweepAsync();
+        Assert.Single(await workflow.OverdueForMemberAsync(e.SeekerId), l => l.ExchangeId == e.Id);
+    }
+
+    [Fact, Trait("AC", "AC-12"), Trait("AC", "AC-18")]
+    public async Task SharerConfirmsTheReturnAndTheItemCanBeLentAgain()
+    {
+        var c = await LoanCase.StartAsync(site, time);
+        var e = c.Exchange;
+        time.Advance(TimeSpan.FromDays(6));
+        await using var db = site.Database.Open();
+        var workflow = new ExchangeWorkflow(db, time);
+        await workflow.SweepAsync();
+        Assert.Equal(ExchangeActionOutcome.NotFound, (await workflow.ConfirmReturnAsync(e.SeekerId, e.Id, e.Version)).Outcome);
+
+        Assert.Equal(ExchangeActionOutcome.Done, (await workflow.ConfirmReturnAsync(e.SharerId, e.Id, e.Version)).Outcome);
+        var saved = await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == e.Id);
+        Assert.Equal(ExchangeState.Completed, saved.State);
+        Assert.Equal(time.GetUtcNow(), saved.EndedAt);
+        Assert.Null(await workflow.HoldAsync(e.ListingId));
+        Assert.Null(await db.Listings.Where(l => l.Id == e.ListingId).Select(l => l.CollectedAt).SingleAsync());
+        Assert.Empty(await workflow.ObligationsForMemberAsync(e.SharerId));
+        Assert.Empty(await workflow.OverdueForMemberAsync(e.SeekerId));
+        Assert.Equal(e.SeekerId, (await LoanCase.Alerts(db, e.Id, "confirmed the return").SingleAsync()).OwnerId);
+        Assert.Equal(ExchangeActionOutcome.Ended, (await workflow.ExtendLoanAsync(e.SharerId, e.Id, saved.Version,
+            workflow.Today.AddDays(3))).Outcome);
+
+        // A later sweep can't mark the returned loan overdue, and the item can be requested and lent again.
+        await workflow.SweepAsync();
+        Assert.Equal(ExchangeState.Completed, await db.Exchanges.Where(x => x.Id == e.Id).Select(x => x.State).SingleAsync());
+        var listing = await db.Listings.AsNoTracking().SingleAsync(l => l.Id == e.ListingId);
+        var requests = new RequestWorkflow(db, time);
+        var again = await requests.SubmitAsync(e.SeekerId, listing.Id, listing.Version,
+            new RequestInput("Another weekend project", workflow.Today, workflow.Today.AddDays(2), 7));
+        Assert.Equal(SubmitOutcome.Created, again.Outcome);
+        var version = await db.ListingRequests.Where(r => r.Id == again.RequestId).Select(r => r.Version).SingleAsync();
+        Assert.Equal(RequestActionOutcome.Done, (await requests.AcceptAsync(e.SharerId, again.RequestId!.Value, version)).Outcome);
+    }
+
+    [Fact, Trait("AC", "AC-19")]
+    public async Task ExtendAndReturnFromTwoTabsCommitOnce()
+    {
+        var c = await LoanCase.StartAsync(site, time);
+        var e = c.Exchange;
+        await using var one = site.Database.Open();
+        await using var two = site.Database.Open();
+        var results = await Task.WhenAll(
+            new ExchangeWorkflow(one, time).ExtendLoanAsync(e.SharerId, e.Id, e.Version, c.DueOn.AddDays(3)),
+            new ExchangeWorkflow(two, time).ConfirmReturnAsync(e.SharerId, e.Id, e.Version));
+        Assert.Single(results, r => r.Outcome == ExchangeActionOutcome.Done);
+        Assert.Single(results, r => r.Outcome is ExchangeActionOutcome.Changed or ExchangeActionOutcome.Ended);
+        await using var db = site.Database.Open();
+        Assert.Equal(1, await db.Set<ActivityEntry>().CountAsync(a => a.TargetId == e.Id &&
+            a.Summary != null && (a.Summary.Contains("extended the loan") || a.Summary.Contains("confirmed the return"))));
+    }
 }
+

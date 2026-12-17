@@ -20,6 +20,18 @@
                     <input type="hidden" asp-for="Version" />
                     <p>Retry confirming collection or handover against the terms you saw.</p>
                     break;
+                case ExchangeAction.Extend:
+                    <input type="hidden" asp-for="Version" />
+                    <label asp-for="NewDueOn">New due date</label>
+                    <input type="date" asp-for="NewDueOn" />
+                    break;
+                case ExchangeAction.ConfirmReturn:
+                    <input type="hidden" asp-for="Version" />
+                    <p>Retry confirming the return against the loan you saw.</p>
+                    break;
+                case ExchangeAction.ReportReturn:
+                    <p>Retry telling the Sharer you've given the item back.</p>
+                    break;
                 case ExchangeAction.Message:
                     <label asp-for="Body">Message</label>
                     <textarea asp-for="Body" rows="4"></textarea>
@@ -87,7 +99,15 @@
     <dd>@RequestDisplay.IrishTime(exchange.OpenedAt)</dd>
 </dl>
 <p><a asp-page="/Requests/Details" asp-route-id="@exchange.RequestId">View the request</a></p>
-@if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+@if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Item, EndedAt: { } returned })
+{
+    <section id="loan" aria-labelledby="returned-heading">
+        <h2 id="returned-heading">Returned</h2>
+        <p>@Model.NameOf(exchange.SharerId) confirmed the return · @RequestDisplay.IrishTime(returned)</p>
+        <p>The loan is closed, and the listing can be requested again.</p>
+    </section>
+}
+else if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
 {
     <section id="handover" aria-labelledby="completed-heading">
         <h2 id="completed-heading">Collection complete</h2>
@@ -268,6 +288,68 @@ else if (!Model.CanAct)
         <p role="status"><strong>@(Model.Overdue ? "Overdue" : dueOn == Model.Today ? "Due today" : "On loan")</strong>
             · due back by @RequestDisplay.Date(dueOn)</p>
         @if (exchange.LoanStartedAt is { } started) { <p>Loan started @RequestDisplay.IrishTime(started)</p> }
+        @if (exchange.ReturnReportedAt is { } reported)
+        {
+            <p><strong>Return reported</strong> · @Model.NameOf(exchange.SeekerId) said the item was given back
+                · @RequestDisplay.IrishTime(reported)</p>
+        }
+        @if (Model.LoanActionFailed)
+        {
+            if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+            <div asp-validation-summary="ModelOnly" role="alert"></div>
+        }
+        @if (Model.HandoverEnabled && Model.IsSharer)
+        {
+            var borrower = Model.NameOf(exchange.SeekerId);
+            @if (Model.ConfirmReturn)
+            {
+                <form method="post" asp-page-handler="ConfirmReturn" asp-route-id="@exchange.Id">
+                    <input type="hidden" name="Version" value="@exchange.Version" />
+                    <p id="return-warning">Confirm that @exchange.ListingTitle came back in acceptable condition? This closes
+                        the loan, makes the listing available again and opens reviews. If it isn't in acceptable condition,
+                        leave the loan open and talk to @borrower.</p>
+                    <button type="submit" aria-describedby="return-warning">Confirm return</button>
+                    <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="return-action">Go back</a>
+                </form>
+            }
+            else
+            {
+                <p><a id="return-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
+                      asp-route-confirmReturn="true" asp-fragment="loan">Confirm return</a></p>
+            }
+            var earliest = dueOn.AddDays(1) > Model.Today ? dueOn.AddDays(1) : Model.Today;
+            <form method="post" asp-page-handler="Extend" asp-route-id="@exchange.Id">
+                <input type="hidden" name="Version" value="@exchange.Version" />
+                <label asp-for="NewDueOn">New due date</label>
+                <input asp-for="NewDueOn" type="date" required
+                       min="@earliest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)"
+                       max="@Model.Today.AddDays(ExchangeRules.HandoverLatestDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+                <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Extend ? "Try again" : "Extend loan")</button>
+            </form>
+        }
+        else if (Model.HandoverEnabled)
+        {
+            var owner = Model.NameOf(exchange.SharerId);
+            @if (exchange.ReturnReportedAt != null)
+            {
+                <p>Waiting for @owner to confirm the return.</p>
+            }
+            else if (Model.ReportReturn)
+            {
+                <form method="post" asp-page-handler="ReportReturn" asp-route-id="@exchange.Id">
+                    <p id="report-warning">Tell @owner you've given @exchange.ListingTitle back? Only @owner can close the
+                        loan, and overdue rules still apply until they confirm the return.</p>
+                    <button type="submit" aria-describedby="report-warning">Confirm</button>
+                    <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="report-action">Go back</a>
+                </form>
+            }
+            else
+            {
+                <p><a id="report-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
+                      asp-route-reportReturn="true" asp-fragment="loan">I've given it back</a></p>
+            }
+            <p>To change the due date, ask @owner in the conversation.</p>
+        }
         <p>This loan can't be cancelled. It ends when @Model.NameOf(exchange.SharerId) confirms the return.</p>
     </section>
 }

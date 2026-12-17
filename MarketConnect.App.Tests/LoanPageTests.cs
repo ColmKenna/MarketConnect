@@ -97,4 +97,104 @@ public sealed class LoanPageTests(RequestSite site)
         Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync($"/Exchanges/Details/{c.Exchange.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.GetAsync($"/Exchanges/Details/{c.Exchange.Id}")).StatusCode);
     }
+
+    [Fact, Trait("AC", "AC-11"), Trait("AC", "AC-12"), Trait("AC", "AC-13"), Trait("AC", "AC-20")]
+    public async Task EachPartySeesOnlyTheirLoanActions()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var path = $"/Exchanges/Details/{c.Exchange.Id}";
+        using var sarah = site.Client(c.Sharer.Subject);
+        using var james = site.Client(c.Seeker.Subject);
+        var lender = WebUtility.HtmlDecode(await sarah.GetStringAsync(path));
+        Assert.Contains("Confirm return", lender);
+        Assert.Contains("handler=Extend", lender);
+        Assert.DoesNotContain("I've given it back", lender);
+        var borrower = WebUtility.HtmlDecode(await james.GetStringAsync(path));
+        Assert.Contains("I've given it back", borrower);
+        Assert.Contains("To change the due date, ask Sarah in the conversation", borrower);
+        Assert.DoesNotContain("handler=Extend", borrower);
+        Assert.DoesNotContain("handler=ConfirmReturn", borrower);
+
+        var version = new Dictionary<string, string> { ["Version"] = c.Exchange.Version.ToString() };
+        using (var forged = await Post(james, c.Exchange.Id, "ConfirmReturn", borrower, version))
+            Assert.Equal(HttpStatusCode.NotFound, forged.StatusCode);
+        using (var forged = await Post(james, c.Exchange.Id, "Extend", borrower,
+                   new(version) { ["NewDueOn"] = c.DueOn.AddDays(5).ToString("yyyy-MM-dd") }))
+            Assert.Equal(HttpStatusCode.NotFound, forged.StatusCode);
+        using (var forged = await Post(sarah, c.Exchange.Id, "ReportReturn", lender))
+            Assert.Equal(HttpStatusCode.NotFound, forged.StatusCode);
+        await using var db = site.Database.Open();
+        var saved = await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == c.Exchange.Id);
+        Assert.Equal((ExchangeState.OnLoan, c.DueOn, (DateTimeOffset?)null), (saved.State, saved.DueOn!.Value, saved.ReturnReportedAt));
+    }
+
+    [Fact, Trait("AC", "AC-11")]
+    public async Task ExtensionShowsRejectedDatesAndThenTheNewDueDate()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var path = $"/Exchanges/Details/{c.Exchange.Id}";
+        using var sarah = site.Client(c.Sharer.Subject);
+        var html = await sarah.GetStringAsync(path);
+        Dictionary<string, string> Fields(DateOnly due) => new()
+            { ["Version"] = c.Exchange.Version.ToString(), ["NewDueOn"] = due.ToString("yyyy-MM-dd") };
+
+        using var rejected = await Post(sarah, c.Exchange.Id, "Extend", html, Fields(c.DueOn));
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        Assert.Contains("Choose a date later than the current due date", WebUtility.HtmlDecode(await rejected.Content.ReadAsStringAsync()));
+
+        using var extended = await Post(sarah, c.Exchange.Id, "Extend", html, Fields(c.DueOn.AddDays(4)));
+        Assert.Equal(HttpStatusCode.Redirect, extended.StatusCode);
+        Assert.EndsWith("#loan", extended.Headers.Location!.ToString());
+        var after = WebUtility.HtmlDecode(await sarah.GetStringAsync(path));
+        Assert.Contains("Loan extended.", after);
+        Assert.Contains($"due back by {RequestDisplay.Date(c.DueOn.AddDays(4))}", after);
+    }
+
+    [Fact, Trait("AC", "AC-12"), Trait("AC", "AC-13"), Trait("AC", "AC-21")]
+    public async Task ReportThenConfirmReturnThroughInlineSteps()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        var path = $"/Exchanges/Details/{c.Exchange.Id}";
+        using var james = site.Client(c.Seeker.Subject);
+        var step = WebUtility.HtmlDecode(await james.GetStringAsync(path + "?reportReturn=true"));
+        Assert.Contains("Only Sarah can close the", step);
+        Assert.Contains("Go back", step);
+        using (var reported = await Post(james, c.Exchange.Id, "ReportReturn", step))
+            Assert.Equal(HttpStatusCode.Redirect, reported.StatusCode);
+        var waiting = WebUtility.HtmlDecode(await james.GetStringAsync(path));
+        Assert.Contains("Return reported", waiting);
+        Assert.Contains("Waiting for Sarah to confirm the return", waiting);
+        Assert.DoesNotContain("I've given it back", waiting);
+
+        using var sarah = site.Client(c.Sharer.Subject);
+        var confirm = WebUtility.HtmlDecode(await sarah.GetStringAsync(path + "?confirmReturn=true"));
+        Assert.Contains("came back in acceptable condition", confirm);
+        Assert.Contains("leave the loan open and talk to James", confirm);
+        Assert.Contains("Return reported", confirm);
+        using (var returned = await Post(sarah, c.Exchange.Id, "ConfirmReturn", confirm,
+                   new() { ["Version"] = c.Exchange.Version.ToString() }))
+            Assert.Equal(HttpStatusCode.Redirect, returned.StatusCode);
+        foreach (var client in new[] { sarah, james })
+        {
+            var done = WebUtility.HtmlDecode(await client.GetStringAsync(path));
+            Assert.Contains("Returned", done);
+            Assert.Contains("Sarah confirmed the return", done);
+            Assert.DoesNotContain("handler=Extend", done);
+            Assert.DoesNotContain("handler=Message", done);
+        }
+    }
+
+    [Fact, Trait("AC", "AC-20")]
+    public async Task SwitchOffRejectsLoanActions()
+    {
+        var c = await LoanCase.StartAsync(site, TimeProvider.System);
+        await using var host = site.WithSetting("Features:Handover", "false");
+        using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, c.Sharer.Subject);
+        var html = await client.GetStringAsync($"/Exchanges/Details/{c.Exchange.Id}");
+        Assert.DoesNotContain("handler=Extend", html);
+        using var result = await Post(client, c.Exchange.Id, "ConfirmReturn", html, new() { ["Version"] = c.Exchange.Version.ToString() });
+        Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
+    }
 }
+
