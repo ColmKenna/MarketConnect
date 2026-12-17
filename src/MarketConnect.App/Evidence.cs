@@ -8,6 +8,9 @@ public static class Evidence
 {
     public const int Limit = 10 * 1024 * 1024;
     private const int RenderedLimit = 64 * 1024 * 1024;
+    // Both limits are quoted in the unreadable-file message.
+    private const int MaxPdfPages = 30;
+    private const long MaxImagePixels = 32_000_000;
 
     public static async Task<List<byte[]>> Render(IFormFileCollection files, CancellationToken ct)
     {
@@ -63,7 +66,7 @@ public static class Evidence
     private static void RenderPdf(byte[] data, CancellationToken ct, Action<SKBitmap> add)
     {
         var count = Conversion.GetPageCount(data);
-        if (count < 1 || count > 30) throw new InvalidDataException();
+        if (count is < 1 or > MaxPdfPages) throw new InvalidDataException();
         for (int i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -77,7 +80,7 @@ public static class Evidence
     {
         using var codec = SKCodec.Create(new MemoryStream(data));
         if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Png)
-            || (long)codec.Info.Width * codec.Info.Height > 32_000_000) throw new InvalidDataException();
+            || (long)codec.Info.Width * codec.Info.Height > MaxImagePixels) throw new InvalidDataException();
         using var bitmap = new SKBitmap(codec.Info.Width, codec.Info.Height);
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success) throw new InvalidDataException();
         if (codec.EncodedOrigin == SKEncodedOrigin.TopLeft)
