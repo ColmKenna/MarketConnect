@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics.CodeAnalysis;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -170,11 +171,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         var p = await Lock(owner.Value);
         var item = await Cases.SingleAsync(x => x.Id == id);
         var active = item.Until > Now;
-        // A reviewer may reclaim their own live case (double-click, refresh); the new token
-        // retires the old page so its late Exit beacon cannot release the new claim.
-        if (p.Issuer != issuer || p.Subject == actor || string.IsNullOrWhiteSpace(p.Subject) ||
-            item.State != Outcome.Pending || (action == ReviewAction.Claim ? active && item.Reviewer != actor :
-                !active || token == null || item.Claim != token || item.Reviewer != actor))
+        if (!IsReviewable(p, item, actor, issuer) || !HoldsRightToAct(item, actor, token, action, active))
         {
             Audit(actor, $"Denied {action}", item);
             return null;
@@ -210,8 +207,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
                 break;
             case ReviewAction.Reject:
                 note = note?.Trim();
-                if (reason == null || !Reasons.Contains(reason) || note?.Length > 240 ||
-                    reason == "Other" && string.IsNullOrEmpty(note)) return null;
+                if (!IsValidRejection(reason, note)) return null;
                 item.Reason = reason;
                 item.Note = note;
                 await Close(item, actor, Outcome.Rejected);
@@ -219,10 +215,32 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
             case ReviewAction.Check: break;
             default: return null;
         }
-        if (action is not (ReviewAction.Check or ReviewAction.Approve or ReviewAction.Reject))
+        if (IsAuditedHere(action))
             Audit(actor, action == ReviewAction.Read ? $"Read page {position}" : action.ToString(), item);
         return new ReviewResult(item, p.Subject, item.Kind == CheckType.Address ? p.ResidentialLocalityId : null, count, bytes);
     });
+
+    // Only another member's pending check from this issuer can be reviewed.
+    private static bool IsReviewable(SharingProfile owner, VerificationCase item, string actor, string issuer) =>
+        owner.Issuer == issuer && owner.Subject != actor && !string.IsNullOrWhiteSpace(owner.Subject) &&
+        item.State == Outcome.Pending;
+
+    // A claim is refused only while someone else holds a live claim, so a reviewer may reclaim their own live
+    // case (double-click, refresh); the new token retires the old page so its late Exit beacon cannot release
+    // the new claim. Every other action needs the caller's own live claim and its current token.
+    private static bool HoldsRightToAct(VerificationCase item, string actor, Guid? token, ReviewAction action,
+        bool active) =>
+        action == ReviewAction.Claim
+            ? !active || item.Reviewer == actor
+            : active && token != null && item.Claim == token && item.Reviewer == actor;
+
+    private static bool IsValidRejection([NotNullWhen(true)] string? reason, string? trimmedNote) =>
+        reason != null && Reasons.Contains(reason) && !(trimmedNote?.Length > 240) &&
+        (reason != "Other" || !string.IsNullOrEmpty(trimmedNote));
+
+    // Approve and Reject are audited when Close records the outcome. Check writes nothing.
+    private static bool IsAuditedHere(ReviewAction action) =>
+        action is not (ReviewAction.Check or ReviewAction.Approve or ReviewAction.Reject);
 }
 
 public enum ReviewAction { Claim, Renew, Exit, View, Read, Approve, Reject, Check }
