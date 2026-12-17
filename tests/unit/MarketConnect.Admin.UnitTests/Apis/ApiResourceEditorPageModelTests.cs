@@ -465,6 +465,59 @@ public class ApiResourceEditorPageModelTests
     }
 
     [Fact]
+    public async Task Should_RedisplayTypedInputAndEveryFieldError_When_CreatingAScopeFailsValidation()
+    {
+        ApiResourceEditorModel editor = MakeEditor();
+        editor.Scopes.Add("sales.read");
+        var errors = new ValidationErrorDictionary();
+        errors.AddError("CreateScope.ScopeName", "Scope name contains invalid characters.");
+        errors.AddError("CreateScope.DisplayName", "Display name cannot exceed 200 characters.");
+        CreateApiResourceScopeCommand? sent = null;
+        var mock = new Mock<IApiResourceEditorService>();
+        mock.Setup(s => s.CreateScopeAsync(It.IsAny<CreateApiResourceScopeCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<CreateApiResourceScopeCommand, CancellationToken>((command, _) => sent = command)
+            .ReturnsAsync(AdminMutationResult.ValidationFailure(errors));
+        mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editor);
+        mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "sales.read", "sales.write" });
+        var input = new EditorModel.CreateScopeInputModel { ScopeName = " bad name ", ScopeDisplayName = " Shown " };
+        var model = new EditorModel(mock.Object) { Name = " sales.api ", Tab = "claims", CreateScope = input };
+
+        IActionResult result = await model.OnPostCreateScopeAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal((ScopeName.Create("sales.api"), " bad name ", " Shown "),
+            (sent!.ResourceName, sent.ScopeName, sent.DisplayName));
+        Assert.Same(input, model.CreateScope);
+        Assert.Same(editor, model.Editor);
+        Assert.Equal("scopes", model.Tab);
+        Assert.Equal(new[] { "sales.write" }, model.AttachableScopeNames);
+        Assert.Equal("Scope name contains invalid characters.",
+            model.ModelState["CreateScope.ScopeName"]!.Errors.Single().ErrorMessage);
+        Assert.Equal("Display name cannot exceed 200 characters.",
+            model.ModelState["CreateScope.DisplayName"]!.Errors.Single().ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task Should_ReturnNotFoundWithoutCallingTheService_When_ScopeHandlersHaveNoResourceName(string? name)
+    {
+        var mock = new Mock<IApiResourceEditorService>(MockBehavior.Strict);
+        var model = new EditorModel(mock.Object)
+        {
+            Name = name,
+            AttachScope = new EditorModel.AttachScopeInputModel { ScopeName = "sales.read" },
+            CreateScope = new EditorModel.CreateScopeInputModel { ScopeName = "sales.write" }
+        };
+
+        Assert.IsType<NotFoundResult>(await model.OnPostAttachScopeAsync(CancellationToken.None));
+        Assert.IsType<NotFoundResult>(await model.OnPostCreateScopeAsync(CancellationToken.None));
+        Assert.IsType<NotFoundResult>(await model.OnPostDetachScopeAsync("sales.read", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task OnPostCreateScopeAsync_ResourceNotFound_ReturnsNotFound()
     {
         var mock = new Mock<IApiResourceEditorService>();

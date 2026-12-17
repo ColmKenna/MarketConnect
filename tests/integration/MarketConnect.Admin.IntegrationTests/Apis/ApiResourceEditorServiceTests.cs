@@ -1,9 +1,12 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
+using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Services.Apis;
+using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MarketConnect.Admin.Tests.Apis;
@@ -32,6 +35,198 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     }
 
     // ---------- GetForEditAsync ----------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_ReportBothScopeFieldsWithoutAttaching_When_NameAndDisplayAreInvalid(bool illegalName)
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string scope = illegalName ? "bad name" : new string('s', ValidationConstants.MaxScopeNameLength + 1);
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            var result = await service.CreateScopeAsync(new CreateApiResourceScopeCommand(
+                ScopeName.Create(resource), scope, new string('d', ValidationConstants.MaxDisplayNameLength + 1)));
+
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal(["CreateScope.ScopeName", "CreateScope.DisplayName"], result.Errors.Keys);
+            Assert.Equal(illegalName ? "Scope name contains invalid characters." : "Scope name cannot exceed 200 characters.",
+                Assert.Single(result.Errors["CreateScope.ScopeName"]));
+            Assert.DoesNotContain(scope, await service.GetAllApiScopeNamesAsync());
+            Assert.Empty((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes);
+        });
+    }
+
+    [Fact]
+    public async Task Should_RollBackScopeAndAttachment_When_SaveFailsAfterWriting()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string scope = $"scope-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            db.SavedChanges += (_, _) => throw new InvalidOperationException("Simulated failure before commit");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateScopeAsync(
+                new CreateApiResourceScopeCommand(ScopeName.Create(resource), scope, null)));
+            Assert.Equal("Simulated failure before commit", error.Message);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            Assert.DoesNotContain(scope, await service.GetAllApiScopeNamesAsync());
+            Assert.Empty((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes);
+        });
+    }
+
+    [Fact]
+    public async Task Should_AttachScopeAtMaximumLengths_When_SurroundingSpacesAreTrimmed()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string scope = Guid.NewGuid().ToString("N").PadRight(ValidationConstants.MaxScopeNameLength, 's');
+        string display = new('d', ValidationConstants.MaxDisplayNameLength);
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            var result = await service.CreateScopeAsync(
+                new CreateApiResourceScopeCommand(ScopeName.Create(resource), $" {scope} ", $" {display} "));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.Equal(display, await db.ApiScopes.Where(s => s.Name == scope).Select(s => s.DisplayName).SingleAsync());
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            Assert.Equal(scope, Assert.Single((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes));
+        });
+    }
+
+    [Fact]
+    public async Task Should_CheckCharactersBeforeLengthOnCreateButLengthFirstOnAttach_When_ScopeNameBreaksBoth()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string both = "bad name " + new string('s', ValidationConstants.MaxScopeNameLength);
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            AdminMutationResult created = await service.CreateScopeAsync(
+                new CreateApiResourceScopeCommand(ScopeName.Create(resource), both, null));
+            AdminMutationResult attached = await service.AttachScopeAsync(ScopeName.Create(resource), ScopeName.Create(both));
+
+            Assert.Equal("Scope name contains invalid characters.", Assert.Single(created.Errors["CreateScope.ScopeName"]));
+            KeyValuePair<string, string[]> attachError = Assert.Single(attached.Errors);
+            Assert.Equal("AttachScope.ScopeName", attachError.Key);
+            Assert.Equal($"Scope name cannot exceed {ValidationConstants.MaxNameLength} characters.",
+                Assert.Single(attachError.Value));
+            Assert.Empty((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes);
+        });
+    }
+
+    [Fact]
+    public async Task Should_DenyAndAuditWithoutLinking_When_AttachingAScopeThatDoesNotExist()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string scope = $"missing-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            AdminMutationResult result = await service.AttachScopeAsync(ScopeName.Create(resource), ScopeName.Create(scope));
+
+            Assert.Equal(AdminMutationStatus.NotFound, result.Status);
+            Assert.Empty((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes);
+        });
+
+        AuditLogEntry entry = await SingleAuditAsync(AuditAction.AttachScope, resource);
+        Assert.Equal((AuditOutcome.Denied, (string)AuditReasonCode.NotFound, $"API Scope '{scope}' was not found."),
+            (entry.Outcome, entry.ReasonCode, entry.Details));
+    }
+
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("identity")]
+    public async Task Should_ReturnFieldConflictAndAudit_When_CreatedScopeNameIsAlreadyUsed(string owner)
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string name = $"taken-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+            if (owner == "scope")
+                db.ApiScopes.Add(new ApiScope { Name = name, DisplayName = "Original" });
+            else
+                db.IdentityResources.Add(new IdentityResource { Name = name });
+            await db.SaveChangesAsync();
+        });
+        string message = $"A scope or identity resource named '{name}' already exists.";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            AdminMutationResult result = await service.CreateScopeAsync(
+                new CreateApiResourceScopeCommand(ScopeName.Create(resource), name, "Replacement"));
+
+            Assert.Equal(AdminMutationStatus.Conflict, result.Status);
+            Assert.Equal(message, Assert.Single(result.Errors["CreateScope.ScopeName"]));
+            Assert.Empty((await service.GetForEditAsync(ScopeName.Create(resource)))!.Scopes);
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.Equal(owner == "scope" ? "Original" : null,
+                await db.ApiScopes.Where(s => s.Name == name).Select(s => s.DisplayName).SingleOrDefaultAsync());
+        });
+
+        AuditLogEntry entry = await SingleAuditAsync(AuditAction.CreateScope, resource);
+        Assert.Equal((AuditOutcome.Denied, (string)AuditReasonCode.NameCollision, message),
+            (entry.Outcome, entry.ReasonCode, entry.Details));
+    }
+
+    [Fact]
+    public async Task Should_AuditCreationOnTheResource_When_ScopeIsCreatedAndAttached()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        string scope = $"scope-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource { Name = resource, Enabled = true });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IApiResourceEditorService>();
+            Assert.True((await service.CreateScopeAsync(
+                new CreateApiResourceScopeCommand(ScopeName.Create(resource), scope, "   "))).Succeeded);
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+            var saved = await db.ApiScopes.AsNoTracking().SingleAsync(s => s.Name == scope);
+            Assert.Null(saved.DisplayName);
+            Assert.True(saved.Enabled);
+        });
+
+        AuditLogEntry entry = await SingleAuditAsync(AuditAction.CreateScope, resource);
+        Assert.Equal((AuditOutcome.Succeeded, $"Created and attached new scope '{scope}' to API Resource"),
+            (entry.Outcome, entry.Details));
+    }
+
+    private async Task<AuditLogEntry> SingleAuditAsync(string action, string targetId)
+    {
+        AuditLogEntry? found = null;
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
+            found = await db.AuditLogEntries.AsNoTracking().SingleAsync(e =>
+                e.Category == AuditCategory.ApiResource && e.Action == action && e.TargetId == targetId);
+        });
+        return found!;
+    }
 
     [Fact]
     public async Task GetForEditAsync_ResourceExists_ReturnsPopulatedModel()
