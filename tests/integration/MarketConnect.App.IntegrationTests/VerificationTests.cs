@@ -122,6 +122,95 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
     }
 
     [Fact]
+    public async Task Should_KeepClaimAndAuditUnchanged_When_CheckingOrSendingAnUnknownAction()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var id = await Submit(flow);
+        var token = await Claim(flow, id);
+        var view = await flow.Review(Staff, issuer, id, token, ReviewAction.View);
+        Assert.NotNull(view);
+        Assert.Equal(2, view.Count);
+        var audit = db.Set<ReviewAudit>().Where(x => x.CaseId == id);
+        Assert.True(await audit.AnyAsync(x => x.Action == "View"));
+        int before = await audit.CountAsync();
+
+        var check = await flow.Review(Staff, issuer, id, token, ReviewAction.Check);
+        Assert.NotNull(check);
+        Assert.Null(check.Image);
+        Assert.Null(await flow.Review(Staff, issuer, id, token, (ReviewAction)999));
+        Assert.Null(await flow.Review(Staff, issuer, id, token, ReviewAction.Approve, confirmed: false));
+
+        Assert.Equal(before, await audit.CountAsync());
+        var item = await flow.Cases.AsNoTracking().SingleAsync(x => x.Id == id);
+        Assert.Equal(Outcome.Pending, item.State);
+        Assert.Equal(token, item.Claim);
+    }
+
+    [Fact]
+    public async Task Should_AuditEachReviewStepAndReleaseOnExit_When_ReviewerWorksACase()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        string reviewer = $"rev-{Guid.NewGuid():N}";
+        string outsider = $"out-{Guid.NewGuid():N}";
+        Assert.Null(await flow.Review(reviewer, issuer, Guid.NewGuid(), null, ReviewAction.Claim));
+        await flow.Permission("admin", reviewer, true);
+        var id = await Submit(flow);
+
+        Assert.Null(await flow.Review(outsider, issuer, id, null, ReviewAction.Claim));
+        Assert.Null(await flow.Review(reviewer, issuer, Guid.NewGuid(), null, ReviewAction.Claim));
+        var claimed = (await flow.Review(reviewer, issuer, id, null, ReviewAction.Claim))!;
+        Guid token = claimed.Item.Claim!.Value;
+        Assert.Equal(("member", (int?)null), (claimed.Subject, claimed.Locality));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(clock.GetUtcNow().AddMinutes(15),
+            (await flow.Review(reviewer, issuer, id, token, ReviewAction.Renew))!.Item.Until);
+        Assert.Equal(new byte[] { 2 }, (await flow.Review(reviewer, issuer, id, token, ReviewAction.Read, position: 1))!.Image);
+        var missing = await flow.Review(reviewer, issuer, id, token, ReviewAction.Read, position: 9);
+        Assert.NotNull(missing);
+        Assert.Null(missing.Image);
+        var exited = (await flow.Review(reviewer, issuer, id, token, ReviewAction.Exit))!.Item;
+        Assert.Equal((null, null, null), (exited.Reviewer, exited.Claim, exited.Until));
+        Assert.Null(await flow.Review(reviewer, issuer, id, token, ReviewAction.Read));
+        var next = (await flow.Review(reviewer, issuer, id, null, ReviewAction.Claim))!.Item.Claim;
+        Assert.NotNull(await flow.Review(reviewer, issuer, id, next, ReviewAction.Reject, "Document expired"));
+
+        await using var check = database.Open();
+        Assert.Equal(["Claim", "Renew", "Read page 1", "Read page 9", "Exit", "Denied Read", "Claim", "Rejected"],
+            await check.Set<ReviewAudit>().Where(a => a.CaseId == id && a.Actor == reviewer)
+                .OrderBy(a => a.Id).Select(a => a.Action).ToArrayAsync());
+        Assert.Equal(["Denied Claim", "Unknown case"],
+            await check.Set<ReviewAudit>().Where(a => a.CaseId == null && a.Actor == reviewer)
+                .OrderBy(a => a.Id).Select(a => a.Action).ToArrayAsync());
+        Assert.Equal(["Denied Claim"],
+            await check.Set<ReviewAudit>().Where(a => a.Actor == outsider).Select(a => a.Action).ToArrayAsync());
+        var item = await check.Set<VerificationCase>().SingleAsync(x => x.Id == id);
+        Assert.Equal((Outcome.Rejected, "Document expired", (string?)null), (item.State, item.Reason, item.Note));
+        Assert.Null(await flow.Review(reviewer, issuer, id, next, ReviewAction.Renew));
+    }
+
+    [Fact]
+    public async Task Should_TrimBeforeEnforcingRejectionLimit_When_ReviewerSelectsOther()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        var id = await Submit(flow);
+        var token = await Claim(flow, id);
+        string note = new('x', 240);
+
+        Assert.Null(await flow.Review(Staff, issuer, id, token, ReviewAction.Reject, "Other", note + "x"));
+        Assert.Equal(2, await db.Set<EvidencePage>().CountAsync(p => p.CaseId == id));
+        Assert.NotNull(await flow.Review(Staff, issuer, id, token, ReviewAction.Reject, "Other", $" {note} "));
+
+        await using var check = database.Open();
+        var item = await Flow(check).Cases.SingleAsync(x => x.Id == id);
+        Assert.Equal(Outcome.Rejected, item.State);
+        Assert.Equal(note, item.Note);
+        Assert.False(await check.Set<EvidencePage>().AnyAsync(p => p.CaseId == id));
+    }
+
+    [Fact]
     public async Task WeekendAgeingRejectionAndResubmission()
     {
         await using var db = database.Open();
