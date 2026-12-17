@@ -169,37 +169,8 @@ public partial class ClientCreateService(
             });
         }
 
-        Duende.IdentityServer.Models.Client clientModel = clonedClient.ToModel();
-        var validationContext = new ClientConfigurationValidationContext(clientModel);
-        await _clientConfigurationValidator.ValidateAsync(validationContext, cancellationToken);
-
-        if (!validationContext.IsValid)
-            return await DenyInvalidClientConfigurationAsync(clientId!, clientName!, validationContext.ErrorMessage, cancellationToken);
-
-        try
-        {
-            _configurationDbContext.Clients.Add(clonedClient);
-            await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-            await _auditWriter.WriteAsync(new AdminAuditEvent(
-                AuditCategory.Client, AuditAction.Create, AuditOutcome.Succeeded, AuditReasonCode.Succeeded,
-                clientId, clientName,
-                Details: $"Cloned client '{clientName}' from '{sourceClientId}'"), cancellationToken);
-
-            return ClientCreateResult.Succeeded(clientId!, plaintextSecret);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            await AuditDeniedAsync(AuditReasonCode.NameCollision, clientId!, clientName!,
-                $"A client with ID '{clientId}' already exists.", cancellationToken);
-            return ClientCreateResult.Failed("ClientId", $"A client with ID '{clientId}' already exists.",
-                AdminMutationStatus.Conflict);
-        }
-        catch (Exception ex)
-        {
-            await AuditFailedAsync(clientId!, clientName!, ex, cancellationToken);
-            throw;
-        }
+        return await SaveValidatedClientAsync(clonedClient, clientId!, clientName!, plaintextSecret,
+            $"Cloned client '{clientName}' from '{sourceClientId}'", cancellationToken);
     }
 
     private async Task<ClientCreateResult> CreateClientCoreAsync(ClientCreateInputModel input,
@@ -290,6 +261,14 @@ public partial class ClientCreateService(
             });
         }
 
+        return await SaveValidatedClientAsync(client, clientId, clientName, plaintextSecret,
+            $"Created client '{clientName}'", cancellationToken);
+    }
+
+    // Shared by create and clone: both validate the finished entity, then save it and audit the outcome.
+    private async Task<ClientCreateResult> SaveValidatedClientAsync(Client client, string clientId, string clientName,
+        string? plaintextSecret, string successDetails, CancellationToken cancellationToken)
+    {
         Duende.IdentityServer.Models.Client clientModel = client.ToModel();
         var validationContext = new ClientConfigurationValidationContext(clientModel);
         await _clientConfigurationValidator.ValidateAsync(validationContext, cancellationToken);
@@ -305,7 +284,7 @@ public partial class ClientCreateService(
             await _auditWriter.WriteAsync(new AdminAuditEvent(
                 AuditCategory.Client, AuditAction.Create, AuditOutcome.Succeeded, AuditReasonCode.Succeeded,
                 clientId, clientName,
-                Details: $"Created client '{clientName}'"), cancellationToken);
+                Details: successDetails), cancellationToken);
 
             return ClientCreateResult.Succeeded(clientId, plaintextSecret);
         }
