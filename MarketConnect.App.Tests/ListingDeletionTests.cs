@@ -198,6 +198,30 @@ public sealed class ListingDeletionTests(RequestSite site)
         Assert.Contains("Garden share", await james.GetStringAsync($"/Exchanges/Details/{c.Exchange.Id}"));
     }
 
+    [Fact, Trait("AC", "AC-5"), Trait("AC", "AC-20")]
+    public async Task ForgedAndStaleDeletePostsChangeNothing()
+    {
+        var c = await LoanCase.ReturnAsync(site, TimeProvider.System);
+        var id = c.Exchange.ListingId;
+        await using var db = site.Database.Open();
+        var listing = await ListingAsync(db, id);
+
+        using var james = site.Client(c.Seeker.Subject);
+        var jamesPage = await james.GetStringAsync("/Listings/Mine");
+        using var forged = await PostDeleteAsync(james, jamesPage, id, listing.Version);
+        Assert.Equal(HttpStatusCode.Forbidden, forged.StatusCode);
+        using var missing = await PostDeleteAsync(james, jamesPage, Guid.NewGuid(), listing.Version);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        using var sarah = site.Client(c.Sharer.Subject);
+        var mine = await sarah.GetStringAsync("/Listings/Mine");
+        using var stale = await PostDeleteAsync(sarah, mine, id, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Redirect, stale.StatusCode);
+        Assert.Contains("This offer changed. Check it and try again.",
+            WebUtility.HtmlDecode(await sarah.GetStringAsync("/Listings/Mine")));
+        Assert.Null((await ListingAsync(db, id)).DeletedAt);
+    }
+
     private static Task<HttpResponseMessage> PostDeleteAsync(HttpClient client, string html, Guid id, Guid version) =>
         client.PostAsync("/Listings/Mine?handler=Delete", new FormUrlEncodedContent(new Dictionary<string, string>
         {
