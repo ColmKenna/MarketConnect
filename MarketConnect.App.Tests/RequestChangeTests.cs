@@ -46,7 +46,8 @@ public sealed class RequestChangeTests(ProfileDatabase database) : IClassFixture
 
     private EditModel Editor(MarketConnectDbContext db, string subject) =>
         As(new EditModel(db, new SharingProfiles(db), new Discovery(db, clock),
-            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock), subject);
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock,
+            new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance)), subject);
 
     private sealed record Seeded(SharingProfile Dara, SharingProfile Niamh, SharingProfile Ciara, SharingProfile Eoin,
         Listing Ladder);

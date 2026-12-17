@@ -985,7 +985,7 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         await mine.OnPostAsync(permId, permListing.Version, CancellationToken.None);
         Assert.False((await db.Listings.AsNoTracking().SingleAsync(x => x.Id == permId)).Paused);
 
-        var editPerm = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        var editPerm = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance), flow), sharer.Subject);
         var redirectRemoved = Assert.IsType<RedirectToPageResult>(await editPerm.OnGetAsync(permId, OfferKind.Produce, CancellationToken.None));
         Assert.Equal("Removed", redirectRemoved.PageName);
         editPerm.PublicationId = permId;
@@ -1010,7 +1010,7 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Equal("Your report was upheld and the listing was hidden until the Sharer revises it.",
             (await db.Set<ActivityEntry>().SingleAsync(a => a.OwnerId == rep.Id && a.TargetId == softReport.CaseId)).Summary);
 
-        var editSoft = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        var editSoft = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance), flow), sharer.Subject);
         Assert.IsType<PageResult>(await editSoft.OnGetAsync(softId, OfferKind.Produce, CancellationToken.None));
         Assert.Equal("Remove phone number from description", editSoft.SoftRemovalReason);
 
@@ -1025,7 +1025,7 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Equal("Mine", resubRedirect.PageName);
 
         // Opening Edit again while awaiting review redirects to Mine
-        var editWhilePending = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, flow), sharer.Subject);
+        var editWhilePending = AsMember(new EditModel(db, new SharingProfiles(db), discovery, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock, new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance), flow), sharer.Subject);
         Assert.Equal("Mine", Assert.IsType<RedirectToPageResult>(await editWhilePending.OnGetAsync(softId, OfferKind.Produce, CancellationToken.None)).PageName);
 
         // Moderator sees PendingResubmissionReview in queue and approves it

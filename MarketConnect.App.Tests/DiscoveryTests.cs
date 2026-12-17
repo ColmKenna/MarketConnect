@@ -46,7 +46,8 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
 
     private EditModel Editor(MarketConnectDbContext db, string subject) =>
         As(new EditModel(db, new SharingProfiles(db), new Discovery(db, clock),
-            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock), subject);
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), keys, clock,
+            new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance)), subject);
 
     private static Listing Apples(SharingProfile owner) => new()
     {

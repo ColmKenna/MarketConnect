@@ -1,4 +1,5 @@
 using System.Net;
+using AngleSharp.Html.Parser;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -195,6 +196,42 @@ public sealed class ReputationTests(RequestSite site)
         var requestedBy = details[details.IndexOf("<h2>Requested by</h2>", StringComparison.Ordinal)..];
         Assert.Contains("4 out of 5 from 1 review", requestedBy);
         Assert.DoesNotContain("No ratings yet", requestedBy);
+    }
+
+    [Fact, Trait("AC", "AC-11")]
+    public async Task ListingPreviewShowsTheOwnersPublishedReputation()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+        var c = await ReviewCase.CompleteAsync(site, time);
+        var sarah = c.Sharer;
+        await using (var db = site.Database.Open())
+        {
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
+            Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(sarah.Id, c.Exchange.Id, null,
+                new ReviewInput { Overall = 4, Feedback = "Collected on time" }));
+            Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(c.Seeker.Id, c.Exchange.Id, null,
+                new ReviewInput { Overall = 5, Feedback = "Lovely apples" }));
+        }
+
+        using var client = site.Client(sarah.Subject);
+        using var document = new HtmlParser().ParseDocument(await client.GetStringAsync("/Listings/Edit?kind=Produce"));
+        var fields = new[] { "__RequestVerificationToken", "Kind", "PublicationId", "Version" }
+            .ToDictionary(name => name,
+                name => document.QuerySelector($"form input[name={name}]")!.GetAttribute("value") ?? "");
+        fields["Input.Title"] = "Sarah Beetroot";
+        fields["Input.Description"] = "Freshly pulled";
+        fields["Input.Pickup"] = Maynooth.Name;
+        fields["Input.Quantity"] = "2";
+        fields["Input.Unit"] = "kg";
+        fields["Input.SpoilBy"] = ListingVisibility.Today(TimeProvider.System).AddDays(3).ToString("yyyy-MM-dd");
+        fields["action"] = "save";
+        using var response = await client.PostAsync("/Listings/Edit", new FormUrlEncodedContent(fields));
+
+        var preview = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Sarah Beetroot", preview);
+        Assert.Contains("5 out of 5 from 1 review", preview);
+        Assert.DoesNotContain("No ratings yet", preview);
     }
 
     [Fact, Trait("AC", "AC-15")]

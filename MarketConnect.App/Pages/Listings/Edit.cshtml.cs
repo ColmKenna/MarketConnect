@@ -11,7 +11,7 @@ namespace MarketConnect.App.Pages.Listings;
 
 [RequestSizeLimit(34 * 1024 * 1024)]
 public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profiles, Discovery discovery,
-    ProfileDenialWriter audit, IDataProtectionProvider protection, TimeProvider clock,
+    ProfileDenialWriter audit, IDataProtectionProvider protection, TimeProvider clock, ReviewWorkflow reviews,
     ModerationWorkflow? moderation = null) : PageModel
 {
     private readonly ModerationWorkflow _moderation = moderation ?? new ModerationWorkflow(db, clock);
@@ -136,7 +136,10 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                     var draft = new Listing { Id = PublicationId, Kind = Kind, Owner = owner,
                         OwnerId = owner.Id, Photos = photos, Paused = prior?.Paused ?? false };
                     Input.Apply(draft);
-                    Preview = new OfferView(draft, Today, null, null, Preview: true);
+                    Preview = new OfferView(draft, Today, null, null, Preview: true)
+                    {
+                        Reputation = await reviews.SummaryForAsync(owner.Id, ct)
+                    };
                     Confirmation = _review.Protect(content);
                     return Page();
                 }
