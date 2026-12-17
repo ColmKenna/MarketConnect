@@ -395,6 +395,161 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
             x => x.CaseId == profileFirst.CaseId && x.Action == "Report submitted"));
     }
 
+    [Fact]
+    public async Task Should_RejectUnknownSubjectsAndOversizedDetails_When_SubmittingReports()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        var reporter = new SharingProfile { Issuer = issuer, Subject = "reporter", ProfileName = "Fiona" };
+        var target = new SharingProfile { Issuer = issuer, Subject = "target", ProfileName = "Dara" };
+        db.Profiles.AddRange(reporter, target);
+        await db.SaveChangesAsync();
+
+        var invalid = await flow.SubmitReportAsync(reporter.Id, (ReportSubjectKind)999, target.Id, ReportReason.Other, null);
+        Assert.False(invalid.Accepted);
+        Assert.Equal("This subject cannot be reported yet.", invalid.Error);
+        string limit = new('a', 1000);
+        var excessive = await flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, target.Id, ReportReason.Other, limit + "a");
+        Assert.False(excessive.Accepted);
+        Assert.Equal("Details must be 1000 characters or fewer.", excessive.Error);
+        var valid = await flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, target.Id, ReportReason.Other, $" {limit} ");
+        Assert.True(valid.Accepted);
+        await using var check = database.Open();
+        var report = await check.ModerationReports.SingleAsync(r => r.ReporterProfileId == reporter.Id);
+        Assert.Equal(limit, report.Detail);
+        Assert.Equal(valid.CaseId, report.CaseId);
+    }
+
+    [Fact]
+    public async Task Should_LeaveNoCaseOrAudit_When_AllThreeSubmissionAttemptsConflict()
+    {
+        await using var db = database.Open();
+        var reporter = new SharingProfile { Issuer = issuer, Subject = "reporter", ProfileName = "Fiona" };
+        var target = new SharingProfile { Issuer = issuer, Subject = "target", ProfileName = "Dara" };
+        db.Profiles.AddRange(reporter, target);
+        await db.SaveChangesAsync();
+        int attempts = 0;
+        db.SavingChanges += (_, _) =>
+        {
+            attempts++;
+            throw new DbUpdateConcurrencyException();
+        };
+
+        var result = await new ModerationWorkflow(db, clock).SubmitReportAsync(
+            reporter.Id, ReportSubjectKind.Profile, target.Id, ReportReason.Misleading, null);
+
+        Assert.Equal(3, attempts);
+        Assert.False(result.Accepted);
+        Assert.Equal("Could not submit your report right now. Please try again.", result.Error);
+        await using var check = database.Open();
+        Assert.False(await check.ModerationCases.AnyAsync(c => c.SubjectId == target.Id));
+        Assert.False(await check.ModerationReports.AnyAsync(r => r.ReporterProfileId == reporter.Id));
+        Assert.False(await check.ModerationAudits.AnyAsync(a => a.TargetProfileId == target.Id));
+    }
+
+    [Fact]
+    public async Task Should_ReturnExactDenialsInCheckOrderWithoutSideEffects_When_ReportsAreRejected()
+    {
+        await using var db = database.Open();
+        var flow = new ModerationWorkflow(db, clock);
+        var reporter = new SharingProfile { Issuer = issuer, Subject = $"deny-r-{Guid.NewGuid():N}", ProfileName = "Fiona" };
+        var target = new SharingProfile { Issuer = issuer, Subject = $"deny-t-{Guid.NewGuid():N}", ProfileName = "Dara" };
+        var suspended = new SharingProfile
+        {
+            Issuer = issuer, Subject = $"deny-s-{Guid.NewGuid():N}", ProfileName = "Cian", Suspended = true
+        };
+        db.Profiles.AddRange(reporter, target, suspended);
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(), Owner = target, OwnerId = target.Id, Kind = OfferKind.Item,
+            Title = "Denied Kettle", Description = "Kettle", PickupId = Maynooth.Id
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+        string tooLong = new('x', 1001);
+        const string account = "Your account cannot submit reports right now.";
+
+        // Each case breaks one rule and, where possible, a later one too, to pin which check runs first.
+        (Func<Task<ReportSubmissionResult>> Submit, string Error, bool Forbidden)[] cases =
+        [
+            (() => flow.SubmitReportAsync(reporter.Id, (ReportSubjectKind)999, target.Id, (ReportReason)999, null),
+                "This subject cannot be reported yet.", false),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, target.Id, (ReportReason)999, tooLong),
+                "Select a valid reason.", false),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, target.Id, ReportReason.Other, "   "),
+                "Please explain your report when selecting Other.", false),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, target.Id, ReportReason.Misleading, tooLong),
+                "Details must be 1000 characters or fewer.", false),
+            (() => flow.SubmitReportAsync(Guid.NewGuid(), ReportSubjectKind.Profile, target.Id, ReportReason.Misleading, null),
+                account, true),
+            (() => flow.SubmitReportAsync(suspended.Id, ReportSubjectKind.Profile, Guid.NewGuid(), ReportReason.Misleading, null),
+                account, true),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Profile, Guid.NewGuid(), ReportReason.Misleading, null),
+                "This Member profile could not be found.", false),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Listing, Guid.NewGuid(), ReportReason.Misleading, null),
+                "This listing is no longer available to report.", false),
+            (() => flow.SubmitReportAsync(reporter.Id, ReportSubjectKind.Conversation, Guid.NewGuid(), ReportReason.Misleading, null),
+                "This conversation could not be found.", false),
+            (() => flow.SubmitReportAsync(target.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null),
+                "You cannot report your own listing or profile.", true)
+        ];
+
+        foreach (var (submit, error, forbidden) in cases)
+        {
+            ReportSubmissionResult result = await submit();
+            Assert.Equal(new ReportSubmissionResult(false, error, Forbidden: forbidden), result);
+        }
+
+        await using var check = database.Open();
+        Guid[] people = [reporter.Id, target.Id, suspended.Id];
+        Assert.False(await check.ModerationReports.AnyAsync(r => people.Contains(r.ReporterProfileId)));
+        Assert.False(await check.ModerationCases.AnyAsync(c => c.SubjectOwnerId == target.Id));
+        Assert.False(await check.ModerationAudits.AnyAsync(a => a.TargetProfileId == target.Id));
+    }
+
+    [Fact]
+    public async Task Should_RetryAndAttachWithOneAuditEach_When_ACompetingReportCreatesTheCaseFirst()
+    {
+        await using var db = database.Open();
+        var sharer = new SharingProfile { Issuer = issuer, Subject = $"dup-s-{Guid.NewGuid():N}", ProfileName = "Dara" };
+        var first = new SharingProfile { Issuer = issuer, Subject = $"dup-a-{Guid.NewGuid():N}", ProfileName = "Aoife" };
+        var second = new SharingProfile { Issuer = issuer, Subject = $"dup-b-{Guid.NewGuid():N}", ProfileName = "Niamh" };
+        db.Profiles.AddRange(sharer, first, second);
+        var listing = new Listing
+        {
+            Id = Guid.NewGuid(), Owner = sharer, OwnerId = sharer.Id, Kind = OfferKind.Item,
+            Title = "Duplicate Kettle", Description = "Kettle", PickupId = Maynooth.Id
+        };
+        db.Listings.Add(listing);
+        await db.SaveChangesAsync();
+
+        // The competing report commits a new open case after this submission found none but before it inserts.
+        // The filtered unique index then rejects the second case, and the retry attaches to the committed one.
+        await using var competingDb = database.Open();
+        ReportSubmissionResult? competing = null;
+        var competeBeforeSave = new BeforeFirstSaveInterceptor(async () =>
+        {
+            competing = await new ModerationWorkflow(competingDb, clock)
+                .SubmitReportAsync(first.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.Misleading, null);
+            return competing.Accepted;
+        });
+        await using var reporterDb = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(competeBeforeSave).Options);
+
+        ReportSubmissionResult result = await new ModerationWorkflow(reporterDb, clock)
+            .SubmitReportAsync(second.Id, ReportSubjectKind.Listing, listing.Id, ReportReason.UnsafeOrProhibited, null);
+
+        Assert.True(competeBeforeSave.CompetingActionSucceeded);
+        Assert.True(result.Accepted);
+        Assert.Equal(competing!.CaseId, result.CaseId);
+        await using var check = database.Open();
+        var item = await check.ModerationCases.AsNoTracking().Include(x => x.Reports)
+            .SingleAsync(x => x.SubjectId == listing.Id);
+        Assert.Equal(new HashSet<Guid> { first.Id, second.Id }, item.Reports.Select(r => r.ReporterProfileId).ToHashSet());
+        Assert.Equal(2, item.Reports.Count);
+        Assert.Equal(2, await check.ModerationAudits.CountAsync(a => a.CaseId == item.Id && a.Action == "Report submitted"));
+    }
+
     [Fact, Trait("AC", "AC-2")]
     public async Task ConcurrentFirstReportsCreateSingleOpenCase()
     {
