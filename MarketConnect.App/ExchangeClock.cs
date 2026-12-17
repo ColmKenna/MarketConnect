@@ -11,6 +11,7 @@ public sealed class ExchangeClock(IServiceScopeFactory scopes, TimeProvider time
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), time);
         do
+        {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
@@ -20,6 +21,17 @@ public sealed class ExchangeClock(IServiceScopeFactory scopes, TimeProvider time
             {
                 log.LogError(ex, "Unable to sweep exchanges. Retrying next minute.");
             }
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                if (scope.ServiceProvider.GetService<ReviewWorkflow>() is { } reviews)
+                    await reviews.SweepAsync(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                log.LogError(ex, "Unable to sweep reviews. Retrying next minute.");
+            }
+        }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

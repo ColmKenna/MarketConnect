@@ -21,5 +21,7 @@ public sealed class SharingReview
     [MaxLength(ExchangeRules.ReviewFeedbackMaxLength)] public required string Feedback { get; set; }
     public DateTimeOffset SubmittedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
+    public DateTimeOffset? EditedAt { get; set; }
     [ConcurrencyCheck] public Guid Version { get; set; } = Guid.NewGuid();
 }

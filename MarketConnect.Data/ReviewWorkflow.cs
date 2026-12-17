@@ -20,6 +20,48 @@ public enum ReviewOutcome { Saved, NotFound, Invalid, Conflict, Closed }
 
 public sealed record ReviewFieldError(string Field, string Message);
 
+public sealed record AspectAverage(string Label, double Average, int Count);
+
+public sealed record ReputationSummary(int ReviewCount, double OverallAverage, IReadOnlyList<AspectAverage> Aspects)
+{
+    public static ReputationSummary Empty { get; } = new(0, 0, []);
+
+    public string SummaryText => ReviewCount == 0
+        ? "No reviews yet"
+        : $"{OverallAverage:0.#} out of 5 from {ReviewCount} {(ReviewCount == 1 ? "review" : "reviews")}";
+}
+
+public sealed record PublishedReviewItem
+{
+    public Guid Id { get; init; }
+    public Guid ExchangeId { get; init; }
+    public Guid AuthorId { get; init; }
+    public string? AuthorName { get; init; }
+    public ReviewRole AuthorRole { get; init; }
+    public required string ListingTitle { get; init; }
+    public int Overall { get; init; }
+    public int? Communication { get; init; }
+    public int? Punctuality { get; init; }
+    public int? Respect { get; init; }
+    public int? Accuracy { get; init; }
+    public int? Quality { get; init; }
+    public required string Feedback { get; init; }
+    public DateTimeOffset PublishedAt { get; init; }
+    public DateTimeOffset? EditedAt { get; init; }
+}
+
+public sealed record PublishedReviewPage(
+    ReputationSummary Summary,
+    IReadOnlyList<PublishedReviewItem> Items,
+    int Page,
+    int PageSize,
+    int TotalCount)
+{
+    public int TotalPages => TotalCount == 0 ? 1 : (TotalCount + PageSize - 1) / PageSize;
+    public bool HasPrevious => Page > 1;
+    public bool HasNext => Page < TotalPages;
+}
+
 // Read model for one party's private review page. Only ever includes the viewing member's own review.
 public sealed record ReviewView
 {
@@ -39,6 +81,8 @@ public sealed record ReviewView
 
 public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
 {
+    public const int SweepBatch = 200;
+    public const int ProfilePageSize = 10;
     public DateTimeOffset Now => time.GetUtcNow();
 
     public async Task<ReviewView?> LoadAsync(Guid memberId, Guid exchangeId, CancellationToken ct = default)
@@ -173,6 +217,16 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
                 var feedback = input.Feedback!.Trim();
                 if (existing == null)
                 {
+                    var other = await db.SharingReviews
+                        .SingleOrDefaultAsync(r => r.ExchangeId == exchangeId && r.AuthorId != memberId, ct);
+                    DateTimeOffset? publishedAt = null;
+                    if (other != null)
+                    {
+                        publishedAt = now;
+                        if (other.PublishedAt == null) other.PublishedAt = now;
+                        if (exchange.ReviewsReleasedAt == null) exchange.ReviewsReleasedAt = now;
+                    }
+
                     db.SharingReviews.Add(new SharingReview
                     {
                         ExchangeId = exchangeId,
@@ -188,6 +242,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
                         Feedback = feedback,
                         SubmittedAt = now,
                         UpdatedAt = now,
+                        PublishedAt = publishedAt,
                         Version = Guid.NewGuid()
                     });
                 }
@@ -201,6 +256,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
                     existing.Quality = isSeeker ? input.Quality : null;
                     existing.Feedback = feedback;
                     existing.UpdatedAt = now;
+                    if (existing.PublishedAt != null) existing.EditedAt = now;
                     existing.Version = Guid.NewGuid();
                 }
 
@@ -215,6 +271,249 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
         {
             return ReviewOutcome.Conflict;
         }
+    }
+
+    public async Task<ReputationSummary> SummaryForAsync(Guid recipientId, CancellationToken ct = default)
+    {
+        var map = await SummariesForAsync([recipientId], ct);
+        return map.GetValueOrDefault(recipientId, ReputationSummary.Empty);
+    }
+
+    // Batched published-only reputation summary for one or more members. Skipped optional scores are never averaged as zero.
+    public async Task<Dictionary<Guid, ReputationSummary>> SummariesForAsync(
+        IReadOnlyCollection<Guid> recipientIds, CancellationToken ct = default)
+    {
+        if (recipientIds.Count == 0) return [];
+        var ids = recipientIds.Distinct().ToArray();
+        var grouped = await db.SharingReviews.AsNoTracking()
+            .Where(r => ids.Contains(r.RecipientId) && r.PublishedAt != null)
+            .GroupBy(r => r.RecipientId)
+            .Select(g => new
+            {
+                RecipientId = g.Key,
+                ReviewCount = g.Count(),
+                OverallAvg = g.Average(r => (double)r.Overall),
+                CommCount = g.Count(r => r.Communication != null),
+                CommAvg = g.Average(r => (double?)r.Communication),
+                PunctCount = g.Count(r => r.Punctuality != null),
+                PunctAvg = g.Average(r => (double?)r.Punctuality),
+                RespectCount = g.Count(r => r.Respect != null),
+                RespectAvg = g.Average(r => (double?)r.Respect),
+                AccCount = g.Count(r => r.Accuracy != null),
+                AccAvg = g.Average(r => (double?)r.Accuracy),
+                QualCount = g.Count(r => r.Quality != null),
+                QualAvg = g.Average(r => (double?)r.Quality)
+            })
+            .ToListAsync(ct);
+
+        var result = new Dictionary<Guid, ReputationSummary>(grouped.Count);
+        foreach (var row in grouped)
+        {
+            List<AspectAverage> aspects = [];
+            if (row.CommCount > 0 && row.CommAvg is { } ca) aspects.Add(new("Communication", ca, row.CommCount));
+            if (row.PunctCount > 0 && row.PunctAvg is { } pa) aspects.Add(new("Punctuality", pa, row.PunctCount));
+            if (row.RespectCount > 0 && row.RespectAvg is { } ra) aspects.Add(new("Friendliness and respect", ra, row.RespectCount));
+            if (row.AccCount > 0 && row.AccAvg is { } aa) aspects.Add(new("Accuracy of listing description", aa, row.AccCount));
+            if (row.QualCount > 0 && row.QualAvg is { } qa) aspects.Add(new("Quality and condition of produce", qa, row.QualCount));
+            result[row.RecipientId] = new ReputationSummary(row.ReviewCount, row.OverallAvg, aspects);
+        }
+        return result;
+    }
+
+    // Published-only paged reviews for a member's profile. Resolves author display name dynamically so erased profiles show Former member.
+    public async Task<PublishedReviewPage> PublishedForAsync(Guid recipientId, int page = 1,
+        int pageSize = ProfilePageSize, CancellationToken ct = default)
+    {
+        var size = Math.Clamp(pageSize, 1, 50);
+        var current = Math.Clamp(page, 1, int.MaxValue / size);
+        var skip = (current - 1) * size;
+
+        var summary = await SummaryForAsync(recipientId, ct);
+        if (summary.ReviewCount == 0 || skip >= summary.ReviewCount)
+            return new PublishedReviewPage(summary, [], current, size, summary.ReviewCount);
+
+        var items = await (
+            from r in db.SharingReviews.AsNoTracking()
+            join e in db.Exchanges on r.ExchangeId equals e.Id
+            join l in db.Listings on e.ListingId equals l.Id
+            from author in db.Profiles.Where(p => p.Id == r.AuthorId).DefaultIfEmpty()
+            where r.RecipientId == recipientId && r.PublishedAt != null
+            orderby r.PublishedAt descending, r.Id descending
+            select new PublishedReviewItem
+            {
+                Id = r.Id,
+                ExchangeId = r.ExchangeId,
+                AuthorId = r.AuthorId,
+                AuthorName = author == null ? null : author.ProfileName,
+                AuthorRole = r.AuthorRole,
+                ListingTitle = l.Title,
+                Overall = r.Overall,
+                Communication = r.Communication,
+                Punctuality = r.Punctuality,
+                Respect = r.Respect,
+                Accuracy = r.Accuracy,
+                Quality = r.Quality,
+                Feedback = r.Feedback,
+                PublishedAt = r.PublishedAt!.Value,
+                EditedAt = r.EditedAt
+            })
+            .Skip(skip)
+            .Take(size)
+            .ToListAsync(ct);
+
+        return new PublishedReviewPage(summary, items, current, size, summary.ReviewCount);
+    }
+
+    // Runs the 48-hour reminder sweep and the 14-day publication deadline sweep.
+    // Each exchange runs in its own transaction so a failure on one never starves later exchanges.
+    public async Task SweepAsync(CancellationToken ct = default)
+    {
+        await RemindDueReviewsAsync(ct);
+        await ReleaseDueReviewsAsync(ct);
+    }
+
+    private async Task RemindDueReviewsAsync(CancellationToken ct)
+    {
+        var now = Now;
+        var reminderCutoff = now - ExchangeRules.ReviewReminderDelay;
+        var deadlineCutoff = now - ExchangeRules.ReviewWindow;
+
+        var due = await (
+            from e in db.Exchanges.AsNoTracking()
+            join l in db.Listings on e.ListingId equals l.Id
+            where e.State == ExchangeState.Completed &&
+                  l.Kind == OfferKind.Produce &&
+                  e.ReviewReminderAt == null &&
+                  e.ReviewsReleasedAt == null &&
+                  e.EndedAt != null &&
+                  e.EndedAt <= reminderCutoff &&
+                  e.EndedAt > deadlineCutoff
+            orderby e.EndedAt, e.Id
+            select e.Id)
+            .Take(SweepBatch)
+            .ToListAsync(ct);
+
+        foreach (var exchangeId in due)
+        {
+            try
+            {
+                await Atomic(() => RemindLockedAsync(exchangeId, ct), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Leave for the next sweep tick without starving later exchanges.
+            }
+        }
+    }
+
+    private async Task<bool> RemindLockedAsync(Guid exchangeId, CancellationToken ct)
+    {
+        var exchange = await db.Exchanges
+            .FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
+            .SingleOrDefaultAsync(ct);
+        if (exchange == null || exchange.State != ExchangeState.Completed ||
+            exchange.EndedAt is not { } completedAt ||
+            exchange.ReviewReminderAt != null || exchange.ReviewsReleasedAt != null)
+            return false;
+
+        var now = Now;
+        var remindAt = completedAt + ExchangeRules.ReviewReminderDelay;
+        var deadline = completedAt + ExchangeRules.ReviewWindow;
+        if (now < remindAt || now >= deadline) return false;
+
+        var listing = await db.Listings.AsNoTracking()
+            .Where(l => l.Id == exchange.ListingId)
+            .Select(l => new { l.Kind, l.Title })
+            .SingleAsync(ct);
+        if (listing.Kind != OfferKind.Produce) return false;
+
+        var submitted = await db.SharingReviews.AsNoTracking()
+            .Where(r => r.ExchangeId == exchangeId)
+            .Select(r => r.AuthorId)
+            .ToListAsync(ct);
+        var activeParties = await db.Profiles.AsNoTracking()
+            .Where(p => (p.Id == exchange.SeekerId || p.Id == exchange.SharerId) && !p.Suspended)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+
+        var summary = $"48 hours left to review your exchange for “{listing.Title}”.";
+        if (summary.Length > 300) summary = summary[..300];
+        foreach (var partyId in activeParties.Where(id => !submitted.Contains(id)))
+        {
+            db.Add(new ActivityEntry
+            {
+                OwnerId = partyId,
+                Target = ActivityTarget.Exchange,
+                TargetId = exchangeId,
+                Summary = summary,
+                At = now,
+                Seen = false
+            });
+        }
+
+        exchange.ReviewReminderAt = now;
+        return true;
+    }
+
+    private async Task ReleaseDueReviewsAsync(CancellationToken ct)
+    {
+        var deadlineCutoff = Now - ExchangeRules.ReviewWindow;
+
+        var due = await (
+            from e in db.Exchanges.AsNoTracking()
+            join l in db.Listings on e.ListingId equals l.Id
+            where e.State == ExchangeState.Completed &&
+                  l.Kind == OfferKind.Produce &&
+                  e.ReviewsReleasedAt == null &&
+                  e.EndedAt != null &&
+                  e.EndedAt <= deadlineCutoff
+            orderby e.EndedAt, e.Id
+            select e.Id)
+            .Take(SweepBatch)
+            .ToListAsync(ct);
+
+        foreach (var exchangeId in due)
+        {
+            try
+            {
+                await Atomic(() => ReleaseLockedAsync(exchangeId, ct), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Leave for the next sweep tick without starving later exchanges.
+            }
+        }
+    }
+
+    private async Task<bool> ReleaseLockedAsync(Guid exchangeId, CancellationToken ct)
+    {
+        var exchange = await db.Exchanges
+            .FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
+            .SingleOrDefaultAsync(ct);
+        if (exchange == null || exchange.State != ExchangeState.Completed ||
+            exchange.EndedAt is not { } completedAt ||
+            exchange.ReviewsReleasedAt != null)
+            return false;
+
+        var now = Now;
+        if (now < completedAt + ExchangeRules.ReviewWindow) return false;
+
+        var kind = await db.Listings.AsNoTracking()
+            .Where(l => l.Id == exchange.ListingId)
+            .Select(l => l.Kind)
+            .SingleAsync(ct);
+        if (kind != OfferKind.Produce) return false;
+
+        var reviews = await db.SharingReviews
+            .Where(r => r.ExchangeId == exchangeId)
+            .ToListAsync(ct);
+        foreach (var review in reviews)
+        {
+            if (review.PublishedAt == null) review.PublishedAt = now;
+        }
+
+        exchange.ReviewsReleasedAt = now;
+        return true;
     }
 
     private Task<T> Atomic<T>(Func<Task<T>> work, CancellationToken ct) =>
