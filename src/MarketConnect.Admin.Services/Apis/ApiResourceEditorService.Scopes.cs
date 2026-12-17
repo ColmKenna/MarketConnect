@@ -155,10 +155,7 @@ public partial class ApiResourceEditorService
             catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
             {
                 await transaction.RollbackAsync(cancellationToken);
-                await AuditDeniedAsync(AuditAction.CreateScope, AuditReasonCode.NameCollision, name, name,
-                    $"A scope or identity resource named '{scopeName}' already exists.", cancellationToken);
-                return AdminMutationResult.ConflictResult("CreateScope.ScopeName",
-                    $"A scope or identity resource named '{scopeName}' already exists.");
+                return await DenyScopeNameCollisionAsync(name, scopeName, cancellationToken);
             }
             catch (Exception ex)
             {

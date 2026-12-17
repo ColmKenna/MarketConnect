@@ -144,15 +144,10 @@ public class EditorModel : PageModel
         if (!HasConfirmation(confirmation, ConfirmationWord.Revoke))
             return RedirectToTabWithError(EditorTab.Secrets, "Type REVOKE to confirm secret revocation.");
 
-        AdminMutationResult result =
-            await _apiResourceEditorService.RevokeSecretAsync(ResourceScopeName, secretId, cancellationToken);
-        if (result.Status == AdminMutationStatus.NotFound)
-            return NotFound();
-
-        if (!result.Succeeded)
-            return await RedisplayWithErrorsAsync(result.Errors, EditorTab.Secrets, cancellationToken);
-
-        return RedirectToEditorTab(EditorTab.Secrets);
+        return await ExecuteEditorMutationAsync(
+            () => _apiResourceEditorService.RevokeSecretAsync(ResourceScopeName, secretId, cancellationToken),
+            EditorTab.Secrets,
+            cancellationToken);
     }
 
     public Task<IActionResult> OnPostAttachScopeAsync(CancellationToken cancellationToken = default) =>
