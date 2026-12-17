@@ -110,6 +110,53 @@ public class IdentityResourceEditorServiceTests : IClassFixture<AdminWebFactory>
 
     #endregion
 
+    [Theory]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, false, false, true)]
+    public async Task Should_MapEachFlagIndependently_When_CreatingThroughEitherOverload(
+        bool enabled, bool required, bool emphasize, bool discoverable)
+    {
+        string name = $"flags-{Guid.NewGuid():N}";
+        var command = new CreateIdentityResourceCommand(ScopeName.Create(name), null, null,
+            enabled, required, emphasize, discoverable, ["email"]);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            Assert.True((await service.CreateAsync(command)).Succeeded);
+            var legacy = await service.CreateAsync(name + "-legacy", null, null,
+                enabled, required, emphasize, discoverable, ["email"]);
+            Assert.True(legacy.Succeeded);
+        });
+
+        var resources = new[] { await LoadAsync(name), await LoadAsync(name + "-legacy") };
+        Assert.All(resources, resource =>
+        {
+            Assert.Equal(enabled, resource.Enabled);
+            Assert.Equal(required, resource.Required);
+            Assert.Equal(emphasize, resource.Emphasize);
+            Assert.Equal(discoverable, resource.ShowInDiscoveryDocument);
+            Assert.Equal("email", Assert.Single(resource.UserClaims).Type);
+        });
+    }
+
+    [Theory]
+    [InlineData(null, "Resource name is required.")]
+    [InlineData("  ", "Resource name is required.")]
+    [InlineData("invalid name", "Resource name contains invalid characters. Spaces are not allowed.")]
+    public async Task Should_ReturnUnkeyedError_When_ResourceNameIsMissingOrInvalid(string? name, string message)
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            var result = await service.CreateAsync(name!, null, null, true, false, false, true, []);
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal(message, Assert.Single(result.Errors[string.Empty]));
+        });
+    }
+
     [Fact]
     public async Task CreateAsync_NewResource_PersistsAllEditorFieldsAndClaims()
     {

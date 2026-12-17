@@ -4,6 +4,7 @@ using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.IdentityResources;
+using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -44,6 +45,88 @@ public class IdentityResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
             await Task.CompletedTask;
         });
         return found!;
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("resource")]
+    [InlineData("scope")]
+    public async Task Should_ReturnUnkeyedDenialAndAuditIt_When_CreateNameIsRejected(string reason)
+    {
+        string name = reason == "invalid" ? $"bad name {Guid.NewGuid():N}" : $"taken-{Guid.NewGuid():N}";
+        if (reason == "resource")
+            await SeedAsync(new IdentityResource { Name = name, Enabled = true });
+        if (reason == "scope")
+            await _factory.RunInScopeAsync(async sp =>
+            {
+                ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+                configDb.ApiScopes.Add(new ApiScope { Name = name });
+                await configDb.SaveChangesAsync();
+            });
+        (AdminMutationStatus status, string message, AuditReasonCode auditReason) = reason switch
+        {
+            "invalid" => (AdminMutationStatus.ValidationFailed,
+                "Resource name contains invalid characters. Spaces are not allowed.", AuditReasonCode.ValidationFailed),
+            "resource" => (AdminMutationStatus.Conflict, "An identity resource with this name already exists.",
+                AuditReasonCode.NameCollision),
+            _ => (AdminMutationStatus.Conflict, "An API scope with this name already exists.", AuditReasonCode.NameCollision)
+        };
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IIdentityResourceEditorService service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            AdminMutationResult result = await service.CreateAsync(name, "Shown name", null, true, false, false, true, ["email"]);
+
+            Assert.Equal(status, result.Status);
+            Assert.Equal(message, Assert.Single(result.Errors[string.Empty]));
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.Equal(reason == "resource" ? 1 : 0, configDb.IdentityResources.Count(r => r.Name == name));
+        });
+
+        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.Create, name);
+        Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+        Assert.Equal((string)auditReason, entry.ReasonCode);
+        Assert.Equal("Shown name", entry.TargetName);
+        Assert.Equal(message, entry.Details);
+    }
+
+    [Fact]
+    public async Task Should_WriteOneFailedAuditAndRethrow_When_DuplicateClaimsBreakTheSave()
+    {
+        string name = $"dup-claims-{Guid.NewGuid():N}";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IIdentityResourceEditorService service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+                service.CreateAsync(name, null, null, true, false, false, true, ["email", "email"]));
+        });
+
+        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.Create, name);
+        Assert.Equal(AuditOutcome.Failed, entry.Outcome);
+        Assert.Equal(AuditReasonCode.PersistenceFailure, entry.ReasonCode);
+        Assert.Equal(name, entry.TargetName);
+        Assert.Equal("Unexpected error (DbUpdateException)", entry.Details);
+    }
+
+    [Fact]
+    public async Task Should_CreateWithoutClaims_When_TheLegacyOverloadReceivesNullClaims()
+    {
+        string name = $"no-claims-{Guid.NewGuid():N}";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IIdentityResourceEditorService service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            Assert.True((await service.CreateAsync(name, null, null, true, false, false, true, null!)).Succeeded);
+            IdentityResourceEditorModel? saved = await service.GetForEditAsync(ScopeName.Create(name));
+            Assert.NotNull(saved);
+            Assert.Empty(saved.UserClaims);
+        });
+
+        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.Create, name);
+        Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
+        Assert.Equal(name, entry.TargetName);
+        Assert.Equal($"Created Identity Resource '{name}'", entry.Details);
     }
 
     [Fact]
