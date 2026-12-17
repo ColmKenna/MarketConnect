@@ -84,13 +84,7 @@ public partial class ClientDetailsService
             GrantTypeHybrid => "Hybrid App",
             GrantTypeImplicit => "Implicit App",
             GrantTypeDeviceCode => "Device App",
-            _ => Prettify(grantType)
+            _ => GrantTypeLabel.Prettify(grantType)
         };
-    }
-
-    private static string Prettify(string grantType)
-    {
-        string[] words = grantType.Replace('_', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(" ", words.Select(w => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(w)));
     }
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -88,13 +87,7 @@ public class ClientListService(ConfigurationDbContext configurationDbContext) : 
             GrantTypeHybrid => "Hybrid",
             GrantTypeImplicit => "Implicit",
             GrantTypeDeviceCode => "Device Flow",
-            _ => Prettify(grantType)
+            _ => GrantTypeLabel.Prettify(grantType)
         };
-    }
-
-    private static string Prettify(string grantType)
-    {
-        string[] words = grantType.Replace('_', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(" ", words.Select(w => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(w)));
     }
 }
