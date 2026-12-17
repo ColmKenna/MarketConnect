@@ -219,66 +219,16 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
 
                 var now = Now;
                 var deadline = exchange.EndedAt!.Value + ExchangeRules.ReviewWindow;
-                if (existing == null)
-                {
-                    if (expectedVersion != null) return ReviewOutcome.Conflict;
-                    if (now >= deadline) return ReviewOutcome.Closed;
-                }
-                else if (expectedVersion != existing.Version)
-                {
-                    return ReviewOutcome.Conflict;
-                }
+                if (VersionOrDeadlineOutcome(existing, expectedVersion, now, deadline) is { } refused)
+                    return refused;
 
                 var isSeeker = exchange.SeekerId == memberId;
                 if (Validate(input, isSeeker, kind).Count > 0) return ReviewOutcome.Invalid;
 
-                var feedback = input.Feedback!.Trim();
                 if (existing == null)
-                {
-                    var other = await db.SharingReviews
-                        .SingleOrDefaultAsync(r => r.ExchangeId == exchangeId && r.AuthorId != memberId, ct);
-                    DateTimeOffset? publishedAt = null;
-                    if (other != null)
-                    {
-                        publishedAt = now;
-                        if (other.PublishedAt == null) other.PublishedAt = now;
-                        if (exchange.ReviewsReleasedAt == null) exchange.ReviewsReleasedAt = now;
-                    }
-
-                    db.SharingReviews.Add(new SharingReview
-                    {
-                        ExchangeId = exchangeId,
-                        AuthorId = memberId,
-                        RecipientId = isSeeker ? exchange.SharerId : exchange.SeekerId,
-                        AuthorRole = isSeeker ? ReviewRole.Seeker : ReviewRole.Sharer,
-                        Overall = input.Overall!.Value,
-                        Communication = input.Communication,
-                        Punctuality = input.Punctuality,
-                        Respect = input.Respect,
-                        Accuracy = isSeeker ? input.Accuracy : null,
-                        Quality = isSeeker ? input.Quality : null,
-                        ItemCondition = isSeeker ? input.ItemCondition : null,
-                        Feedback = feedback,
-                        SubmittedAt = now,
-                        UpdatedAt = now,
-                        PublishedAt = publishedAt,
-                        Version = Guid.NewGuid()
-                    });
-                }
+                    await AddFirstReviewAsync(exchange, memberId, input, isSeeker, now, ct);
                 else
-                {
-                    existing.Overall = input.Overall!.Value;
-                    existing.Communication = input.Communication;
-                    existing.Punctuality = input.Punctuality;
-                    existing.Respect = input.Respect;
-                    existing.Accuracy = isSeeker ? input.Accuracy : null;
-                    existing.Quality = isSeeker ? input.Quality : null;
-                    existing.ItemCondition = isSeeker ? input.ItemCondition : null;
-                    existing.Feedback = feedback;
-                    existing.UpdatedAt = now;
-                    if (existing.PublishedAt != null) existing.EditedAt = now;
-                    existing.Version = Guid.NewGuid();
-                }
+                    UpdateReview(existing, input, isSeeker, now);
 
                 return ReviewOutcome.Saved;
             }, ct);
@@ -291,6 +241,68 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         {
             return ReviewOutcome.Conflict;
         }
+    }
+
+    // Version and deadline are decided before validation: a stale version is a conflict whatever the input,
+    // and only a first submission is refused once the window has closed.
+    private static ReviewOutcome? VersionOrDeadlineOutcome(SharingReview? existing, Guid? expectedVersion,
+        DateTimeOffset now, DateTimeOffset deadline)
+    {
+        if (existing != null)
+            return expectedVersion != existing.Version ? ReviewOutcome.Conflict : null;
+        if (expectedVersion != null) return ReviewOutcome.Conflict;
+        return now >= deadline ? ReviewOutcome.Closed : null;
+    }
+
+    // The second party's submission publishes both reviews and releases the exchange at the same instant.
+    private async Task AddFirstReviewAsync(Exchange exchange, Guid memberId, ReviewInput input, bool isSeeker,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var other = await db.SharingReviews
+            .SingleOrDefaultAsync(r => r.ExchangeId == exchange.Id && r.AuthorId != memberId, ct);
+        DateTimeOffset? publishedAt = null;
+        if (other != null)
+        {
+            publishedAt = now;
+            if (other.PublishedAt == null) other.PublishedAt = now;
+            if (exchange.ReviewsReleasedAt == null) exchange.ReviewsReleasedAt = now;
+        }
+
+        var review = new SharingReview
+        {
+            ExchangeId = exchange.Id,
+            AuthorId = memberId,
+            RecipientId = isSeeker ? exchange.SharerId : exchange.SeekerId,
+            AuthorRole = isSeeker ? ReviewRole.Seeker : ReviewRole.Sharer,
+            Feedback = input.Feedback!.Trim(),
+            SubmittedAt = now,
+            UpdatedAt = now,
+            PublishedAt = publishedAt,
+            Version = Guid.NewGuid()
+        };
+        ApplyScores(review, input, isSeeker);
+        db.SharingReviews.Add(review);
+    }
+
+    private static void UpdateReview(SharingReview existing, ReviewInput input, bool isSeeker, DateTimeOffset now)
+    {
+        ApplyScores(existing, input, isSeeker);
+        existing.Feedback = input.Feedback!.Trim();
+        existing.UpdatedAt = now;
+        if (existing.PublishedAt != null) existing.EditedAt = now;
+        existing.Version = Guid.NewGuid();
+    }
+
+    // Accuracy, quality and item condition are the seeker's to give; a sharer's review never carries them.
+    private static void ApplyScores(SharingReview review, ReviewInput input, bool isSeeker)
+    {
+        review.Overall = input.Overall!.Value;
+        review.Communication = input.Communication;
+        review.Punctuality = input.Punctuality;
+        review.Respect = input.Respect;
+        review.Accuracy = isSeeker ? input.Accuracy : null;
+        review.Quality = isSeeker ? input.Quality : null;
+        review.ItemCondition = isSeeker ? input.ItemCondition : null;
     }
 
     public async Task<ReputationSummary> SummaryForAsync(Guid recipientId, CancellationToken ct = default)
