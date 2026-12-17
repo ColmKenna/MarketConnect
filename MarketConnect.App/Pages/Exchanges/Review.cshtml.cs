@@ -38,7 +38,6 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
         if (!HandoverEnabled) return NotFound();
 
         SharingProfile? member = null;
-        ReviewOutcome outcome;
         try
         {
             member = await profiles.EnsureAsync(User, ct);
@@ -53,46 +52,52 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
                 return Page();
             }
 
-            outcome = await reviews.SaveAsync(member.Id, id, Version, Input, ct);
+            var outcome = await reviews.SaveAsync(member.Id, id, Version, Input, ct);
+            return await ShowOutcomeAsync(member.Id, id, outcome, ct);
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {
-            logger.LogError(ex, "Could not save review for exchange {ExchangeId}", id);
+            // Covers the save and the reload after a refused save, so the Member's input is kept either way.
+            logger.LogError(ex, "Could not save or reload review for exchange {ExchangeId}", id);
             try { if (member != null) Review = await reviews.LoadAsync(member.Id, id, ct); }
             catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Review = null; }
             SaveFailed = true;
             Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return Page();
         }
+    }
 
+    private async Task<IActionResult> ShowOutcomeAsync(Guid memberId, Guid id, ReviewOutcome outcome,
+        CancellationToken ct)
+    {
+        if (outcome == ReviewOutcome.Saved)
+        {
+            TempData["Notice"] = "Review saved.";
+            return RedirectToPage("/Exchanges/Review", new { id });
+        }
+        if (outcome == ReviewOutcome.NotFound) return NotFound();
+
+        // Refused saves re-render the page from fresh state.
+        if (await reviews.LoadAsync(memberId, id, ct) is not { } view) return NotFound();
+        Review = view;
         switch (outcome)
         {
-            case ReviewOutcome.NotFound:
-                return NotFound();
             case ReviewOutcome.Invalid:
-                if (await reviews.LoadAsync(member.Id, id, ct) is not { } invalidView) return NotFound();
-                Review = invalidView;
-                ApplyValidationErrors(invalidView.IsSeeker);
-                return Page();
+                ApplyValidationErrors(view.IsSeeker);
+                break;
             case ReviewOutcome.Conflict:
-                if (await reviews.LoadAsync(member.Id, id, ct) is not { } conflictView) return NotFound();
-                Review = conflictView;
                 Conflict = true;
                 ModelState.Clear();
-                if (conflictView.Own is { } own) PopulateFrom(own);
+                if (view.Own is { } own) PopulateFrom(own);
                 else Version = null;
                 Response.StatusCode = StatusCodes.Status409Conflict;
-                return Page();
+                break;
             case ReviewOutcome.Closed:
-                if (await reviews.LoadAsync(member.Id, id, ct) is not { } closedView) return NotFound();
-                Review = closedView;
                 WindowClosed = true;
                 Response.StatusCode = StatusCodes.Status409Conflict;
-                return Page();
-            default:
-                TempData["Notice"] = "Review saved.";
-                return RedirectToPage("/Exchanges/Review", new { id });
+                break;
         }
+        return Page();
     }
 
     private void PopulateFrom(SharingReview own)

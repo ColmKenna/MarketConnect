@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using AngleSharp.Html.Parser;
 using MarketConnect.Data;
@@ -143,6 +144,42 @@ public sealed class PrivateReviewPageTests(RequestSite site)
             }
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
+    }
+
+    // Lets the save run, then fails the review page reload that follows it.
+    private sealed class FailReloadAfterSave : DbCommandInterceptor
+    {
+        private bool saving;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("UPDLOCK", StringComparison.Ordinal)) saving = true;
+            else if (saving && sql.Contains("LEFT JOIN", StringComparison.Ordinal)
+                     && sql.Contains("[SharingReviews]", StringComparison.Ordinal))
+                throw new DbUpdateException("Injected reload failure");
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact, Trait("AC", "AC-9")]
+    public async Task ReloadFailureAfterRefusedSavePreservesInputForRetry()
+    {
+        var c = await ReviewCase.CompleteAsync(site, TimeProvider.System);
+        var id = c.Exchange.Id;
+        await using var host = site.WithInterceptor(new FailReloadAfterSave());
+        using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, c.Seeker.Subject);
+        var tooLong = new string('x', ExchangeRules.ReviewFeedbackMaxLength + 1);
+
+        using var failed = await Post(client, id, await client.GetStringAsync(Path(id)), tooLong);
+
+        var html = await failed.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        Assert.Contains(tooLong, html);
+        Assert.Contains("Try again", html);
     }
 
     [Fact, Trait("AC", "AC-9")]
