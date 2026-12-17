@@ -4,6 +4,8 @@
 
 **A Member can regain access or permanently leave while the account has no outstanding obligations.**
 
+[US-0057 · UX and scenarios](02-account/story.md) · [Implementation plan](02-account/implementation-plan.md) · [Traceability](02-account/traceability.md)
+
 ## Starting point
 
 M1 provides accounts, sessions and transactional mail. Reuse those paths for recovery and closure before Members start leaving a sharing history.

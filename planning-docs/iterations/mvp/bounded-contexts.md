@@ -35,3 +35,17 @@ Sharing owns listings and discovery. Each listing keeps its own pickup locality.
 - Exchanges have a private **conversation**. A party abandons before agreement, or cancels with a reason after it. Suspension or listing removal closes the exchange through the M5 counterparty hook.
 - Sharing supplies active exchanges to Identity & Access as account-deletion blockers. Moderators read a reported conversation only after an explicit, audited open.
 - *Cancelled* exchange (a party's decision after agreement) is distinct from *Closed* exchange (suspension or removal) and from a closed request.
+
+**M8 extension** · [US-0063](08-collect/story.md) adds produce collection and named sharing reviews.
+
+- The first confirmation freezes terms, withdraws pending changes and keeps the hold and cancellation option. Two complete the exchange and close the produce listing without a loan.
+- A submitted review is private to its author until both submit or 14 days elapse from completion. Only published ratings contribute to reputation. Publication ends neither ownership nor editing rights.
+
+**M9 extension** · [US-0064](09-lend/story.md) adds **loans** for items:
+- Two handover confirmations on an item exchange start an *On loan* exchange. Its due date is the frozen agreed return-by date. The loan holds the listing and blocks account deletion until the Sharer confirms return, which completes the exchange through M8.
+- *Overdue* starts at midnight Irish time after the due date. It persists until return or extension, blocks the Seeker's new requests and never escalates automatically. Only the Sharer extends or confirms return. The Seeker's *return report* records the claim and closes nothing.
+- Suspension no longer closes a loan or an item exchange with a handover confirmation. The suspended party keeps *wind-down access* to those exchanges only.
+- On-loan items appear in search with their expected return date but cannot be requested. Negotiation holds stay hidden.
+- A *deleted* listing is the owner's permanent withdrawal. It is refused while any exchange holds the listing, and is distinct from moderation removal and *Paused*.
+- A returned loan opens M8 reviews. The borrower's *condition of the item* score has its own reputation average, separate from produce quality.
+- The development-only *handover switch* (`Features:Handover`, renamed from M8's setting) gates handover, loans and reviews for both kinds.

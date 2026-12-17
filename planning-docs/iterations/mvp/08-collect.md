@@ -2,6 +2,10 @@
 
 [MVP plan](README.md) · [M7 · Accept, negotiate or cancel](07-agree.md) · [M9 · Lend, extend and return an item](09-lend.md)
 
+[US-0063 · Approved UX and scenarios](08-collect/story.md) · [Implementation plan](08-collect/implementation-plan.md) · [Traceability](08-collect/traceability.md)
+
+The first confirmation freezes the agreed terms and withdraws any pending change. Either party can still cancel until the second confirmation.
+
 **Two neighbours can finish their first exchange and leave named reviews without starting a loan.**
 
 ## Starting point
@@ -11,13 +15,15 @@ M7 supplies agreed terms. Start with produce because collection ends the arrange
 ## Demonstration
 
 1. Agree to collect produce. Confirm as one party and check who is outstanding. Cancel this example before the second confirmation. Repeat with both confirmations and verify the listing closes without a loan.
-2. Check a completed exchange permits a named review and editing replaces the existing review. Try a duplicate and a cancelled exchange. Delete an eligible reviewer and inspect the former-member attribution.
+2. Submit one review and verify that only the author sees it. Submit the other to publish both. Repeat with one review and advance 14 days. Check late submission, editing, duplicates, cancellation and former-member attribution after eligible deletion.
 
 ## Checks across increments
 
 Recheck the public reputation summary and private profile. After both confirmations cancellation is unavailable. The return option applies to tools in M9. Produce has no return obligation.
 
 ## Acceptance checklist
+
+The original criteria below retain their source wording. [M8 refinements](08-collect/story.md#5-user-stories) govern delivery. Produce completes immediately without a return path. Named reviews publish together or at 14 days, when new submissions close. Authors can still edit.
 
 6 criteria · M relative effort. Story links open the original requirements and notes. Use the [shared checks](README.md#shared-checks) where a scenario depends on a later feature.
 

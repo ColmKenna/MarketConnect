@@ -1,10 +1,49 @@
 ---
 generated_by: aspire-story-planner
 map_version: 1
-updated: 2026-12-16T18:00
+updated: 2026-12-17T12:50
 ---
 
 # Solution map
+
+## M9 planning supplement
+
+**Scanned at:** 7ce0a73 (feature/us-0063-collect, M8 committed) · 2026-12-17 12:50
+**Watch:** MarketConnect.Domain/Exchange.cs, MarketConnect.Domain/Listing.cs, MarketConnect.Domain/SharingReview.cs, MarketConnect.Data/ReviewWorkflow.cs, MarketConnect.App/ExchangeClock.cs, MarketConnect.Data/ExchangeWorkflow.cs, MarketConnect.Data/ExchangeWorkflow.Handover.cs, MarketConnect.Data/ExchangeSuspensionNotifier.cs, MarketConnect.Data/ListingVisibility.cs, MarketConnect.Data/RequestWorkflow.cs, MarketConnect.Data/MarketConnectDbContext.cs, MarketConnect.App/Program.cs, MarketConnect.App/Discovery.cs, MarketConnect.App/Pages/Exchanges/, MarketConnect.App/Pages/Listings/, MarketConnect.App/Pages/Suspended.cshtml, MarketConnect.App.Tests/
+**Coverage:** Partial source review of exchanges, suspension, discovery, listing pages and requests. No build, live database or runtime checks.
+
+- **M8 as committed:**
+  - `ExchangeState.Completed = 5`. `Exchange` has `FirstConfirmedById`, `FirstConfirmedAt`, `HandoverReminderAt`, `ReviewReminderAt` and `ReviewsReleasedAt`.
+  - `ConfirmHandoverAsync` accepts produce only. Its second confirmation sets Completed, `EndedAt` and `Listing.CollectedAt`. `SweepAsync` ends with `RemindOutstandingAsync`.
+  - `Listing.CollectedAt` is honoured by `IsPubliclyVisible`, `Status`, `WhereCurrent`, `Discovery.Summaries`, Listings/Edit, Listings/Mine and the request view.
+  - Handover and review pages need Development and `Features:ProduceHandover` (`HandoverEnabled`). run-profile.cjs turns it on.
+  - `ReviewEligible` and five ReviewWorkflow queries are produce-only. The reputation aggregate labels Quality as produce. ExchangeClock also runs `ReviewWorkflow.SweepAsync`.
+  - Migrations end at `20261217114525_ReviewProfileRetention`.
+- **Terms and holds:**
+  - `TermsProposal.ReturnBy` is required for items by `ValidateTerms`.
+  - `HoldAsync` returns the agreed return-by date as `ExpectedBack`. Listing details already print "Expected back by".
+  - The filtered unique index on `Exchanges.ListingId` is `[State] IN (0, 1)` (`MarketConnectDbContext.cs:108`).
+- **Suspension:**
+  - `CloseForMemberAsync`, `SweepAsync` and `CloseLockedAsync` close every active exchange with a suspended party.
+  - `ActAsync` refuses every action when a party is suspended.
+  - `Program.cs:54` redirects suspended Members to `/Suspended` for every page except `/Logout`.
+- **Discovery and listings:**
+  - `WhereRequestable` hides held listings from search. Discover has only a `Kind` option, with no availability filter.
+  - `Listings/Edit` redirects whenever the listing is held (M7 fix `227cefd`).
+  - The member app has no listing deletion.
+  - The request clock's `TryCloseAsync` closes requests whose listing leaves `WhereCurrent`.
+- **Requests:** `RequestWorkflow.cs:144` marks the M9 overdue hook. `ExpiringForSeekerAsync` drives the pinned Activity block.
+
+## M8 planning supplement
+
+**Scanned at:** 1fd444d · 2026-12-16
+**Watch:** MarketConnect.Domain/, MarketConnect.Data/ExchangeWorkflow.cs, MarketConnect.Data/ExchangeWorkflow.Obligations.cs, MarketConnect.Data/Migrations/, MarketConnect.App/Pages/Exchanges/, MarketConnect.App/ExchangeClock.cs, MarketConnect.App/Pages/Profile.cshtml.cs, MarketConnect.App.Tests/
+**Coverage:** Partial Roslyn review and tracked path inventory after M7. No live database, build or runtime checks.
+
+- ExchangeState has Negotiating, Agreed, Abandoned, Cancelled and Closed. ExchangeRules.ActiveStates holds the first two. ReviewsPermitted returns false. Exchange has a concurrency version and AgreedProposalId. Listing distinguishes Item and Produce.
+- ExchangeWorkflow.EndAsync uses Atomic and checks the version. Accepted proposals update the agreement. SweepAsync checks suspended parties and unavailable listings, with a locked closure recheck. Keep that behaviour while one confirmation is pending.
+- ExchangeSafeguards follows Exchanges in migrations. Existing test paths include ExchangeEndTests, ExchangeTermsTests, ExchangeObligationTests, ExchangeClockTests, DiscoveryPageTests, SharingProfileTests and agree.e2e.cjs under MarketConnect.App.Tests.
+- M8 confirmation, completion, review storage and publication are proposed. M2 deletion remains a separate verification dependency.
 
 ## M7 planning supplement
 

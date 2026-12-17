@@ -2,6 +2,10 @@
 
 [MVP plan](README.md) · [M8 · Complete a produce collection and review it](08-collect.md) · [Full MVP](../00-mvp.md)
 
+[US-0064 · Approved UX and scenarios](09-lend/story.md) · [Implementation plan](09-lend/implementation-plan.md) · [Traceability](09-lend/traceability.md)
+
+Loans survive suspension through wind-down access to the loan only. The Seeker can report a return, but only the Sharer closes the loan. Listing deletion is new and is refused, with its reason, while any exchange holds the listing. Returned loans open reviews with a separate item-condition score, and loans share M8's development-only handover switch.
+
 **A borrower can see what is due and a Sharer can recover the item, close the loan and lend it again.**
 
 ## Starting point
@@ -18,6 +22,8 @@ M8 supplies handover and reviews. Apply the agreed return date only after both c
 Repeat the original MVP walkthrough for both produce and tools. Recheck account deletion after return, editing during a loan, overdue alert persistence, and completion despite suspension. No automatic claim is raised.
 
 ## Acceptance checklist
+
+The original criteria below retain their source wording. [M9 refinements](09-lend/story.md#5-user-stories) govern delivery. On-loan items appear in search but can't be requested. Editing is allowed during a loan, with availability and the due date locked.
 
 14 criteria · L relative effort. Story links open the original requirements and notes. Use the [shared checks](README.md#shared-checks) where a scenario depends on a later feature.
 

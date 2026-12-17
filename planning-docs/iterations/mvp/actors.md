@@ -17,6 +17,8 @@ In [US-0059](04-verify/story.md), Visitors receive no verification data. In [US-
 **Status** Active · **Kind** Assignable · **Recognised by** Sharing account with confirmed email and valid session for protected actions. Owner or other reader depends on the target profile.
 **Evidence** [M1](01-join.md) and [M2](02-account.md) · **Acts in** identity-access, sharing · **Stories** US-0056, [US-0057](02-account/story.md), [US-0058](03-discover/story.md)
 
+In [US-0063](08-collect/story.md), each party confirms their own side of collection and can submit and edit only their own review. Visitors see the reputation summary. Signed-in Members can read published reviews in either profile mode.
+
 In M3, a Member acts as Sharer for their own listings and Seeker when browsing. Only the owner can manage an offer.
 
 Recovery can start before email confirmation. Deletion requires a confirmed owner session and fresh password proof.
@@ -28,6 +30,8 @@ In [US-0060](05-moderate/story.md), active Members can report other Members' lis
 In [US-0061](06-request/story.md), an active Member requests other Members' listings as Seeker and reviews or declines requests on their own listings as Sharer. Only the two parties can see a request. Suspended Members cannot request, and their open requests close.
 
 In [US-0062](07-agree/story.md), a Sharer accepts a request to open a private exchange with the Seeker. Only the two parties can see or act on an exchange. Either party can message, propose terms, accept or decline the other's proposal, abandon before agreement or cancel with a reason after it. Suspended Members cannot act, and their active exchanges close.
+
+In [US-0064](09-lend/story.md), each party confirms their own side of an item handover. Only the Sharer extends a loan or confirms return. Only the Seeker reports a return. After return both can review, and only the Seeker rates the item's condition. Visitors and other Members see only that an item is on loan and when it is expected back. A suspended Member keeps wind-down access to their own loans, and to item exchanges with a handover confirmation, from `/Suspended`. That access stops when those exchanges end. Loans with a suspended party no longer close.
 
 ## verification-reviewer — Verification Reviewer
 
@@ -48,3 +52,5 @@ In [US-0062](07-agree/story.md), a Moderator with a current claim on a conversat
 **Status** Active · **Kind** Assignable · **Acts in** identity-access, sharing · **Stories** [US-0059](04-verify/story.md), [US-0060](05-moderate/story.md)
 
 **Recognised by** Staff `SysAdmin` authority to manage `Verification Reviewer` and `Moderator` assignments, and in M5 to suspend or reinstate Members (escalated or direct, non-self) with a mandatory reason. This alone grants no verification evidence access and no moderation queue triage access. **Evidence** `MarketConnect.Admin/Pages/Admin/Roles/Index.cshtml`, `MarketConnect.Admin/ReviewerAdministration.cs`, M4 AC-7 and M5 AC-9–10, AC-12.
+
+In [US-0064](09-lend/story.md), suspending a party to a loan leaves the loan tracked to closure. Staff get no loan-closing action.
