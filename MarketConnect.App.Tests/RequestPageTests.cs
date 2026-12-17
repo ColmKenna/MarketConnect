@@ -49,7 +49,7 @@ public sealed class RequestSite : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:MarketConnectDb", connection);
             builder.UseSetting("Identity:Authority", Issuer);
             builder.UseSetting("Identity:ClientSecret", "request-test");
-            builder.UseSetting("Features:ProduceHandover", "true");
+            builder.UseSetting("Features:Handover", "true");
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton(new RequestTestIdentity(Issuer));

@@ -19,6 +19,7 @@ public static class ExchangeDisplay
         ExchangeState.Cancelled => "Cancelled",
         ExchangeState.Closed => "No longer active",
         ExchangeState.Completed => "Completed",
+        ExchangeState.OnLoan => "On loan",
         _ => state.ToString()
     };
 

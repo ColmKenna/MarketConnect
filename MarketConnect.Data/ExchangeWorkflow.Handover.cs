@@ -6,6 +6,7 @@ namespace MarketConnect.Data;
 public sealed partial class ExchangeWorkflow
 {
     // AgreedProposalId stays fixed once the first party confirms. Keeping Agreed preserves the hold and cancellation.
+    // The second confirmation completes produce, and starts the loan of an item.
     public Task<ExchangeActionResult> ConfirmHandoverAsync(Guid memberId, Guid exchangeId, Guid version,
         CancellationToken ct = default) =>
         Atomic(async () =>
@@ -25,17 +26,27 @@ public sealed partial class ExchangeWorkflow
 
             var exchange = acting.Exchange;
             if (exchange.State != ExchangeState.Agreed || exchange.AgreedProposalId == null ||
-                exchange.ListingId != listing.Id || listing.Kind != OfferKind.Produce || listing.CollectedAt != null)
+                exchange.ListingId != listing.Id || listing.CollectedAt != null)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (exchange.FirstConfirmedById == memberId) return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
             if (exchange.Version != version)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+            var returnBy = await db.TermsProposals.Where(p => p.Id == exchange.AgreedProposalId)
+                .Select(p => p.ReturnBy).SingleAsync(ct);
+            // M7 requires a return-by date for items. An older agreement without one can't start a loan.
+            if (listing.Kind == OfferKind.Item && returnBy == null)
+                return ExchangeActionResult.Invalid(["Agree a return-by date before confirming the handover."]);
 
             var now = Now;
             if (exchange.FirstConfirmedById != null || exchange.FirstConfirmedAt != null)
             {
                 if (exchange.FirstConfirmedById != acting.CounterpartyId || exchange.FirstConfirmedAt == null)
                     return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+                if (listing.Kind == OfferKind.Item)
+                {
+                    StartLoan(acting, now, returnBy!.Value);
+                    return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+                }
 
                 exchange.State = ExchangeState.Completed;
                 exchange.EndedAt = now;
@@ -53,9 +64,12 @@ public sealed partial class ExchangeWorkflow
             await db.TermsProposals.Where(p => p.ExchangeId == exchangeId && p.State == ProposalState.Pending)
                 .ForEachAsync(p => { p.State = ProposalState.Withdrawn; p.RespondedAt = now; }, ct);
             db.Add(Alert(acting.CounterpartyId, exchangeId,
-                $"Please confirm collection of “{acting.Title}”. {acting.ActorName} has confirmed.", seen: false));
+                $"Please confirm {HandoverWord(acting.Kind)} of “{acting.Title}”. {acting.ActorName} has confirmed.", seen: false));
             return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
         });
+
+    // Produce is collected. An item is handed over, and comes back later.
+    private static string HandoverWord(OfferKind kind) => kind == OfferKind.Item ? "handover" : "collection";
 
     private async Task RemindOutstandingAsync(CancellationToken ct)
     {
@@ -80,7 +94,7 @@ public sealed partial class ExchangeWorkflow
 
                 exchange.HandoverReminderAt = Now;
                 db.Add(Alert(acting.CounterpartyId, row.Id,
-                    $"Reminder to confirm collection of “{acting.Title}”.", seen: false));
+                    $"Reminder to confirm {HandoverWord(acting.Kind)} of “{acting.Title}”.", seen: false));
                 return true;
             });
         }

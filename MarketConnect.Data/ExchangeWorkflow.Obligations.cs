@@ -10,7 +10,7 @@ public sealed record MemberObligation(ObligationKind Kind, Guid Id, string Listi
 
 public sealed partial class ExchangeWorkflow
 {
-    // Each active exchange (Negotiating or Agreed) in which the Member is either party, oldest first. Ended exchanges
+    // Each active exchange (Negotiating, Agreed or OnLoan) in which the Member is either party, oldest first. Ended exchanges
     // and open requests don't block deletion. A read without locks: M2 owns the interlock that stops an exchange
     // opening while a deletion is being accepted.
     public async Task<IReadOnlyList<MemberObligation>> ObligationsForMemberAsync(Guid memberId, CancellationToken ct = default)

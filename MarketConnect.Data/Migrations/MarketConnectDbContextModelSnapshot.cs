@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217114525_ReviewProfileRetention";
+    public override string LastMigrationId => "20261217144215_ItemLoans";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -106,6 +106,12 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("CloseCause")
                     .HasColumnType("int");
 
+                b.Property<DateOnly?>("DueOn")
+                    .HasColumnType("date");
+
+                b.Property<DateTimeOffset?>("DueReminderAt")
+                    .HasColumnType("datetimeoffset");
+
                 b.Property<string>("EndDetail")
                     .HasMaxLength(300)
                     .HasColumnType("nvarchar(300)");
@@ -134,11 +140,20 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ListingUnit")
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<DateTimeOffset?>("LoanStartedAt")
+                    .HasColumnType("datetimeoffset");
+
                 b.Property<DateTimeOffset>("OpenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("OverdueAt")
                     .HasColumnType("datetimeoffset");
 
                 b.Property<Guid>("RequestId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ReturnReportedAt")
+                    .HasColumnType("datetimeoffset");
 
                 b.Property<DateTimeOffset?>("ReviewReminderAt")
                     .HasColumnType("datetimeoffset");
@@ -165,7 +180,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("ListingId")
                     .IsUnique()
-                    .HasFilter("[State] IN (0, 1)");
+                    .HasFilter("[State] IN (0, 1, 6)");
 
                 b.HasIndex("RequestId")
                     .IsUnique();
@@ -173,6 +188,8 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SeekerId", "State");
 
                 b.HasIndex("SharerId", "State");
+
+                b.HasIndex("State", "DueOn");
 
                 b.HasIndex("State", "ReviewsReleasedAt", "EndedAt");
 
@@ -775,6 +792,9 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(500)
                     .HasColumnType("nvarchar(500)");
+
+                b.Property<int?>("ItemCondition")
+                    .HasColumnType("int");
 
                 b.Property<int>("Overall")
                     .HasColumnType("int");

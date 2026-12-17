@@ -18,6 +18,8 @@ public sealed class SharingReview
     public int? Respect { get; set; }
     public int? Accuracy { get; set; }
     public int? Quality { get; set; }
+    // The borrower's rating of a returned item. Quality applies to produce only.
+    public int? ItemCondition { get; set; }
     [MaxLength(ExchangeRules.ReviewFeedbackMaxLength)] public required string Feedback { get; set; }
     public DateTimeOffset SubmittedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

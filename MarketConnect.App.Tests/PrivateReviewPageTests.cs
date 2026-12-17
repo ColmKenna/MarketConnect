@@ -90,7 +90,7 @@ public sealed class PrivateReviewPageTests(RequestSite site)
         Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
         using var forged = await Post(stranger, id, await stranger.GetStringAsync(Path(other.Exchange.Id)), "Forged");
         Assert.Equal(HttpStatusCode.NotFound, forged.StatusCode);
-        await using var disabled = site.WithSetting("Features:ProduceHandover", "false");
+        await using var disabled = site.WithSetting("Features:Handover", "false");
         using var off = disabled.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         off.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, c.Sharer.Subject);
         var details = await off.GetStringAsync($"/Exchanges/Details/{id}");

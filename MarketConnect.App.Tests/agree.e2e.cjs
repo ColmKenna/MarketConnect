@@ -195,7 +195,7 @@ const agreedTerms = page => page.locator('#terms > dl').innerText();
         await other.goto(app + '/Listings/Details/' + ladderId);
         await other.getByText('Held for an exchange.').waitFor();
         console.log('US-0062 demo 1 passed');
-        if (process.env.Features__ProduceHandover === 'true')
+        if (process.env.Features__Handover === 'true')
             await require('./collect.e2e.cjs')(sharer, seeker, {app, pickup, button, link, accept, addDays});
 
         // Demo 2, AC-5: Niamh abandons a negotiation. Dara is told and the trimmer is requestable again.

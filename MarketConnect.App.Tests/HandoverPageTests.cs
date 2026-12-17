@@ -57,7 +57,7 @@ public sealed class HandoverPageTests(RequestSite site)
     {
         var c = await HandoverCase.CreateAsync(site, TimeProvider.System);
         var e = c.Exchange;
-        await using var host = site.WithSetting("Features:ProduceHandover", "false");
+        await using var host = site.WithSetting("Features:Handover", "false");
         using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, c.Sharer.Subject);
         var html = await client.GetStringAsync($"/Exchanges/Details/{e.Id}?confirmHandover=true");
@@ -165,12 +165,11 @@ public sealed class HandoverPageTests(RequestSite site)
     [InlineData("visitor")]
     [InlineData("unrelated")]
     [InlineData("suspended")]
-    [InlineData("item")]
     [InlineData("negotiating")]
+    // Items were ineligible until US-0064 made their handover start a loan (LoanTests, LoanPageTests).
     public async Task IneligibleConfirmationIsRejected(string reason)
     {
-        var c = await HandoverCase.CreateAsync(site, TimeProvider.System,
-            reason == "item" ? OfferKind.Item : OfferKind.Produce, reason != "negotiating");
+        var c = await HandoverCase.CreateAsync(site, TimeProvider.System, OfferKind.Produce, reason != "negotiating");
         await using var db = site.Database.Open();
         using var client = site.Client(c.Sharer.Subject);
         var path = $"/Exchanges/Details/{c.Exchange.Id}";

@@ -28,6 +28,9 @@ public sealed record ExchangeSummary
     public Guid? AgreedProposalId { get; init; }
     public DateTimeOffset? AgreedAt { get; init; }
     public Guid? FirstConfirmedById { get; init; }
+    public DateTimeOffset? LoanStartedAt { get; init; }
+    public DateOnly? DueOn { get; init; }
+    public DateTimeOffset? ReturnReportedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
     public Guid? EndedById { get; init; }
     public ExchangeEndReason? EndReason { get; init; }
@@ -36,8 +39,9 @@ public sealed record ExchangeSummary
     public bool IsActive => ExchangeRules.ActiveStates.Contains(State);
 }
 
-// A listing held by an active exchange. ExpectedBack is the agreed return-by date, when an item exchange has one.
-public sealed record ListingHold(DateOnly? ExpectedBack);
+// A listing held by an active exchange. ExpectedBack is the loan's due date, or before handover the agreed
+// return-by date, when an item exchange has one. OnLoan says the item has been handed over.
+public sealed record ListingHold(DateOnly? ExpectedBack, bool OnLoan = false);
 
 // The terms a party proposes. Fields that don't apply to the listing's kind are ignored.
 public sealed record TermsInput(DateOnly? HandoverOn, DateOnly? ReturnBy, decimal? Quantity, string? InReturn);
@@ -46,7 +50,8 @@ public sealed record TermsInput(DateOnly? HandoverOn, DateOnly? ReturnBy, decima
 public sealed record ExchangeHistory(IReadOnlyList<ExchangeMessage> Messages, IReadOnlyList<TermsProposal> Proposals);
 
 // The result of a party's action on an exchange. NotFound covers anyone who may not take the action.
-public enum ExchangeActionOutcome { Done, NotFound, Invalid, Ended, NoLongerActive, Replaced, Changed }
+// OnLoan refuses cancelling a loan: it ends when the Sharer confirms the return.
+public enum ExchangeActionOutcome { Done, NotFound, Invalid, Ended, NoLongerActive, Replaced, Changed, OnLoan }
 
 public sealed record ExchangeActionResult(ExchangeActionOutcome Outcome, IReadOnlyList<string> Errors)
 {
@@ -80,6 +85,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             SharerId = e.SharerId, SharerName = sharer == null ? null : sharer.ProfileName,
             State = e.State, OpenedAt = e.OpenedAt, AgreedProposalId = e.AgreedProposalId, AgreedAt = e.AgreedAt,
             FirstConfirmedById = e.FirstConfirmedById,
+            LoanStartedAt = e.LoanStartedAt, DueOn = e.DueOn, ReturnReportedAt = e.ReturnReportedAt,
             EndedAt = e.EndedAt, EndedById = e.EndedById, EndReason = e.EndReason, EndDetail = e.EndDetail,
             Version = e.Version
         };
@@ -101,7 +107,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         (from e in db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
          where e.ListingId == listingId
          from agreed in db.TermsProposals.Where(p => p.Id == e.AgreedProposalId).DefaultIfEmpty()
-         select new ListingHold(agreed == null ? null : agreed.ReturnBy))
+         select new ListingHold(e.DueOn ?? (agreed == null ? null : agreed.ReturnBy), e.State == ExchangeState.OnLoan))
         .SingleOrDefaultAsync(ct);
 
     // Active exchanges first, then the most recently opened.
@@ -177,6 +183,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                     return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
                 if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
                 var exchange = acting.Exchange;
+                if (exchange.State == ExchangeState.OnLoan) return ExchangeActionResult.Of(ExchangeActionOutcome.OnLoan);
                 if (exchange.Version != exchangeVersion) return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
                 if (ValidateEnd(exchange.State, reason, detail) is { Count: > 0 } errors)
                     return ExchangeActionResult.Invalid(errors);
@@ -205,21 +212,29 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         }
     }
 
+    // Active exchanges that suspension or listing removal may close. Matches ExchangeRules.TrackedToReturn, which
+    // CloseLockedAsync rechecks under the lock.
+    private IQueryable<Exchange> Closable() =>
+        db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
+            .Where(e => e.State != ExchangeState.OnLoan && !(e.State == ExchangeState.Agreed && e.FirstConfirmedById != null &&
+                db.Listings.Any(l => l.Id == e.ListingId && l.Kind == OfferKind.Item)));
+
     // Closes a suspended Member's active exchanges as soon as the suspension commits. Each exchange closes in its own
     // transaction, so a failure part-way leaves the rest for the clock.
     public async Task CloseForMemberAsync(Guid memberId, CancellationToken ct = default)
     {
-        var ids = await db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
+        var ids = await Closable()
             .Where(e => e.SeekerId == memberId || e.SharerId == memberId)
             .Select(e => e.Id).ToListAsync(ct);
         foreach (var id in ids) await Atomic(() => CloseLockedAsync(id, ct));
     }
 
     // Closes active exchanges that the suspension notifier missed, and those whose listing was removed or hidden.
-    // A paused listing, or produce past its spoil-by date, doesn't end an exchange.
+    // A paused listing, or produce past its spoil-by date, doesn't end an exchange. Neither does anything end an item
+    // tracked to its return.
     public async Task SweepAsync(CancellationToken ct = default)
     {
-        var ids = await db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
+        var ids = await Closable()
             .Where(e => db.Profiles.Any(p => (p.Id == e.SeekerId || p.Id == e.SharerId) && p.Suspended)
                         || db.Listings.Any(l => l.Id == e.ListingId &&
                                                 (l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden)))
@@ -238,8 +253,9 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         var suspended = await db.Profiles.Where(p => (p.Id == exchange.SeekerId || p.Id == exchange.SharerId) && p.Suspended)
             .Select(p => p.Id).ToListAsync(ct);
         var listing = await db.Listings.Where(l => l.Id == exchange.ListingId)
-            .Select(l => new { l.Title, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
+            .Select(l => new { l.Title, l.Kind, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
             .SingleAsync(ct);
+        if (ExchangeRules.TrackedToReturn(exchange.State, exchange.FirstConfirmedById, listing.Kind)) return false;
         ExchangeCloseCause cause;
         if (suspended.Contains(exchange.SeekerId)) cause = ExchangeCloseCause.SeekerSuspended;
         else if (suspended.Contains(exchange.SharerId)) cause = ExchangeCloseCause.SharerSuspended;
@@ -420,7 +436,10 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     // The locked exchange, from a party's side. Refusal says why an ended exchange, or one with a suspended party,
     // takes no more actions.
     private sealed record Acting(Exchange Exchange, Guid CounterpartyId, string ActorName, string Title,
-        ExchangeActionOutcome? Refusal);
+        OfferKind Kind, ExchangeActionOutcome? Refusal)
+    {
+        public bool IsSharer => Exchange.SharerId != CounterpartyId;
+    }
 
     private async Task<Acting?> ActAsync(Guid memberId, Guid exchangeId, CancellationToken ct)
     {
@@ -431,7 +450,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             .Where(p => p.Id == exchange.SeekerId || p.Id == exchange.SharerId)
             .Select(p => new { p.Id, p.ProfileName, p.Suspended }).ToListAsync(ct);
         var listing = await db.Listings.Where(l => l.Id == exchange.ListingId)
-            .Select(l => new { l.Title, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
+            .Select(l => new { l.Title, l.Kind, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
             .SingleAsync(ct);
         ExchangeActionOutcome? refusal =
             !ExchangeRules.ActiveStates.Contains(exchange.State) ? ExchangeActionOutcome.Ended
@@ -439,7 +458,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             : null;
         var counterparty = exchange.SeekerId == memberId ? exchange.SharerId : exchange.SeekerId;
         var actor = parties.SingleOrDefault(p => p.Id == memberId)?.ProfileName ?? ExchangeRules.FormerMember;
-        return new Acting(exchange, counterparty, actor, listing.Title, refusal);
+        return new Acting(exchange, counterparty, actor, listing.Title, listing.Kind, refusal);
     }
 
     private Task<T> Atomic<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>

@@ -105,7 +105,9 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         exchanges.HasOne<TermsProposal>().WithMany().HasForeignKey(x => x.AgreedProposalId).OnDelete(DeleteBehavior.NoAction);
         exchanges.HasIndex(x => x.RequestId).IsUnique();
         // One active exchange holds a listing, including concurrent acceptances. Matches ExchangeRules.IsActive.
-        exchanges.HasIndex(x => x.ListingId).IsUnique().HasFilter("[State] IN (0, 1)");
+        exchanges.HasIndex(x => x.ListingId).IsUnique().HasFilter("[State] IN (0, 1, 6)");
+        // The loan clock finds loans by due date.
+        exchanges.HasIndex(x => new { x.State, x.DueOn });
         exchanges.HasIndex(x => new { x.SeekerId, x.State });
         exchanges.HasIndex(x => new { x.SharerId, x.State });
         exchanges.HasIndex(x => new { x.State, x.ReviewsReleasedAt, x.EndedAt });

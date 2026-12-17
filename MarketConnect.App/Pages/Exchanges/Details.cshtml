@@ -18,7 +18,7 @@
             {
                 case ExchangeAction.Handover:
                     <input type="hidden" asp-for="Version" />
-                    <p>Retry confirming collection against the terms you saw.</p>
+                    <p>Retry confirming collection or handover against the terms you saw.</p>
                     break;
                 case ExchangeAction.Message:
                     <label asp-for="Body">Message</label>
@@ -216,27 +216,34 @@ else if (!Model.CanAct)
     }
 </section>
 
-@if (Model.Cancelling && exchange.Kind == OfferKind.Produce && Model.HandoverEnabled)
+@if (Model.Cancelling && Model.HandoverEnabled)
 {
+    var item = exchange.Kind == OfferKind.Item;
+    var returnBy = Model.Agreed?.ReturnBy is { } agreedReturn ? RequestDisplay.Date(agreedReturn) : null;
     <section id="handover" aria-labelledby="handover-heading">
-        <h2 id="handover-heading">@(exchange.FirstConfirmedById == null ? "Collection" : "Pending handover")</h2>
+        <h2 id="handover-heading">@(exchange.FirstConfirmedById != null ? "Pending handover" : item ? "Handover" : "Collection")</h2>
         @if (Model.FailedAction == ExchangeAction.Handover)
         {
             <p role="alert">We couldn't save that. Check the latest terms before trying again.</p>
+            <div asp-validation-summary="ModelOnly" role="alert"></div>
         }
         @if (exchange.FirstConfirmedById is { } first)
         {
             var waiting = first == exchange.SharerId ? exchange.SeekerId : exchange.SharerId;
-            <p role="status">@Model.NameOf(first) has confirmed. Waiting for @Model.NameOf(waiting) to confirm collection.</p>
-            <p>The agreed terms are fixed. Either of you can still cancel.</p>
+            <p role="status">@Model.NameOf(first) has confirmed. Waiting for @Model.NameOf(waiting) to confirm @Model.HandoverWord.</p>
+            <p>The agreed terms are fixed. Either of you can still cancel@(item ? " until the loan starts" : "").</p>
         }
         @if (exchange.FirstConfirmedById != Model.MemberId && Model.ConfirmHandover)
         {
             <form method="post" asp-page-handler="Handover" asp-route-id="@exchange.Id">
                 <input type="hidden" name="Version" value="@exchange.Version" />
-                <p id="handover-warning">@(exchange.FirstConfirmedById == null
-                    ? "Confirm collection on the agreed terms? This fixes the terms and withdraws any pending change. Once both of you confirm, the exchange is complete and cannot be cancelled."
-                    : "Confirm collection? This completes the exchange and closes the listing. The exchange cannot be cancelled afterwards.")</p>
+                <p id="handover-warning">@((item, exchange.FirstConfirmedById == null) switch
+                {
+                    (false, true) => "Confirm collection on the agreed terms? This fixes the terms and withdraws any pending change. Once both of you confirm, the exchange is complete and cannot be cancelled.",
+                    (false, false) => "Confirm collection? This completes the exchange and closes the listing. The exchange cannot be cancelled afterwards.",
+                    (true, true) => $"Confirm the handover on the agreed terms, with return by {returnBy}? This fixes the terms and withdraws any pending change. Once both of you confirm, the loan starts and the exchange cannot be cancelled.",
+                    (true, false) => $"Confirm the handover? This starts the loan, due back by {returnBy}. The exchange cannot be cancelled afterwards."
+                })</p>
                 <button type="submit" aria-describedby="handover-warning">Confirm</button>
                 <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="handover-action">Go back</a>
             </form>
@@ -244,8 +251,24 @@ else if (!Model.CanAct)
         else if (exchange.FirstConfirmedById != Model.MemberId)
         {
             <a id="handover-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
-               asp-route-confirmHandover="true" asp-fragment="handover">@(Model.IsSharer ? "I've handed over the produce" : "I've collected the produce")</a>
+               asp-route-confirmHandover="true" asp-fragment="handover">@((item, Model.IsSharer) switch
+               {
+                   (true, true) => "I've handed over the item",
+                   (true, false) => "I've received the item",
+                   (false, true) => "I've handed over the produce",
+                   _ => "I've collected the produce"
+               })</a>
         }
+    </section>
+}
+@if (Model.OnLoan && exchange is { DueOn: { } dueOn })
+{
+    <section id="loan" aria-labelledby="loan-heading">
+        <h2 id="loan-heading">On loan</h2>
+        <p role="status"><strong>@(Model.Overdue ? "Overdue" : dueOn == Model.Today ? "Due today" : "On loan")</strong>
+            · due back by @RequestDisplay.Date(dueOn)</p>
+        @if (exchange.LoanStartedAt is { } started) { <p>Loan started @RequestDisplay.IrishTime(started)</p> }
+        <p>This loan can't be cancelled. It ends when @Model.NameOf(exchange.SharerId) confirms the return.</p>
     </section>
 }
 
@@ -286,7 +309,7 @@ else if (!Model.CanAct)
         </form>
     }
 </section>
-@if (Model.CanAct)
+@if (Model.CanEnd)
 {
     var verb = Model.Cancelling ? "Cancel exchange" : "Abandon negotiation";
     <section id="end" aria-labelledby="end-heading">

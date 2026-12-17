@@ -3,8 +3,9 @@ using System.Linq.Expressions;
 
 namespace MarketConnect.Domain;
 
-// Negotiating and Agreed are active and hold the listing. M8 adds the handover states.
-public enum ExchangeState { Negotiating = 0, Agreed = 1, Abandoned = 2, Cancelled = 3, Closed = 4, Completed = 5 }
+// Negotiating, Agreed and OnLoan are active and hold the listing. An item is OnLoan from the second handover
+// confirmation until the Sharer confirms its return, which completes the exchange.
+public enum ExchangeState { Negotiating = 0, Agreed = 1, Abandoned = 2, Cancelled = 3, Closed = 4, Completed = 5, OnLoan = 6 }
 
 public enum ExchangeEndReason { PlansChanged = 0, NoLongerAvailable = 1, CouldNotAgree = 2, Other = 3 }
 
@@ -29,6 +30,14 @@ public sealed class Exchange
     public Guid? FirstConfirmedById { get; set; }
     public DateTimeOffset? FirstConfirmedAt { get; set; }
     public DateTimeOffset? HandoverReminderAt { get; set; }
+    // The loan of an item. DueOn is an Irish calendar date: the item is due by the end of that day.
+    public DateTimeOffset? LoanStartedAt { get; set; }
+    public DateOnly? DueOn { get; set; }
+    // Set once per due date, so the clock reminds and flags each loan once. An extension clears both.
+    public DateTimeOffset? DueReminderAt { get; set; }
+    public DateTimeOffset? OverdueAt { get; set; }
+    // The Seeker's statement that the item was given back. It closes nothing.
+    public DateTimeOffset? ReturnReportedAt { get; set; }
     public DateTimeOffset? ReviewReminderAt { get; set; }
     public DateTimeOffset? ReviewsReleasedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
@@ -84,9 +93,18 @@ public static class ExchangeRules
 
     // An active exchange holds its listing. The filtered unique index on Exchanges.ListingId must use the same states.
     public static IReadOnlyCollection<ExchangeState> ActiveStates { get; } =
-        [ExchangeState.Negotiating, ExchangeState.Agreed];
+        [ExchangeState.Negotiating, ExchangeState.Agreed, ExchangeState.OnLoan];
 
     public static Expression<Func<Exchange, bool>> IsActive { get; } = e => ActiveStates.Contains(e.State);
+
+    // An item that may already be with the Seeker: on loan, or with one handover confirmation. It is tracked back to
+    // its Sharer, so suspension and listing removal don't close the exchange.
+    public static bool TrackedToReturn(ExchangeState state, Guid? firstConfirmedById, OfferKind kind) =>
+        state == ExchangeState.OnLoan || (state == ExchangeState.Agreed && firstConfirmedById != null && kind == OfferKind.Item);
+
+    // A loan is overdue from midnight Irish time after its due date until it is returned or extended.
+    public static bool Overdue(ExchangeState state, DateOnly? dueOn, DateOnly today) =>
+        state == ExchangeState.OnLoan && dueOn < today;
 
     public const int ReviewFeedbackMaxLength = 500;
     public const int ReviewMinScore = 1;

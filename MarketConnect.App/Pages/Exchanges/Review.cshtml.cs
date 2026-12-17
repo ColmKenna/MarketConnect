@@ -15,7 +15,7 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
     public bool WindowClosed { get; private set; }
 
     public bool HandoverEnabled => environment.IsDevelopment()
-        && configuration.GetValue<bool>("Features:ProduceHandover");
+        && configuration.GetValue<bool>("Features:Handover");
 
     [BindProperty] public ReviewInput Input { get; set; } = new();
     [BindProperty] public Guid? Version { get; set; }

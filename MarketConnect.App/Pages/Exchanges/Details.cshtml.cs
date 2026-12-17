@@ -26,12 +26,17 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public bool CanAct => Exchange is { IsActive: true };
     public bool CanPropose => CanAct && Exchange!.FirstConfirmedById == null;
     public bool ShowProposalForm => CanPropose && (ProposeOpen || FailedAction == ExchangeAction.Propose);
-    // Keep collection on explicitly opted-in development hosts until the review workflow is ready.
+    // Handover, loans and reviews stay on explicitly opted-in development hosts until the MVP is released.
     public bool HandoverEnabled => HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
-        && HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Features:ProduceHandover");
+        && HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Features:Handover");
     [BindProperty(SupportsGet = true)] public bool ConfirmHandover { get; set; }
-    // Agreed terms are cancelled. A negotiation without them is abandoned.
+    // Agreed terms are cancelled. A negotiation without them is abandoned. A loan can't be ended: it is returned.
     public bool Cancelling => Exchange?.State == ExchangeState.Agreed;
+    public bool OnLoan => Exchange?.State == ExchangeState.OnLoan;
+    public bool CanEnd => CanAct && !OnLoan;
+    public bool Overdue => Exchange is { } e && ExchangeRules.Overdue(e.State, e.DueOn, Today);
+    // Produce is collected. An item is handed over.
+    public string HandoverWord => Exchange?.Kind == OfferKind.Item ? "handover" : "collection";
 
     [BindProperty(SupportsGet = true)] public bool ProposeOpen { get; set; }
     [BindProperty(SupportsGet = true)] public bool ConfirmEnd { get; set; }
@@ -55,7 +60,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         if (!await LoadAsync(member.Id, id, ct, markRead: true)) return NotFound();
         Version = Exchange!.Version;
         if (ProposeOpen) Prefill();
-        ConfirmEnd &= CanAct;
+        ConfirmEnd &= CanEnd;
         return Page();
     }
 
@@ -127,6 +132,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
             (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
             (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
+            (ExchangeActionOutcome.OnLoan, _) => "The item is on loan, so the exchange can't be cancelled. It ends when the Sharer confirms the return.",
             (_, ExchangeAction.Handover) => "The exchange changed. Check the current agreement before confirming.",
             (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
             _ => "The terms changed. Check the latest terms before proposing."
@@ -198,7 +204,9 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             };
             if (said != null) lines.Add(new(at, null, said));
         }
-        if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+        if (exchange.LoanStartedAt is { } started)
+            lines.Add(new(started, null, "Both parties confirmed the handover. The loan started."));
+        if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Produce, EndedAt: { } completed })
             lines.Add(new(completed, null, "Both parties confirmed collection."));
         else if (exchange.EndedAt is { } ended)
             lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));
