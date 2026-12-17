@@ -2,7 +2,7 @@
 id: US-0064
 slug: 09-lend
 title: Lend, extend and return an item
-status: Planned
+status: In progress
 requirements_revision: 2
 actor: member
 other_actors: [visitor, staff-administrator]
@@ -512,6 +512,7 @@ And on a host without the handover switch item reviews return Not Found, as in M
 
 - 2026-12-17 09:36 local · Revision 1 records AC-1 to AC-21 after approval of wind-down access, return reports, disabled deletion with its reason, and editing during a loan.
 - 2026-12-17 12:50 local · Revision 2 adds AC-22 for item reviews with a separate condition score, puts loans behind M8's renamed handover switch (AC-1, AC-22), and re-grounds the touch map on committed M8.
+- 2026-12-17 16:25 local · Status: In progress (Sync). T-1 to T-8 and lend.e2e.cjs are committed on feature/us-0064-lend at `a75446c`, not merged. AC-18 waits on M2 and AC-21 on manual evidence. Requirements unchanged.
 
 ---
 
