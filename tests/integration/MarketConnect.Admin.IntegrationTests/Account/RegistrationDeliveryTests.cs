@@ -1,17 +1,24 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Mail;
 using System.Text.Json;
 using AngleSharp.Html.Parser;
 using DotNet.Testcontainers.Builders;
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Pages.Account;
 using MarketConnect.Admin.Registration;
 using MarketConnect.Admin.Tests.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace MarketConnect.Admin.Tests.Account;
 
@@ -24,6 +31,82 @@ public sealed class RegistrationDeliveryTests(Task02SqlServerFactory factory) : 
     private const string StaffEmail = "admin@sales.local";
     private readonly WebApplicationFactory<Program> _app = factory.WithWebHostBuilder(
         builder => builder.UseSetting("Registration:Enabled", "true"));
+
+    [Fact]
+    public async Task Should_ReturnUnavailableWithoutCreatingAccount_When_IdentityRejectsTheMember()
+    {
+        string email = NewEmail();
+        await using var scope = _app.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var validator = new Mock<IUserValidator<ApplicationUser>>();
+        validator.Setup(v => v.ValidateAsync(users, It.Is<ApplicationUser>(u => u.Email == email)))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Code = "Rejected" }));
+        users.UserValidators.Add(validator.Object);
+
+        var page = await RegisterMemberAsync(scope.ServiceProvider, email);
+
+        validator.VerifyAll();
+        Assert.True(page.RegistrationUnavailable);
+        Assert.Equal(503, page.Response.StatusCode);
+        await using var check = _app.Services.CreateAsyncScope();
+        var db = check.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.False(await db.Users.AnyAsync(u => u.Email == email));
+        Assert.False(await db.RegistrationMail.AnyAsync(m => m.Recipient == email));
+    }
+
+    [Fact]
+    public async Task Should_ReuseCommittedIntent_When_RegistrationLosesCommitAcknowledgement()
+    {
+        string email = NewEmail();
+        var failure = new LostCommitAcknowledgement(email);
+        await using var retryHost = _app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped(_ => new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+                .UseSqlServer(factory.IdentityConnectionString, sql => sql.EnableRetryOnFailure())
+                .AddInterceptors(failure).Options))));
+        await using var scope = retryHost.Services.CreateAsyncScope();
+
+        var page = await RegisterMemberAsync(scope.ServiceProvider, $"  {email}  ");
+
+        Assert.True(failure.Triggered);
+        Assert.True(page.RegistrationAccepted);
+        await using var check = _app.Services.CreateAsyncScope();
+        var db = check.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(email, await db.Users.Where(u => u.Email == email).Select(u => u.Email).SingleAsync());
+        var mail = await db.RegistrationMail.SingleAsync(m => m.Recipient == email);
+        Assert.Equal(RegistrationMailKind.Confirmation, mail.Kind);
+    }
+
+    private static async Task<RegisterModel> RegisterMemberAsync(IServiceProvider services, string email)
+    {
+        var page = ActivatorUtilities.CreateInstance<RegisterModel>(services);
+        page.PageContext = new PageContext { HttpContext = new DefaultHttpContext { RequestServices = services } };
+        page.Input.FullName = "Test Member";
+        page.Input.ProfileName = "Gardener";
+        page.Input.Email = email;
+        page.Input.Password = Password;
+        page.Input.ConfirmPassword = Password;
+        page.Input.PrivacyConsent = true;
+        page.Input.IsAdult = true;
+        await page.OnPostAsync(CancellationToken.None);
+        return page;
+    }
+
+    private sealed class LostCommitAcknowledgement(string email) : DbTransactionInterceptor
+    {
+        public bool Triggered { get; private set; }
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Triggered && eventData.Context!.ChangeTracker.Entries<RegistrationMail>().Any(e => e.Entity.Recipient == email))
+            {
+                Triggered = true;
+                throw new TimeoutException("Commit succeeded but the caller did not receive confirmation.");
+            }
+
+            return Task.CompletedTask;
+        }
+    }
 
     [Fact]
     [Trait("AC", "AC-2")]
