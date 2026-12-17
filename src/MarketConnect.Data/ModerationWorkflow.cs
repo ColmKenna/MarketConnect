@@ -126,6 +126,9 @@ public sealed partial class ModerationWorkflow(
         return true;
     });
 
+    // A report that loses a race with a Moderator or a competing first report is retried a fixed number of times.
+    private const int ReportSubmissionAttempts = 3;
+
     public async Task<ReportSubmissionResult> SubmitReportAsync(
         Guid reporterProfileId,
         ReportSubjectKind subjectKind,
@@ -134,117 +137,15 @@ public sealed partial class ModerationWorkflow(
         string? detail,
         CancellationToken ct = default)
     {
-        if (!Enum.IsDefined(subjectKind))
-            return new ReportSubmissionResult(false, "This subject cannot be reported yet.");
+        if (RejectReportInput(subjectKind, reason, detail, out string? trimmedDetail) is { } rejected)
+            return rejected;
 
-        if (!Enum.IsDefined(reason))
-            return new ReportSubmissionResult(false, "Select a valid reason.");
-
-        string? trimmedDetail = string.IsNullOrWhiteSpace(detail) ? null : detail.Trim();
-        if (reason == ReportReason.Other && trimmedDetail == null)
-            return new ReportSubmissionResult(false, "Please explain your report when selecting Other.");
-
-        if (trimmedDetail?.Length > 1000)
-            return new ReportSubmissionResult(false, "Details must be 1000 characters or fewer.");
-
-        for (int attempt = 0; attempt < 3; attempt++)
+        for (int attempt = 0; attempt < ReportSubmissionAttempts; attempt++)
         {
             try
             {
-                return await Atomic(async () =>
-                {
-                    SharingProfile? reporter = await db.Profiles.AsNoTracking()
-                        .SingleOrDefaultAsync(x => x.Id == reporterProfileId, ct);
-                    if (reporter == null || reporter.Suspended)
-                        return new ReportSubmissionResult(false, "Your account cannot submit reports right now.", Forbidden: true);
-
-                    Guid subjectOwnerId;
-                    if (subjectKind == ReportSubjectKind.Listing)
-                    {
-                        Guid? listingOwnerId = await db.Listings.AsNoTracking()
-                            .WhereCurrent(ListingVisibility.Today(time))
-                            .Where(x => x.Id == subjectId)
-                            .Select(x => (Guid?)x.OwnerId)
-                            .SingleOrDefaultAsync(ct);
-                        if (listingOwnerId == null)
-                            return new ReportSubmissionResult(false, ListingUnavailable);
-
-                        subjectOwnerId = listingOwnerId.Value;
-                    }
-                    else if (subjectKind == ReportSubjectKind.Conversation)
-                    {
-                        // Only a party can report a conversation, and the reported Member is the other party.
-                        // Ended exchanges can still be reported.
-                        var parties = await db.Exchanges.AsNoTracking()
-                            .Where(x => x.Id == subjectId && (x.SeekerId == reporterProfileId || x.SharerId == reporterProfileId))
-                            .Select(x => new { x.SeekerId, x.SharerId })
-                            .SingleOrDefaultAsync(ct);
-                        if (parties == null)
-                            return new ReportSubmissionResult(false, ConversationUnavailable);
-
-                        subjectOwnerId = parties.SeekerId == reporterProfileId ? parties.SharerId : parties.SeekerId;
-                    }
-                    else
-                    {
-                        SharingProfile? targetProfile = await db.Profiles.AsNoTracking()
-                            .SingleOrDefaultAsync(x => x.Id == subjectId, ct);
-                        if (targetProfile == null)
-                            return new ReportSubmissionResult(false, "This Member profile could not be found.");
-
-                        subjectOwnerId = targetProfile.Id;
-                    }
-
-                    if (subjectOwnerId == reporterProfileId)
-                        return new ReportSubmissionResult(false, "You cannot report your own listing or profile.", Forbidden: true);
-
-                    ModerationCase? existing = await db.ModerationCases.SingleOrDefaultAsync(x =>
-                        x.SubjectKind == subjectKind &&
-                        x.SubjectId == subjectId &&
-                        x.SubjectOwnerId == subjectOwnerId &&
-                        (x.State == ModerationCaseState.Open ||
-                         x.State == ModerationCaseState.Escalated ||
-                         x.State == ModerationCaseState.PendingResubmissionReview), ct);
-
-                    if (existing == null)
-                    {
-                        existing = new ModerationCase
-                        {
-                            SubjectKind = subjectKind,
-                            SubjectId = subjectId,
-                            SubjectOwnerId = subjectOwnerId,
-                            State = ModerationCaseState.Open,
-                            Severity = ModerationSeverity.Unassigned,
-                            CreatedAt = Now,
-                            UpdatedAt = Now
-                        };
-                        db.ModerationCases.Add(existing);
-                    }
-                    else if (existing.State == ModerationCaseState.PendingResubmissionReview)
-                    {
-                        // The listing was soft-removed and resubmitted after the visibility check above.
-                        // Resubmission review cannot triage reports, so don't attach one to it.
-                        return new ReportSubmissionResult(false, ListingUnavailable);
-                    }
-                    else
-                    {
-                        existing.UpdatedAt = Now;
-                        // Always send the UPDATE, even if UpdatedAt is unchanged, so the State and ClaimToken
-                        // concurrency check stops the report attaching to a case a Moderator just closed.
-                        db.Entry(existing).Property(x => x.UpdatedAt).IsModified = true;
-                    }
-
-                    ModerationReport report = new()
-                    {
-                        CaseId = existing.Id,
-                        ReporterProfileId = reporterProfileId,
-                        Reason = reason,
-                        Detail = trimmedDetail,
-                        SubmittedAt = Now
-                    };
-                    db.ModerationReports.Add(report);
-                    Audit(reporter.Subject, "Report submitted", existing.Id, subjectOwnerId, reason.ToString());
-                    return new ReportSubmissionResult(true, CaseId: existing.Id, ReportId: report.Id);
-                });
+                return await Atomic(() =>
+                    SubmitReportOnceAsync(reporterProfileId, subjectKind, subjectId, reason, trimmedDetail, ct));
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -257,6 +158,124 @@ public sealed partial class ModerationWorkflow(
         }
 
         return new ReportSubmissionResult(false, "Could not submit your report right now. Please try again.");
+    }
+
+    private static ReportSubmissionResult? RejectReportInput(ReportSubjectKind subjectKind, ReportReason reason,
+        string? detail, out string? trimmedDetail)
+    {
+        trimmedDetail = null;
+        if (!Enum.IsDefined(subjectKind))
+            return new ReportSubmissionResult(false, "This subject cannot be reported yet.");
+
+        if (!Enum.IsDefined(reason))
+            return new ReportSubmissionResult(false, "Select a valid reason.");
+
+        trimmedDetail = string.IsNullOrWhiteSpace(detail) ? null : detail.Trim();
+        if (reason == ReportReason.Other && trimmedDetail == null)
+            return new ReportSubmissionResult(false, "Please explain your report when selecting Other.");
+
+        if (trimmedDetail?.Length > 1000)
+            return new ReportSubmissionResult(false, "Details must be 1000 characters or fewer.");
+
+        return null;
+    }
+
+    private async Task<ReportSubmissionResult> SubmitReportOnceAsync(Guid reporterProfileId,
+        ReportSubjectKind subjectKind, Guid subjectId, ReportReason reason, string? trimmedDetail,
+        CancellationToken ct)
+    {
+        SharingProfile? reporter = await db.Profiles.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == reporterProfileId, ct);
+        if (reporter == null || reporter.Suspended)
+            return new ReportSubmissionResult(false, "Your account cannot submit reports right now.", Forbidden: true);
+
+        (Guid? reportedOwnerId, string? unavailable) =
+            await ResolveReportedOwnerAsync(reporterProfileId, subjectKind, subjectId, ct);
+        if (reportedOwnerId is not { } subjectOwnerId)
+            return new ReportSubmissionResult(false, unavailable);
+
+        if (subjectOwnerId == reporterProfileId)
+            return new ReportSubmissionResult(false, "You cannot report your own listing or profile.", Forbidden: true);
+
+        ModerationCase? existing = await db.ModerationCases.SingleOrDefaultAsync(x =>
+            x.SubjectKind == subjectKind &&
+            x.SubjectId == subjectId &&
+            x.SubjectOwnerId == subjectOwnerId &&
+            (x.State == ModerationCaseState.Open ||
+             x.State == ModerationCaseState.Escalated ||
+             x.State == ModerationCaseState.PendingResubmissionReview), ct);
+
+        if (existing == null)
+        {
+            existing = new ModerationCase
+            {
+                SubjectKind = subjectKind,
+                SubjectId = subjectId,
+                SubjectOwnerId = subjectOwnerId,
+                State = ModerationCaseState.Open,
+                Severity = ModerationSeverity.Unassigned,
+                CreatedAt = Now,
+                UpdatedAt = Now
+            };
+            db.ModerationCases.Add(existing);
+        }
+        else if (existing.State == ModerationCaseState.PendingResubmissionReview)
+        {
+            // The listing was soft-removed and resubmitted after the visibility check above.
+            // Resubmission review cannot triage reports, so don't attach one to it.
+            return new ReportSubmissionResult(false, ListingUnavailable);
+        }
+        else
+        {
+            existing.UpdatedAt = Now;
+            // Always send the UPDATE, even if UpdatedAt is unchanged, so the State and ClaimToken
+            // concurrency check stops the report attaching to a case a Moderator just closed.
+            db.Entry(existing).Property(x => x.UpdatedAt).IsModified = true;
+        }
+
+        ModerationReport report = new()
+        {
+            CaseId = existing.Id,
+            ReporterProfileId = reporterProfileId,
+            Reason = reason,
+            Detail = trimmedDetail,
+            SubmittedAt = Now
+        };
+        db.ModerationReports.Add(report);
+        Audit(reporter.Subject, "Report submitted", existing.Id, subjectOwnerId, reason.ToString());
+        return new ReportSubmissionResult(true, CaseId: existing.Id, ReportId: report.Id);
+    }
+
+    // The reported Member is the listing owner, the other party to the conversation, or the profile itself.
+    private async Task<(Guid? OwnerId, string? Unavailable)> ResolveReportedOwnerAsync(Guid reporterProfileId,
+        ReportSubjectKind subjectKind, Guid subjectId, CancellationToken ct)
+    {
+        if (subjectKind == ReportSubjectKind.Listing)
+        {
+            Guid? listingOwnerId = await db.Listings.AsNoTracking()
+                .WhereCurrent(ListingVisibility.Today(time))
+                .Where(x => x.Id == subjectId)
+                .Select(x => (Guid?)x.OwnerId)
+                .SingleOrDefaultAsync(ct);
+            return listingOwnerId == null ? (null, ListingUnavailable) : (listingOwnerId, null);
+        }
+
+        if (subjectKind == ReportSubjectKind.Conversation)
+        {
+            // Only a party can report a conversation. Ended exchanges can still be reported.
+            var parties = await db.Exchanges.AsNoTracking()
+                .Where(x => x.Id == subjectId && (x.SeekerId == reporterProfileId || x.SharerId == reporterProfileId))
+                .Select(x => new { x.SeekerId, x.SharerId })
+                .SingleOrDefaultAsync(ct);
+            if (parties == null)
+                return (null, ConversationUnavailable);
+
+            return (parties.SeekerId == reporterProfileId ? parties.SharerId : parties.SeekerId, null);
+        }
+
+        SharingProfile? targetProfile = await db.Profiles.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == subjectId, ct);
+        return targetProfile == null ? (null, "This Member profile could not be found.") : (targetProfile.Id, null);
     }
 
     public Task<List<ModerationQueueItem>?> GetQueueAsync(string actor, string issuer, CancellationToken ct = default) =>
