@@ -1,6 +1,7 @@
 @page "/profiles/{id:guid}"
 @model MarketConnect.App.Pages.ProfileModel
 @using MarketConnect.App
+@using MarketConnect.Domain
 @inject Discovery DiscoveryService
 @{ ViewData["Title"] = "Sharing profile"; }
 @if (Model.PreferenceUnavailable)
@@ -43,12 +44,76 @@ else if (Model.Profile is { } profile)
                   asp-route-back="@(HttpContext.Request.Path + HttpContext.Request.QueryString)">Report this Member</a></p>
         }
     }
-    <p>No ratings yet · No vouches yet</p>
+    <p>@(Model.ReviewsUnavailable ? "Reviews unavailable" : Model.Reviews?.Summary.SummaryText ?? "No reviews yet") · No vouches yet</p>
+    <section id="reviews" aria-labelledby="reviews-heading">
+        <h2 id="reviews-heading">Reviews</h2>
+        @if (Model.ReviewsUnavailable)
+        {
+            <p role="alert">Reviews are temporarily unavailable.</p>
+        }
+        else if (Model.Reviews is { Summary.ReviewCount: > 0 } reviewPage)
+        {
+            <p><strong>@reviewPage.Summary.SummaryText</strong></p>
+            @if (reviewPage.Summary.Aspects.Count > 0)
+            {
+                <ul>
+                    @foreach (var aspect in reviewPage.Summary.Aspects)
+                    {
+                        <li>@aspect.Label: @aspect.Average.ToString("0.#") out of 5 (@aspect.Count @(aspect.Count == 1 ? "answer" : "answers"))</li>
+                    }
+                </ul>
+            }
+            @foreach (var item in reviewPage.Items)
+            {
+                <article>
+                    <p>
+                        <strong>
+                            @if (item.AuthorName is { } authorName)
+                            {
+                                <a asp-page="/Profile" asp-route-id="@item.AuthorId">@authorName</a>
+                            }
+                            else
+                            {
+                                <span>@ExchangeRules.FormerMember</span>
+                            }
+                        </strong>
+                        · @item.Overall out of 5 · @item.ListingTitle
+                    </p>
+                    <p>@item.Feedback</p>
+                    <p>
+                        Published <time datetime="@item.PublishedAt.ToString("O")">@RequestDisplay.IrishTime(item.PublishedAt)</time>
+                        @if (item.EditedAt is { } editedAt)
+                        {
+                            <span> · Edited <time datetime="@editedAt.ToString("O")">@RequestDisplay.IrishTime(editedAt)</time></span>
+                        }
+                    </p>
+                </article>
+            }
+            @if (reviewPage.TotalPages > 1)
+            {
+                <nav aria-label="Reviews pagination">
+                    @if (reviewPage.HasPrevious)
+                    {
+                        <a asp-page="/Profile" asp-route-id="@profileId" asp-route-reviewPage="@(reviewPage.Page - 1)" asp-fragment="reviews">Newer reviews</a>
+                    }
+                    <span>Page @reviewPage.Page of @reviewPage.TotalPages</span>
+                    @if (reviewPage.HasNext)
+                    {
+                        <a asp-page="/Profile" asp-route-id="@profileId" asp-route-reviewPage="@(reviewPage.Page + 1)" asp-fragment="reviews">Older reviews</a>
+                    }
+                </nav>
+            }
+        }
+        else
+        {
+            <p>No reviews yet</p>
+        }
+    </section>
     <h2>Listings</h2>
     var held = await DiscoveryService.HeldIdsAsync(profileId, HttpContext.RequestAborted);
     @foreach (var offer in await DiscoveryService.ProfileOffersAsync(profileId, HttpContext.RequestAborted))
     {
-        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = held.Contains(offer.Id) }" />
+        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = held.Contains(offer.Id), Reputation = Model.Reviews?.Summary }" />
     }
     @if (Model.IsOwner)
     {

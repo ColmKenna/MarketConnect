@@ -1,3 +1,4 @@
+using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace MarketConnect.App.Pages;
 
 [AllowAnonymous]
-public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles) : PageModel
+public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles, ReviewWorkflow? reviews = null) : PageModel
 {
     [BindProperty(SupportsGet = true)] public string? AreaName { get; set; }
     [BindProperty(SupportsGet = true)] public string? Keyword { get; set; }
@@ -35,7 +36,10 @@ public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles)
             }
             var offers = await discovery.SearchAsync(origin, Radius, Kind, Keyword, (Batch - 1) * 20, ct);
             More = offers.Count > 20;
-            Results = offers.Take(20).Select(x => new OfferView(x, discovery.Today, origin, Viewer)).ToList();
+            var shown = offers.Take(20).ToList();
+            var summaries = reviews == null ? [] : await reviews.SummariesForAsync(shown.Select(x => x.OwnerId).ToArray(), ct);
+            Results = shown.Select(x => new OfferView(x, discovery.Today, origin, Viewer)
+                { Reputation = summaries.GetValueOrDefault(x.OwnerId) }).ToList();
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {

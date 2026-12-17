@@ -95,6 +95,18 @@ module.exports = async function confirmProduceHandover(sharer, seeker, {app, pic
     assert.equal(await sharer.inputValue('#Input_Feedback'), '');
     assert.equal(await sharer.locator('input[name="Input.Quality"]').count(), 0);
     assert(!(await sharer.content()).includes('Very fresh apples'));
+
+    // AC-12, AC-15, AC-16: second submission publishes both; profile shows reputation and published edits.
+    const sharerOverall = sharer.getByRole('group', {name:'Overall experience'});
+    await sharerOverall.getByRole('radio', {name:'5 stars'}).check();
+    await sharer.fill('#Input_Feedback', 'Punctual and friendly');
+    await button(sharer, 'Submit review');
+    await sharer.getByText('Review saved.').waitFor();
+    await sharer.getByText(/Published on/).waitFor();
+    await seeker.goto(exchange);
+    await seeker.locator('a[href^="/profiles/"]').first().click();
+    await seeker.getByText(/out of 5 from 1 review/).first().waitFor();
+    await seeker.getByText('Very fresh apples').waitFor();
     await seeker.setViewportSize(size);
     console.log('US-0063 privateReview passed');
 };

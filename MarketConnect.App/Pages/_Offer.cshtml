@@ -30,5 +30,5 @@
     }
     <p>Shared by
     <partial name="_MemberSummary"
-             model="new MemberSummaryView(offer.OwnerId, offer.Owner.ProfileName, offer.Owner.Trust, ownerHome, home, Model.Viewer != null)" /></p>
+             model="new MemberSummaryView(offer.OwnerId, offer.Owner.ProfileName, offer.Owner.Trust, ownerHome, home, Model.Viewer != null) { Reputation = Model.Reputation }" /></p>
 </article>

@@ -1,9 +1,11 @@
+using MarketConnect.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MarketConnect.App.Pages;
 
-public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privacy, ILogger<ProfileModel> logger) : PageModel
+public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privacy, ILogger<ProfileModel> logger,
+    ReviewWorkflow? reviews = null) : PageModel
 {
     public ProfileSummary? Profile { get; private set; }
     public MarketConnect.Domain.SharingProfile? Viewer { get; private set; }
@@ -11,6 +13,10 @@ public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privac
     public bool IsPrivate { get; private set; }
     public bool SaveFailed { get; private set; }
     public bool PreferenceUnavailable { get; private set; }
+    public PublishedReviewPage? Reviews { get; private set; }
+    public bool ReviewsUnavailable { get; private set; }
+
+    [BindProperty(SupportsGet = true)] public int ReviewPage { get; set; } = 1;
 
     [TempData]
     public bool Saved { get; set; }
@@ -68,6 +74,18 @@ public sealed class ProfileModel(SharingProfiles profiles, ProfilePrivacy privac
             ? new ProfileSummary(owner.ProfileName, owner.Trust)
             : await profiles.ReadAsync(id, ct);
         if (Profile == null) return NotFound();
+        if (reviews != null)
+        {
+            try
+            {
+                Reviews = await reviews.PublishedForAsync(id, ReviewPage, ct: ct);
+            }
+            catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
+            {
+                logger.LogWarning(ex, "Could not load published reviews for profile {ProfileId}", id);
+                ReviewsUnavailable = true;
+            }
+        }
         return Page();
     }
 }

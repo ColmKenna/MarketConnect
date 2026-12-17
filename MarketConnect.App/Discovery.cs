@@ -9,12 +9,16 @@ public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
     SharingProfile? Viewer, bool Detail = false, bool Preview = false)
 {
     public bool Held { get; init; }
+    public ReputationSummary? Reputation { get; init; }
 }
 
 // The public trust signals one Member sees about another. Signed-out viewers see the profile name only.
 // ExplainMissingDistance says "Distance unavailable" instead of leaving distance out when a residence is missing.
 public sealed record MemberSummaryView(Guid Id, string ProfileName, Trust Trust, Locality? MemberHome,
-    Locality? ViewerHome, bool SignedIn, bool ExplainMissingDistance = false);
+    Locality? ViewerHome, bool SignedIn, bool ExplainMissingDistance = false)
+{
+    public ReputationSummary? Reputation { get; init; }
+}
 
 public sealed class Discovery(MarketConnectDbContext db, TimeProvider clock)
 {
