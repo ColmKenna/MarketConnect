@@ -439,7 +439,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
             .Select(p => p.Id)
             .ToListAsync(ct);
 
-        var summary = $"48 hours left to review your exchange for “{listing.Title}”.";
+        var summary = ReminderText(listing.Title, deadline - now);
         if (summary.Length > 300) summary = summary[..300];
         foreach (var partyId in activeParties.Where(id => !submitted.Contains(id)))
         {
@@ -456,6 +456,15 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
 
         exchange.ReviewReminderAt = now;
         return true;
+    }
+
+    // A late sweep (after an outage or a backlog) must not promise the full 48 hours. Rounded down, so the
+    // reminder never claims more time than is left.
+    private static string ReminderText(string listingTitle, TimeSpan left)
+    {
+        var hours = (int)Math.Floor(left.TotalHours);
+        var remaining = hours < 1 ? "Less than an hour" : $"{hours} hour{(hours == 1 ? "" : "s")}";
+        return $"{remaining} left to review your exchange for “{listingTitle}”.";
     }
 
     private async Task ReleaseDueReviewsAsync(CancellationToken ct)

@@ -120,6 +120,29 @@ public sealed class ReviewPublicationTests(RequestSite site)
         Assert.NotNull((await db.Exchanges.AsNoTracking().SingleAsync(x => x.Id == expiredCase.Exchange.Id)).ReviewReminderAt);
     }
 
+    [Theory, Trait("AC", "AC-13")]
+    [InlineData(25 * 60, "25 hours left")]
+    [InlineData(90, "1 hour left")]
+    [InlineData(30, "Less than an hour left")]
+    public async Task LateReminderStatesTheTimeActuallyLeft(int minutesBeforeDeadline, string expected)
+    {
+        var start = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var time = new FakeTimeProvider(start);
+        var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
+
+        // The clock was down from day 12, so the first sweep runs close to the deadline.
+        time.SetUtcNow(start + ExchangeRules.ReviewWindow - TimeSpan.FromMinutes(minutesBeforeDeadline));
+        await using var db = site.Database.Open();
+        await new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance).SweepAsync();
+
+        var reminders = await db.Set<ActivityEntry>().AsNoTracking()
+            .Where(a => a.Target == ActivityTarget.Exchange && a.TargetId == e.Id && a.Summary!.Contains("to review your exchange"))
+            .Select(a => a.Summary)
+            .ToListAsync();
+        Assert.Equal(2, reminders.Count);
+        Assert.All(reminders, summary => Assert.StartsWith($"{expected} to review your exchange", summary));
+    }
+
     [Fact, Trait("AC", "AC-14")]
     public async Task DeadlineSweepReleasesLoneReviewOnceAndRefusesLateSubmissionsEvenBeforeSweep()
     {
