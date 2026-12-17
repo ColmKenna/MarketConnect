@@ -981,7 +981,7 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.True(await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == rep.Id && a.Target == ActivityTarget.ReportOutcome && a.TargetId == permReport.CaseId));
 
         // Sharer cannot unpause or edit permanently removed listing; RemovedModel renders read-only notice for owner only
-        var mine = AsMember(new MineModel(new SharingProfiles(db), discovery, db, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance)), sharer.Subject);
+        var mine = AsMember(new MineModel(new SharingProfiles(db), discovery, db, new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), new ListingWorkflow(db, clock)), sharer.Subject);
         await mine.OnPostAsync(permId, permListing.Version, CancellationToken.None);
         Assert.False((await db.Listings.AsNoTracking().SingleAsync(x => x.Id == permId)).Paused);
 

@@ -278,7 +278,7 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         await db.SaveChangesAsync();
         var discovery = new Discovery(db, clock);
         var page = new MineModel(new SharingProfiles(db), discovery, db,
-            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance));
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), new ListingWorkflow(db, clock));
         var version = listing.Version;
         var denied = await As(page, "other").OnPostAsync(listing.Id, version, default);
         Assert.Equal(403, Assert.IsType<StatusCodeResult>(denied).StatusCode);
@@ -296,7 +296,7 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         await page.OnPostAsync(listing.Id, listing.Version, default);
         Assert.True(listing.Paused);
         Assert.Empty(await discovery.ProfileOffersAsync(owner.Id, default));
-        await page.OnGetAsync(default);
+        await page.OnGetAsync(null, default);
         Assert.Equal("Expired", Assert.Single(page.Offers).Status(page.Today));
     }
 

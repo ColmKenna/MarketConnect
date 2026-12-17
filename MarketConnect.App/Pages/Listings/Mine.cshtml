@@ -72,5 +72,29 @@
                 }
             </form>
         }
+        @if (MarketConnect.App.Pages.Listings.MineModel.Deletable(offer))
+        {
+            <section id="delete-@offer.Id">
+                @if (held)
+                {
+                    <button type="button" disabled aria-describedby="delete-reason-@offer.Id">Delete listing</button>
+                    <p id="delete-reason-@offer.Id">@MarketConnect.App.Pages.Listings.MineModel.DeleteBlocked(offer.Title, onLoanUntil)</p>
+                }
+                else if (Model.ConfirmDelete == offer.Id)
+                {
+                    <form method="post" asp-page-handler="Delete">
+                        <input type="hidden" name="id" value="@offer.Id" />
+                        <input type="hidden" name="version" value="@offer.Version" />
+                        <p>Delete “@offer.Title”? It leaves search and your profile, and its open requests close. You can't undo this.</p>
+                        <button>Delete listing</button>
+                        <a asp-page="Mine">Keep listing</a>
+                    </form>
+                }
+                else
+                {
+                    <a asp-page="Mine" asp-route-confirmDelete="@offer.Id" asp-fragment="delete-@offer.Id">Delete listing</a>
+                }
+            </section>
+        }
     </article>
 }

@@ -197,7 +197,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 Purpose = r.Purpose, From = r.From, Until = r.Until, WindowDays = r.WindowDays,
                 CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, Version = r.Version,
                 // Hide stale acceptance actions immediately, before the request sweep records closure.
-                State = r.State == RequestState.Open && l.CollectedAt != null ? RequestState.Closed : r.State,
+                State = r.State == RequestState.Open && (l.CollectedAt != null || l.DeletedAt != null) ? RequestState.Closed : r.State,
                 SeekerTrust = new Trust(seeker.IdentityApproved, seeker.AddressApproved, seeker.PreviousAddress),
                 SeekerResidence = seeker.ResidentialLocalityId,
                 ExchangeId = db.Exchanges.Where(e => e.RequestId == r.Id).Select(e => (Guid?)e.Id).FirstOrDefault(),

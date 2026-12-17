@@ -159,7 +159,7 @@ public sealed class RequestChangeTests(ProfileDatabase database) : IClassFixture
 
         Assert.IsType<RedirectToPageResult>(await EditAsync(db, s, _ => { }));
         var mine = As(new MineModel(new SharingProfiles(db), new Discovery(db, clock), db,
-            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance)), s.Dara.Subject);
+            new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance), new ListingWorkflow(db, clock)), s.Dara.Subject);
         var version = await db.Listings.Where(l => l.Id == s.Ladder.Id).Select(l => l.Version).SingleAsync();
         await mine.OnPostAsync(s.Ladder.Id, version, default);
         Assert.True(await db.Listings.Where(l => l.Id == s.Ladder.Id).Select(l => l.Paused).SingleAsync());

@@ -21,6 +21,8 @@ public sealed class Listing
     public bool Paused { get; set; }
     // Permanent closure of a produce listing, independent of temporary pauses and moderation.
     public DateTimeOffset? CollectedAt { get; set; }
+    // The Sharer deleted the listing. Kept as a row so exchange and request history still name it.
+    public DateTimeOffset? DeletedAt { get; set; }
     public ListingModerationStatus ModerationStatus { get; set; }
     [MaxLength(500)] public string? ModerationReason { get; set; }
     public bool SuspensionHidden { get; set; }
@@ -29,9 +31,10 @@ public sealed class Listing
 
     public bool Expired(DateOnly today) => SpoilBy < today;
     public bool IsPubliclyVisible(DateOnly today) =>
-        CollectedAt == null && !Expired(today) && !Paused && ModerationStatus == ListingModerationStatus.None && !SuspensionHidden;
+        CollectedAt == null && DeletedAt == null && !Expired(today) && !Paused && ModerationStatus == ListingModerationStatus.None && !SuspensionHidden;
     public string Status(DateOnly today) =>
         CollectedAt != null ? "Collected" :
+        DeletedAt != null ? "Deleted" :
         ModerationStatus == ListingModerationStatus.ModerationRemoved ? "Removed" :
         ModerationStatus == ListingModerationStatus.SoftRemoved ? "Needs revision" :
         SuspensionHidden ? "Hidden" :
