@@ -146,18 +146,20 @@ public sealed class PrivateReviewPageTests(RequestSite site)
         }
     }
 
-    // Lets the save run, then fails the review page reload that follows it.
-    private sealed class FailReloadAfterSave : DbCommandInterceptor
+    // Lets the save run, then fails the review page reload that follows it. Only commands for this exchange count,
+    // so the host's background sweeps, which lock other exchanges, can't arm it early.
+    private sealed class FailReloadAfterSave(Guid exchangeId) : DbCommandInterceptor
     {
-        private bool saving;
+        private volatile bool saving;
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
             var sql = command.CommandText;
-            if (sql.Contains("UPDLOCK", StringComparison.Ordinal)) saving = true;
-            else if (saving && sql.Contains("LEFT JOIN", StringComparison.Ordinal)
+            var forExchange = command.Parameters.Cast<DbParameter>().Any(p => p.Value is Guid value && value == exchangeId);
+            if (forExchange && sql.Contains("UPDLOCK", StringComparison.Ordinal)) saving = true;
+            else if (saving && forExchange && sql.Contains("LEFT JOIN", StringComparison.Ordinal)
                      && sql.Contains("[SharingReviews]", StringComparison.Ordinal))
                 throw new DbUpdateException("Injected reload failure");
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
@@ -169,7 +171,7 @@ public sealed class PrivateReviewPageTests(RequestSite site)
     {
         var c = await ReviewCase.CompleteAsync(site, TimeProvider.System);
         var id = c.Exchange.Id;
-        await using var host = site.WithInterceptor(new FailReloadAfterSave());
+        await using var host = site.WithInterceptor(new FailReloadAfterSave(id));
         using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Add(RequestSite.SubjectHeader, c.Seeker.Subject);
         var tooLong = new string('x', ExchangeRules.ReviewFeedbackMaxLength + 1);
