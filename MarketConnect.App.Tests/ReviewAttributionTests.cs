@@ -1,6 +1,7 @@
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -40,7 +41,7 @@ public sealed class ReviewAttributionTests(RequestSite site)
         // Verify both the query projection and the rendered signed-in profile page.
         await using (var db = site.Database.Open())
         {
-            var page = await new ReviewWorkflow(db, time).PublishedForAsync(e.SeekerId);
+            var page = await new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance).PublishedForAsync(e.SeekerId);
             Assert.Equal(1, page.Summary.ReviewCount);
             Assert.Equal(5, page.Summary.OverallAverage);
             var item = Assert.Single(page.Items);

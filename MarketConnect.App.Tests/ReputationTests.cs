@@ -2,6 +2,7 @@ using System.Net;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -97,7 +98,7 @@ public sealed class ReputationTests(RequestSite site)
         // Before publication: private review must not appear on profile or listing.
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(sarah.Id, c1.Exchange.Id, null,
                 new ReviewInput { Overall = 5, Communication = 4, Feedback = "Great <script>alert(1)</script> pickup" }));
         }
@@ -111,7 +112,7 @@ public sealed class ReputationTests(RequestSite site)
         // Publish both pairs: James gets overall 5 (Communication 4) and overall 3 (no aspects).
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(james.Id, c1.Exchange.Id, null,
                 new ReviewInput { Overall = 5, Feedback = "Lovely apples" }));
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(c2.Sharer.Id, e2.Id, null,
@@ -153,7 +154,7 @@ public sealed class ReputationTests(RequestSite site)
         var sarah = c.Sharer;
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(sarah.Id, c.Exchange.Id, null,
                 new ReviewInput { Overall = 4, Feedback = "Collected on time" }));
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(james.Id, c.Exchange.Id, null,
@@ -204,7 +205,7 @@ public sealed class ReputationTests(RequestSite site)
 
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SharerId, e.Id, null,
                 new ReviewInput { Overall = 3, Feedback = "Initial score" }));
             // Advance past 14-day deadline and publish lone review.
@@ -220,7 +221,7 @@ public sealed class ReputationTests(RequestSite site)
         // Sarah edits her published review after the deadline.
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             time.Advance(TimeSpan.FromDays(2));
             var own = (await reviews.LoadAsync(e.SharerId, e.Id))!.Own!;
             var originalPublished = own.PublishedAt;
@@ -250,7 +251,7 @@ public sealed class ReputationTests(RequestSite site)
 
         await using (var db = site.Database.Open())
         {
-            var reviews = new ReviewWorkflow(db, time);
+            var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
             for (var i = 1; i <= 12; i++)
             {
                 time.Advance(TimeSpan.FromHours(1));

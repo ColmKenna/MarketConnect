@@ -2,6 +2,7 @@ using System.Data;
 using MarketConnect.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace MarketConnect.Data;
 
@@ -79,7 +80,7 @@ public sealed record ReviewView
     public SharingReview? Own { get; init; }
 }
 
-public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
+public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time, ILogger<ReviewWorkflow> log)
 {
     public const int SweepBatch = 200;
     public const int ProfilePageSize = 10;
@@ -402,6 +403,8 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Leave for the next sweep tick without starving later exchanges.
+                log.LogError(ex, "Unable to send review reminders for exchange {ExchangeId}. Retrying next minute.",
+                    exchangeId);
             }
         }
     }
@@ -481,6 +484,8 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time)
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Leave for the next sweep tick without starving later exchanges.
+                log.LogError(ex, "Unable to publish reviews for exchange {ExchangeId}. Retrying next minute.",
+                    exchangeId);
             }
         }
     }

@@ -435,7 +435,7 @@ public sealed partial class ExchangePageTests(RequestSite site)
             .AddInterceptors(new FailExchangeSaves()).Options;
         await using var failing = new MarketConnectDbContext(options);
         var page = new RequestDetailsModel(new SharingProfiles(failing), new RequestWorkflow(failing, Clock),
-            new ReviewWorkflow(failing, Clock), NullLogger<RequestDetailsModel>.Instance)
+            new ReviewWorkflow(failing, Clock, NullLogger<ReviewWorkflow>.Instance), NullLogger<RequestDetailsModel>.Instance)
         {
             PageContext = MemberContext(s.Dara.Subject),
             Version = request.Version

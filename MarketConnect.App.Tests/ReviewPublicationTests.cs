@@ -2,6 +2,8 @@ using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -18,7 +20,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
         var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
 
         time.Advance(TimeSpan.FromDays(3));
         Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SharerId, e.Id, null, Input("Sarah first", 4)));
@@ -61,8 +63,8 @@ public sealed class ReviewPublicationTests(RequestSite site)
         await using var b = site.Database.Open();
 
         var results = await Task.WhenAll(
-            new ReviewWorkflow(a, time).SaveAsync(e.SharerId, e.Id, null, Input("From sharer")),
-            new ReviewWorkflow(b, time).SaveAsync(e.SeekerId, e.Id, null, Input("From seeker")));
+            new ReviewWorkflow(a, time, NullLogger<ReviewWorkflow>.Instance).SaveAsync(e.SharerId, e.Id, null, Input("From sharer")),
+            new ReviewWorkflow(b, time, NullLogger<ReviewWorkflow>.Instance).SaveAsync(e.SeekerId, e.Id, null, Input("From seeker")));
 
         Assert.All(results, r => Assert.Equal(ReviewOutcome.Saved, r));
         await using var check = site.Database.Open();
@@ -82,7 +84,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
         var expiredCase = await ReviewCase.CompleteAsync(site, time);
 
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
 
         // Sarah submits early; James does not.
         Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SharerId, e.Id, null, Input("Early review")));
@@ -110,7 +112,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
         var lateTime = new FakeTimeProvider(lateStart);
         var late = (await ReviewCase.CompleteAsync(site, lateTime)).Exchange;
         lateTime.SetUtcNow(lateStart.AddDays(14));
-        await new ReviewWorkflow(db, lateTime).SweepAsync();
+        await new ReviewWorkflow(db, lateTime, NullLogger<ReviewWorkflow>.Instance).SweepAsync();
 
         Assert.Empty(await db.Set<ActivityEntry>().AsNoTracking()
             .Where(a => a.Target == ActivityTarget.Exchange && a.TargetId == late.Id && a.Summary!.Contains("48 hours"))
@@ -127,7 +129,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
         var empty = (await ReviewCase.CompleteAsync(site, time)).Exchange;
 
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
         Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(lone.SharerId, lone.Id, null, Input("Lone review")));
 
         // Before deadline: sweep keeps lone review private.
@@ -179,7 +181,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
 
         await using (var seed = site.Database.Open())
         {
-            var w = new ReviewWorkflow(seed, time);
+            var w = new ReviewWorkflow(seed, time, NullLogger<ReviewWorkflow>.Instance);
             Assert.Equal(ReviewOutcome.Saved, await w.SaveAsync(first.SharerId, first.Id, null, Input("First")));
             Assert.Equal(ReviewOutcome.Saved, await w.SaveAsync(second.SharerId, second.Id, null, Input("Second")));
         }
@@ -190,10 +192,14 @@ public sealed class ReviewPublicationTests(RequestSite site)
             .AddInterceptors(new FailFirstRelease())
             .Options;
 
+        var log = new CapturingLogger<ReviewWorkflow>();
         await using (var failingDb = new MarketConnectDbContext(options))
         {
-            await new ReviewWorkflow(failingDb, time).SweepAsync();
+            await new ReviewWorkflow(failingDb, time, log).SweepAsync();
         }
+        var (level, error) = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Error, level);
+        Assert.IsType<DbUpdateException>(error);
 
         await using var check = site.Database.Open();
         var firstRow = await check.SharingReviews.AsNoTracking().SingleAsync(r => r.ExchangeId == first.Id);
@@ -204,7 +210,7 @@ public sealed class ReviewPublicationTests(RequestSite site)
 
         // Next tick retries and publishes the first without changing the second.
         time.Advance(TimeSpan.FromMinutes(1));
-        await new ReviewWorkflow(check, time).SweepAsync();
+        await new ReviewWorkflow(check, time, NullLogger<ReviewWorkflow>.Instance).SweepAsync();
         Assert.NotNull((await check.SharingReviews.AsNoTracking().SingleAsync(r => r.ExchangeId == first.Id)).PublishedAt);
         Assert.Equal(secondPublishedAt, (await check.SharingReviews.AsNoTracking().SingleAsync(r => r.ExchangeId == second.Id)).PublishedAt);
     }

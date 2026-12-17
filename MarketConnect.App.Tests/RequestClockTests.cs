@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -287,15 +286,6 @@ public sealed class RequestClockTests(ProfileDatabase database) : IClassFixture<
         Assert.Equal([Nudge], await UnseenFor(db, s.Niamh.Id));
         Assert.Equal([Nudge], await UnseenFor(db, s.Eoin.Id));
         Assert.Equal(At(26, 9, 1), (await RequestAsync(db, niamhs.Id)).NudgedAt);
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<(LogLevel Level, Exception? Error)> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, exception));
     }
 
     private static async Task EventuallyAsync(Func<Task<bool>> condition)

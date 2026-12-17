@@ -1,6 +1,7 @@
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.App.Tests;
@@ -60,7 +61,7 @@ public sealed class PrivateReviewTests(RequestSite site)
                     .SetProperty(x => x.State, ExchangeState.Completed).SetProperty(x => x.EndedAt, time.GetUtcNow()));
                 break;
         }
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
         Assert.Null(await reviews.LoadAsync(e.SharerId, e.Id));
         Assert.Equal(ReviewOutcome.NotFound, await reviews.SaveAsync(e.SharerId, e.Id, null, Input()));
         Assert.False(await db.SharingReviews.AnyAsync(r => r.ExchangeId == e.Id));
@@ -71,7 +72,7 @@ public sealed class PrivateReviewTests(RequestSite site)
     {
         var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
         var input = new ReviewInput { Overall = 5, Communication = 1, Punctuality = 2, Respect = 3,
             Accuracy = 4, Quality = 5, Feedback = "  Excellent apples  " };
         Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SeekerId, e.Id, null, input));
@@ -105,7 +106,7 @@ public sealed class PrivateReviewTests(RequestSite site)
     {
         var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
         var input = new ReviewInput { Overall = overall, Respect = respect, Quality = quality, Feedback = new string('a', 500) };
         Assert.Equal(valid ? ReviewOutcome.Saved : ReviewOutcome.Invalid, await reviews.SaveAsync(e.SharerId, e.Id, null, input));
         Assert.Equal(valid, await db.SharingReviews.AnyAsync(r => r.ExchangeId == e.Id));
@@ -117,8 +118,8 @@ public sealed class PrivateReviewTests(RequestSite site)
         var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
         await using var a = site.Database.Open();
         await using var b = site.Database.Open();
-        var results = await Task.WhenAll(new ReviewWorkflow(a, time).SaveAsync(e.SharerId, e.Id, null, Input("First")),
-            new ReviewWorkflow(b, time).SaveAsync(e.SharerId, e.Id, null, Input("Second")));
+        var results = await Task.WhenAll(new ReviewWorkflow(a, time, NullLogger<ReviewWorkflow>.Instance).SaveAsync(e.SharerId, e.Id, null, Input("First")),
+            new ReviewWorkflow(b, time, NullLogger<ReviewWorkflow>.Instance).SaveAsync(e.SharerId, e.Id, null, Input("Second")));
         Assert.Contains(ReviewOutcome.Saved, results);
         Assert.Contains(ReviewOutcome.Conflict, results);
         await using var check = site.Database.Open();
@@ -133,7 +134,7 @@ public sealed class PrivateReviewTests(RequestSite site)
     {
         var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
         await using var db = site.Database.Open();
-        var reviews = new ReviewWorkflow(db, time);
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
         time.Advance(TimeSpan.FromDays(14) - TimeSpan.FromTicks(1));
         Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SeekerId, e.Id, null, Input("A")));
         var own = (await reviews.LoadAsync(e.SeekerId, e.Id))!.Own!;

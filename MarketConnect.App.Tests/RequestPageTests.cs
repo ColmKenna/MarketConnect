@@ -357,7 +357,7 @@ public sealed partial class RequestPageTests(RequestSite site)
         await using var failing = new MarketConnectDbContext(options);
         var clock = TimeProvider.System;
         var page = new RequestModel(new SharingProfiles(failing), new Discovery(failing, clock),
-            new RequestWorkflow(failing, clock), new ReviewWorkflow(failing, clock), failing,
+            new RequestWorkflow(failing, clock), new ReviewWorkflow(failing, clock, NullLogger<ReviewWorkflow>.Instance), failing,
             NullLogger<RequestModel>.Instance)
         {
             PageContext = MemberContext(s.Niamh.Subject),
@@ -506,7 +506,7 @@ public sealed partial class RequestPageTests(RequestSite site)
             .AddInterceptors(new FailRequestSaves()).Options;
         await using var failing = new MarketConnectDbContext(options);
         var page = new RequestDetailsModel(new SharingProfiles(failing), new RequestWorkflow(failing, TimeProvider.System),
-            new ReviewWorkflow(failing, TimeProvider.System), NullLogger<RequestDetailsModel>.Instance)
+            new ReviewWorkflow(failing, TimeProvider.System, NullLogger<ReviewWorkflow>.Instance), NullLogger<RequestDetailsModel>.Instance)
         {
             PageContext = MemberContext(s.Dara.Subject),
             Version = version
@@ -712,7 +712,7 @@ public sealed partial class RequestPageTests(RequestSite site)
             .AddInterceptors(new FailRequestSaves()).Options;
         await using var failing = new MarketConnectDbContext(options);
         var page = new RequestDetailsModel(new SharingProfiles(failing), new RequestWorkflow(failing, TimeProvider.System),
-            new ReviewWorkflow(failing, TimeProvider.System), NullLogger<RequestDetailsModel>.Instance)
+            new ReviewWorkflow(failing, TimeProvider.System, NullLogger<ReviewWorkflow>.Instance), NullLogger<RequestDetailsModel>.Instance)
         {
             PageContext = MemberContext(s.Niamh.Subject),
             Version = request.Version
