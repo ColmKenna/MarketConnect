@@ -172,6 +172,8 @@ public sealed class ReputationTests(RequestSite site)
         var requestId = Guid.NewGuid();
         await using (var db = site.Database.Open())
         {
+            // The site runs on the real clock, so the request must be open now.
+            var now = TimeProvider.System.GetUtcNow();
             var today = ListingVisibility.Today(TimeProvider.System);
             db.ListingRequests.Add(new ListingRequest
             {
@@ -183,8 +185,8 @@ public sealed class ReputationTests(RequestSite site)
                 Until = today.AddDays(1),
                 Purpose = "Kitchen use",
                 State = RequestState.Open,
-                CreatedAt = DateTimeOffset.UtcNow,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7)
             });
             await db.SaveChangesAsync();
         }
