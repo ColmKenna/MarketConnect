@@ -226,18 +226,17 @@ public sealed class EfIdentityUserAdministrationStore(
                 return;
             }
 
-            bool isProtectedRole =
-                string.Equals(roleEntity.Name, protectedRoleName, StringComparison.OrdinalIgnoreCase);
-            if (isProtectedRole && !string.IsNullOrWhiteSpace(actingUserIdStr)
-                                && string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
+            if (string.Equals(roleEntity.Name, protectedRoleName, StringComparison.OrdinalIgnoreCase))
             {
-                outcome = new RoleRemovalOutcome(RoleRemovalStatus.SelfDemotionBlocked, targetName, false, null);
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
+                bool removesOwnProtectedRole = !string.IsNullOrWhiteSpace(actingUserIdStr)
+                                               && string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal);
+                if (removesOwnProtectedRole)
+                {
+                    outcome = new RoleRemovalOutcome(RoleRemovalStatus.SelfDemotionBlocked, targetName, false, null);
+                    await transaction.RollbackAsync(cancellationToken);
+                    return;
+                }
 
-            if (isProtectedRole)
-            {
                 int protectedMemberCount = await _dbContext.UserRoles
                     .CountAsync(ur => ur.RoleId == roleEntity.Id, cancellationToken);
                 if (protectedMemberCount <= 1)
