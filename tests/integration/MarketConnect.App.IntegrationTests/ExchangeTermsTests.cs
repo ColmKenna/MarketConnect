@@ -228,6 +228,34 @@ public sealed class ExchangeTermsTests(RequestSite site)
         Assert.Empty(await TermsAlertsAsync(db, s.Dara.Id));
     }
 
+    [Fact]
+    public void Should_KeepAnAgreedPastHandover_When_OnlyTheReturnChanges()
+    {
+        var revised = Eggs with { ReturnBy = Dec23 };
+        Assert.Empty(ExchangeWorkflow.ValidateTerms(revised, OfferKind.Item, null, null, Dec21, Dec20));
+
+        var changed = ExchangeWorkflow.ValidateTerms(revised, OfferKind.Item, null, null, Dec21, Today);
+        Assert.Equal("Choose today or a later handover date.", Assert.Single(changed));
+    }
+
+    [Fact]
+    public void Should_AcceptInclusiveLimitsAndListErrorsInFieldOrder_When_ValidatingItemTerms()
+    {
+        string padded = "  " + new string('a', 200) + "  ";
+        var sameDay = new TermsInput(Today, Today, null, padded);
+        Assert.Empty(ExchangeWorkflow.ValidateTerms(sameDay, OfferKind.Item, null, null, Today, null));
+
+        DateOnly farAgreed = Today.AddDays(120);
+        var keptFar = new TermsInput(farAgreed, farAgreed, null, null);
+        Assert.Empty(ExchangeWorkflow.ValidateTerms(keptFar, OfferKind.Item, null, null, Today, farAgreed));
+
+        var blank = new TermsInput(null, null, null, new string('a', 201));
+        Assert.Equal(
+            ["Choose a handover date.", "Choose a return-by date.",
+                "Keep what you offer in return to 200 characters or fewer."],
+            ExchangeWorkflow.ValidateTerms(blank, OfferKind.Item, null, null, Today, null));
+    }
+
     [Fact, Trait("AC", "AC-3")]
     public void ProduceWithoutListedQuantityTakesBlankOrPositiveQuantity()
     {
