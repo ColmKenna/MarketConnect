@@ -107,34 +107,8 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 return Changed();
 
             var now = clock.GetUtcNow();
-            var ids = Input.PhotoIds.Except(remove).ToArray();
-            if (ids.Length + uploads.Count > PhotoProcessor.Limit)
-                return ProblemPage("Use up to five photographs.");
-            var photos = await db.ListingPhotos.Where(p => ids.Contains(p.Id) && p.OwnerId == owner.Id &&
-                ((p.ListingId == null && p.Expires > now) || p.ListingId == PublicationId)).ToListAsync(ct);
-            if (photos.Count != ids.Length)
-            {
-                Input.PhotoIds = photos.Select(x => x.Id).ToArray();
-                return ProblemPage("A photograph is no longer available. Add it again and review your changes.");
-            }
-            photos = photos.OrderBy(x => Array.IndexOf(ids, x.Id)).ToList();
-            var additions = new List<ListingPhoto>();
-            foreach (var upload in uploads)
-            {
-                if (upload.Length is <= 0 or > PhotoProcessor.MaxBytes)
-                    return ProblemPage("Each photograph must be between 1 byte and 6 MB.");
-                using var stream = upload.OpenReadStream();
-                var bytes = PhotoProcessor.Clean(stream);
-                if (bytes == null) return ProblemPage("Could not read the photograph. Try a different JPEG or PNG.");
-                additions.Add(new ListingPhoto { OwnerId = owner.Id, Jpeg = bytes, Expires = now.AddHours(2) });
-            }
-            if (additions.Count != 0)
-            {
-                db.ListingPhotos.AddRange(additions);
-                await db.SaveChangesAsync(ct);
-                photos.AddRange(additions);
-            }
-            Input.PhotoIds = photos.Select(x => x.Id).ToArray();
+            var (photos, photoProblem) = await StagePhotosAsync(owner.Id, uploads, remove, now, ct);
+            if (photoProblem != null) return photoProblem;
             if (action == "revise") return Page();
             foreach (var error in Input.Errors(Kind, Today)) ModelState.AddModelError("", error);
             if (!ModelState.IsValid) return Page();
@@ -197,6 +171,42 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             Response.StatusCode = 503;
             return ProblemPage("Could not confirm the save. Check your edits and retry. Reattach any missing files.");
         }
+    }
+
+    // Kept photographs stay in the owner's order and new uploads follow them. Uploads are saved as temporary
+    // photographs before the page can be redisplayed, so the form refers to every photograph by id.
+    private async Task<(List<ListingPhoto> Photos, IActionResult? Problem)> StagePhotosAsync(Guid ownerId,
+        List<IFormFile> uploads, Guid[] remove, DateTimeOffset now, CancellationToken ct)
+    {
+        var ids = Input.PhotoIds.Except(remove).ToArray();
+        if (ids.Length + uploads.Count > PhotoProcessor.Limit)
+            return ([], ProblemPage("Use up to five photographs."));
+        var photos = await db.ListingPhotos.Where(p => ids.Contains(p.Id) && p.OwnerId == ownerId &&
+            ((p.ListingId == null && p.Expires > now) || p.ListingId == PublicationId)).ToListAsync(ct);
+        if (photos.Count != ids.Length)
+        {
+            Input.PhotoIds = photos.Select(x => x.Id).ToArray();
+            return ([], ProblemPage("A photograph is no longer available. Add it again and review your changes."));
+        }
+        photos = photos.OrderBy(x => Array.IndexOf(ids, x.Id)).ToList();
+        var additions = new List<ListingPhoto>();
+        foreach (var upload in uploads)
+        {
+            if (upload.Length is <= 0 or > PhotoProcessor.MaxBytes)
+                return ([], ProblemPage("Each photograph must be between 1 byte and 6 MB."));
+            using var stream = upload.OpenReadStream();
+            var bytes = PhotoProcessor.Clean(stream);
+            if (bytes == null) return ([], ProblemPage("Could not read the photograph. Try a different JPEG or PNG."));
+            additions.Add(new ListingPhoto { OwnerId = ownerId, Jpeg = bytes, Expires = now.AddHours(2) });
+        }
+        if (additions.Count != 0)
+        {
+            db.ListingPhotos.AddRange(additions);
+            await db.SaveChangesAsync(ct);
+            photos.AddRange(additions);
+        }
+        Input.PhotoIds = photos.Select(x => x.Id).ToArray();
+        return (photos, null);
     }
 
     private sealed record Hold(bool OnLoan, DateOnly? DueOn);
