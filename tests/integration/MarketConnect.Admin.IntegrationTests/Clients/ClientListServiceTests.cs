@@ -43,6 +43,34 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
         });
     }
 
+    [Theory]
+    [InlineData(null, "Unknown", "SPA with BFF")]
+    [InlineData("authorization_code", "Authorization Code", "SPA with BFF")]
+    [InlineData("client_credentials", "Client Credentials", "Machine to Machine")]
+    [InlineData("custom__API  exchange", "Custom API Exchange", "Custom API Exchange")]
+    [InlineData("mixed_CASE_value", "Mixed CASE Value", "Mixed CASE Value")]
+    public async Task Should_KeepListAndDetailLabels_When_GrantTypesVary(
+        string? grant, string listLabel, string detailLabel)
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        Client client = MakeClient(tag, "labels", grantType: grant ?? "unused");
+        if (grant is null)
+            client.AllowedGrantTypes.Clear();
+        await SeedAsync(client);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var list = sp.GetRequiredService<IClientListService>();
+            var overview = sp.GetRequiredService<IClientOverviewService>();
+            var result = await list.GetClientsAsync(new ListQuery(tag, Pagination.From(1, 10)));
+            var details = await overview.GetClientDetailsAsync(ClientId.Create(client.ClientId));
+
+            Assert.Equal(listLabel, Assert.Single(result.Items).ClientType);
+            Assert.NotNull(details);
+            Assert.Equal(detailLabel, details.ClientType);
+        });
+    }
+
     [Fact]
     public async Task GetClientsAsync_FilterMatchesClientName_ReturnsOnlyMatchingClient()
     {
