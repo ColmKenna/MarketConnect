@@ -381,14 +381,18 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.Equal(ModerationSeverity.Unassigned, listingCase.Severity);
         Assert.Equal(sharer.Id, listingCase.SubjectOwnerId);
         Assert.Equal(3, listingCase.Reports.Count);
+        Assert.Equal(3, await db.ModerationAudits.CountAsync(
+            x => x.CaseId == first.CaseId && x.Action == "Report submitted"));
 
         // Profile reporting + grouping
         var profileFirst = await flow.SubmitReportAsync(reporter1.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.HarassmentOrAbuse, "Rude messages");
         var profileSecond = await flow.SubmitReportAsync(reporter2.Id, ReportSubjectKind.Profile, sharer.Id, ReportReason.SpamOrScam, null);
         Assert.True(profileFirst.Accepted);
+        Assert.NotNull(profileFirst.CaseId);
         Assert.Equal(profileFirst.CaseId, profileSecond.CaseId);
         Assert.Equal(2, await db.ModerationReports.CountAsync(x => x.CaseId == profileFirst.CaseId));
-        Assert.Equal(5, await db.ModerationAudits.CountAsync(x => x.Action == "Report submitted"));
+        Assert.Equal(2, await db.ModerationAudits.CountAsync(
+            x => x.CaseId == profileFirst.CaseId && x.Action == "Report submitted"));
     }
 
     [Fact, Trait("AC", "AC-2")]

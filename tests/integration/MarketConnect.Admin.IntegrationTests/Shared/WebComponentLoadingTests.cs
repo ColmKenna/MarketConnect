@@ -18,17 +18,15 @@ public class WebComponentLoadingTests
 
     private static DirectoryInfo PagesDirectory()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var pages = new DirectoryInfo(Path.Combine(directory.FullName, "src", "MarketConnect.Admin", "Pages"));
+            if (pages.Exists)
+                return pages;
+        }
 
-        while (directory is not null &&
-               !Directory.Exists(Path.Combine(directory.FullName, "MarketConnect.Admin", "Pages")))
-            directory = directory.Parent;
-
-        Assert.NotNull(directory);
-        var pages = new DirectoryInfo(Path.Combine(
-            directory!.FullName, "MarketConnect.Admin", "Pages"));
-        Assert.True(pages.Exists, $"Pages directory not found from {AppContext.BaseDirectory}");
-        return pages;
+        throw new DirectoryNotFoundException(
+            $"Could not locate src/MarketConnect.Admin/Pages from {AppContext.BaseDirectory}.");
     }
 
     public static TheoryData<string> AdminPageFiles()
