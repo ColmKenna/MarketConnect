@@ -35,6 +35,64 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
     };
 
     [Fact]
+    public async Task Should_DistinguishMissingUserRoleAndMembership_When_RemovingRole()
+    {
+        var user = MakeUser(Guid.NewGuid().ToString("N"), "role");
+        var id = UserId.Create(user.Id);
+        string role = $"staff-{Guid.NewGuid():N}";
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var store = sp.GetRequiredService<IIdentityUserAdministrationStore>();
+            var missing = await store.RemoveRoleAsync(id, role, role, null);
+            Assert.Equal(RoleRemovalStatus.UserNotFound, missing.Status);
+            Assert.Equal(user.Id, missing.TargetName);
+
+            var users = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            Assert.True((await users.CreateAsync(user)).Succeeded);
+            var unknown = await store.RemoveRoleAsync(id, role, role, null);
+            Assert.Equal(RoleRemovalStatus.RoleNotFound, unknown.Status);
+            Assert.Equal(user.UserName, unknown.TargetName);
+
+            var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
+            Assert.True((await roles.CreateAsync(new IdentityRole(role))).Succeeded);
+            var absent = await store.RemoveRoleAsync(id, role, role, null);
+            Assert.Equal(RoleRemovalStatus.Succeeded, absent.Status);
+            Assert.False(absent.RoleWasRemoved);
+            Assert.Equal(user.UserName, absent.TargetName);
+        });
+    }
+
+    [Theory]
+    [InlineData(true, RoleRemovalStatus.SelfDemotionBlocked)]
+    [InlineData(false, RoleRemovalStatus.LastProtectedMemberBlocked)]
+    public async Task Should_KeepProtectedMembership_When_RemovalIsBlocked(bool self, RoleRemovalStatus expected)
+    {
+        var user = MakeUser(Guid.NewGuid().ToString("N"), "protected");
+        var id = UserId.Create(user.Id);
+        string role = $"protected-{Guid.NewGuid():N}";
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var users = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
+            Assert.True((await users.CreateAsync(user)).Succeeded);
+            Assert.True((await roles.CreateAsync(new IdentityRole(role))).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, role)).Succeeded);
+
+            var store = sp.GetRequiredService<IIdentityUserAdministrationStore>();
+            var outcome = await store.RemoveRoleAsync(id, role, role.ToUpperInvariant(), self ? id : null);
+            Assert.Equal(expected, outcome.Status);
+            Assert.False(outcome.RoleWasRemoved);
+            Assert.Equal(user.UserName, outcome.TargetName);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var users = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            Assert.True(await users.IsInRoleAsync(user, role));
+        });
+    }
+
+    [Fact]
     public async Task UnlockUserAsync_SetLockoutFailure_ReturnsIdentityErrorsWithoutResettingAccessFailures()
     {
         ApplicationUser user = MakeUser(Guid.NewGuid().ToString("N"), "lockout-failure");
