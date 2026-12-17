@@ -137,17 +137,24 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             else if (input.HandoverOn is { } start && returnBy < start)
                 errors.Add("The return-by date must be on or after the handover date.");
         }
-        else if (listedQuantity is { } listed && (input.Quantity is null or <= 0 || input.Quantity > listed))
-            errors.Add($"Enter a quantity more than 0 and no more than {listed:0.###} {unit}".TrimEnd() + ".");
-        else if (input.Quantity <= 0) errors.Add("Enter a quantity more than 0, or leave it blank.");
-        else if (input.Quantity is { } quantity && !ExchangeRules.ValidQuantity(quantity, unit))
-            errors.Add(quantity > ExchangeRules.MaxQuantity ? "Enter a quantity no greater than 999,999,999.999."
-                : ExchangeRules.WholeUnits(unit) ? "Use a whole number for individual items and bunches."
-                : "Use up to three decimal places for the quantity.");
+        else if (QuantityError(input.Quantity, listedQuantity, unit) is { } quantityError)
+            errors.Add(quantityError);
 
         if ((input.InReturn?.Trim().Length ?? 0) > ExchangeRules.InReturnMaxLength)
             errors.Add($"Keep what you offer in return to {ExchangeRules.InReturnMaxLength} characters or fewer.");
         return errors;
+    }
+
+    // Produce only. A listed quantity caps the request, and a blank quantity is allowed only without one.
+    private static string? QuantityError(decimal? quantity, decimal? listedQuantity, string? unit)
+    {
+        if (listedQuantity is { } listed && (quantity is null or <= 0 || quantity > listed))
+            return $"Enter a quantity more than 0 and no more than {listed:0.###} {unit}".TrimEnd() + ".";
+        if (quantity <= 0) return "Enter a quantity more than 0, or leave it blank.";
+        if (quantity is not { } requested || ExchangeRules.ValidQuantity(requested, unit)) return null;
+        return requested > ExchangeRules.MaxQuantity ? "Enter a quantity no greater than 999,999,999.999."
+            : ExchangeRules.WholeUnits(unit) ? "Use a whole number for individual items and bunches."
+            : "Use up to three decimal places for the quantity.";
     }
 
     public static IReadOnlyList<string> ValidateMessage(string? body)

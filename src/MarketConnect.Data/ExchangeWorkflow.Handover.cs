@@ -25,8 +25,7 @@ public sealed partial class ExchangeWorkflow
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
             var exchange = acting.Exchange;
-            if (exchange.State != ExchangeState.Agreed || exchange.AgreedProposalId == null ||
-                exchange.ListingId != listing.Id || listing.CollectedAt != null)
+            if (!IsAwaitingHandover(exchange, listing))
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (exchange.FirstConfirmedById == memberId) return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
             if (exchange.Version != version)
@@ -68,6 +67,14 @@ public sealed partial class ExchangeWorkflow
             return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
         });
 
+    private static bool IsAwaitingHandover(Exchange exchange, Listing listing) =>
+        exchange.State == ExchangeState.Agreed && exchange.AgreedProposalId != null &&
+        exchange.ListingId == listing.Id && listing.CollectedAt == null;
+
+    private static bool StillNeedsHandoverReminder(Exchange exchange, Guid firstConfirmerId, DateTimeOffset cutoff) =>
+        exchange.State == ExchangeState.Agreed && exchange.FirstConfirmedById == firstConfirmerId &&
+        exchange.FirstConfirmedAt is { } at && at <= cutoff && exchange.HandoverReminderAt == null;
+
     // Produce is collected. An item is handed over, and comes back later.
     private static string HandoverWord(OfferKind kind) => kind == OfferKind.Item ? "handover" : "collection";
 
@@ -88,8 +95,7 @@ public sealed partial class ExchangeWorkflow
                     await ActAsync(first, row.Id, ct) is not { Refusal: null } acting)
                     return false;
                 var exchange = acting.Exchange;
-                if (exchange.State != ExchangeState.Agreed || exchange.FirstConfirmedById != first ||
-                    exchange.FirstConfirmedAt is not { } at || at > cutoff || exchange.HandoverReminderAt != null)
+                if (!StillNeedsHandoverReminder(exchange, first, cutoff))
                     return false;
 
                 exchange.HandoverReminderAt = Now;
