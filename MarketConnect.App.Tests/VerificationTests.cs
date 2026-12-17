@@ -237,7 +237,7 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
             db.Add(new ActivityEntry { OwnerId = owner, Event = Notice.Moved, At = clock.GetUtcNow() });
         await db.SaveChangesAsync();
         var model = new Pages.ActivityModel(new SharingProfiles(db), flow, new RequestWorkflow(db, clock),
-            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
+            new ExchangeWorkflow(db, clock), new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
         {
             PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
             {

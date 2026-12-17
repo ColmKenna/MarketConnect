@@ -7,7 +7,8 @@ namespace MarketConnect.Data;
 
 public sealed record RequestInput(string? Purpose, DateOnly? From, DateOnly? Until, int WindowDays);
 
-public enum SubmitOutcome { Created, Invalid, Unavailable, Changed, Ineligible, Duplicate }
+// Overdue: the Seeker holds an overdue loan, and may not request until it is returned or extended.
+public enum SubmitOutcome { Created, Invalid, Unavailable, Changed, Ineligible, Duplicate, Overdue }
 
 public sealed record SubmitResult(SubmitOutcome Outcome, Guid? RequestId, IReadOnlyList<string> Errors)
 {
@@ -133,6 +134,8 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 var seeker = await db.Profiles.AsNoTracking().Where(p => p.Id == seekerId)
                     .Select(p => new { p.ProfileName, p.Suspended }).SingleOrDefaultAsync(ct);
                 if (seeker is null or { Suspended: true }) return SubmitResult.Of(SubmitOutcome.Ineligible);
+                if (await db.Exchanges.Where(ExchangeRules.IsOverdue(today)).AnyAsync(e => e.SeekerId == seekerId, ct))
+                    return SubmitResult.Of(SubmitOutcome.Overdue);
 
                 // Hold the listing row so a pause, edit or removal lands either before this check or after the request.
                 var listing = await db.Listings
@@ -141,7 +144,6 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                     .Select(x => new { x.OwnerId, x.Title, x.Version })
                     .SingleOrDefaultAsync(ct);
                 if (listing == null) return SubmitResult.Of(SubmitOutcome.Unavailable);
-                // M9 adds the overdue-loan block here (US-013 AC2).
                 if (listing.OwnerId == seekerId) return SubmitResult.Of(SubmitOutcome.Ineligible);
                 if (listing.Version != listingVersion) return SubmitResult.Of(SubmitOutcome.Changed);
 

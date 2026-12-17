@@ -4,11 +4,24 @@
 @model MarketConnect.App.Pages.ActivityModel
 @{ ViewData["Title"] = "Activity"; }
 <h1>Activity</h1>
-@if (Model.Expiring.Count > 0)
+@if (Model.Expiring.Count > 0 || Model.Overdue.Count > 0)
 {
-    @* Driven by request state, not Seen: it stays until the request is extended or resolved. *@
+    @* Driven by request and loan state, not Seen: each stays until the request is extended or resolved, or the loan
+       is returned or extended. *@
     <section aria-labelledby="attention-heading">
         <h2 id="attention-heading">Needs attention</h2>
+        @foreach (var loan in Model.Overdue)
+        {
+            <article>
+                <strong>Overdue</strong>
+                <p>@(loan.Borrowed ? "Borrowed" : "Lent out"):
+                    <a asp-page="/Exchanges/Details" asp-route-id="@loan.ExchangeId" asp-fragment="loan">@loan.ListingTitle</a>
+                    · was due back by @RequestDisplay.Date(loan.DueOn)</p>
+                <p>@(loan.Borrowed
+                    ? "You can't send new requests until it's returned or the loan is extended."
+                    : "Confirm its return when it's back, or extend the loan.")</p>
+            </article>
+        }
         @foreach (var request in Model.Expiring)
         {
             <article>

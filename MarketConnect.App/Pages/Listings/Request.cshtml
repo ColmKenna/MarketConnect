@@ -20,6 +20,10 @@ else if (Model.Listing == null)
 }
 @if (Model.Notice != null) { <p role="status">@Model.Notice</p> }
 @if (Model.Blocked != null) { <p role="alert">@Model.Blocked</p> }
+@if (Model.Overdue is { } overdue)
+{
+    <a asp-page="/Exchanges/Details" asp-route-id="@overdue.ExchangeId" asp-fragment="loan">View your overdue loan</a>
+}
 @if (Model.ExistingRequestId is { } existing)
 {
     <p role="status">You already have an open request for this listing.</p>

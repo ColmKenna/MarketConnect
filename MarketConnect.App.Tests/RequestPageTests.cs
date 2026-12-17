@@ -357,8 +357,8 @@ public sealed partial class RequestPageTests(RequestSite site)
         await using var failing = new MarketConnectDbContext(options);
         var clock = TimeProvider.System;
         var page = new RequestModel(new SharingProfiles(failing), new Discovery(failing, clock),
-            new RequestWorkflow(failing, clock), new ReviewWorkflow(failing, clock, NullLogger<ReviewWorkflow>.Instance), failing,
-            NullLogger<RequestModel>.Instance)
+            new RequestWorkflow(failing, clock), new ReviewWorkflow(failing, clock, NullLogger<ReviewWorkflow>.Instance),
+            new ExchangeWorkflow(failing, clock), failing, NullLogger<RequestModel>.Instance)
         {
             PageContext = MemberContext(s.Niamh.Subject),
             Purpose = "Clearing gutters on a bungalow",

@@ -241,6 +241,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             .OrderBy(e => e.OpenedAt).Select(e => e.Id).Take(SweepBatch).ToListAsync(ct);
         foreach (var id in ids) await Atomic(() => CloseLockedAsync(id, ct));
         await RemindOutstandingAsync(ct);
+        await SweepLoansAsync(ct);
     }
 
     // Rechecked under the lock, so the notifier and the clock close each exchange once. The alert gives no reason, and

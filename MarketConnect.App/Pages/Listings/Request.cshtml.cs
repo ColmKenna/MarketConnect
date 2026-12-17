@@ -8,7 +8,7 @@ namespace MarketConnect.App.Pages.Listings;
 
 // Inside the folder-wide authorization convention: Visitors are challenged and return here after sign-in.
 public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, RequestWorkflow requests,
-    ReviewWorkflow reviews, MarketConnectDbContext db, ILogger<RequestModel> logger) : PageModel
+    ReviewWorkflow reviews, ExchangeWorkflow exchanges, MarketConnectDbContext db, ILogger<RequestModel> logger) : PageModel
 {
     [BindProperty] public string? Purpose { get; set; }
     [BindProperty] public DateOnly? From { get; set; }
@@ -20,6 +20,8 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
     public Guid? ExistingRequestId { get; private set; }
     public string? Notice { get; private set; }
     public string? Blocked { get; private set; }
+    // A loan the Seeker borrowed that is overdue. New requests wait until it is returned or extended.
+    public OverdueLoan? Overdue { get; private set; }
     public bool SaveFailed { get; private set; }
     public DateOnly Today => discovery.Today;
     // After a failed save the form stays visible with the Seeker's input, even if the listing can't be reloaded.
@@ -66,6 +68,7 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
                 Response.StatusCode = StatusCodes.Status404NotFound;
                 return Page();
             case SubmitOutcome.Ineligible:
+            case SubmitOutcome.Overdue:
                 await LoadAsync(id, seeker, ct);
                 Blocked ??= "Your account can't request listings right now.";
                 return Page();
@@ -97,6 +100,12 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
             Reputation = await reviews.SummaryForAsync(offer.OwnerId, ct)
         };
         if (offer.OwnerId == seeker.Id) Blocked = "This is your listing, so you can't request it.";
+        else if ((await exchanges.OverdueForMemberAsync(seeker.Id, ct)).FirstOrDefault(l => l.Borrowed) is { } overdue)
+        {
+            Overdue = overdue;
+            Blocked = $"Resolve your overdue loan of “{overdue.ListingTitle}” before sending new requests. " +
+                      "You can send requests again once the Sharer confirms its return or extends the loan.";
+        }
         return true;
     }
 

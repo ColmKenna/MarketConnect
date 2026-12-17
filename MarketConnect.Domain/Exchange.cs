@@ -106,6 +106,9 @@ public static class ExchangeRules
     public static bool Overdue(ExchangeState state, DateOnly? dueOn, DateOnly today) =>
         state == ExchangeState.OnLoan && dueOn < today;
 
+    public static Expression<Func<Exchange, bool>> IsOverdue(DateOnly today) =>
+        e => e.State == ExchangeState.OnLoan && e.DueOn < today;
+
     public const int ReviewFeedbackMaxLength = 500;
     public const int ReviewMinScore = 1;
     public const int ReviewMaxScore = 5;
