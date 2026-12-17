@@ -106,6 +106,39 @@ public sealed class PrivateReviewTests(RequestSite site)
         Assert.Equal(valid, await db.SharingReviews.AnyAsync(r => r.ExchangeId == e.Id));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_RollBackPublication_When_SecondReviewEncountersAWriteConflict(bool duplicateKey)
+    {
+        var exchange = (await ReviewCase.CompleteAsync(site, time)).Exchange;
+        await using var db = site.Database.Open();
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
+        Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(exchange.SeekerId, exchange.Id, null, Input()));
+
+        db.SavingChanges += (sender, _) =>
+        {
+            if (!duplicateKey)
+                throw new DbUpdateConcurrencyException();
+
+            // Send two inserts for the same author through the real unique index.
+            var context = Assert.IsType<MarketConnectDbContext>(sender);
+            var pending = context.ChangeTracker.Entries<SharingReview>().Single(e => e.State == EntityState.Added);
+            var duplicate = (SharingReview)pending.CurrentValues.ToObject();
+            duplicate.Id = Guid.NewGuid();
+            context.SharingReviews.Add(duplicate);
+        };
+
+        var outcome = await reviews.SaveAsync(exchange.SharerId, exchange.Id, null, Input("Second"));
+
+        Assert.Equal(ReviewOutcome.Conflict, outcome);
+        await using var check = site.Database.Open();
+        var only = await check.SharingReviews.SingleAsync(r => r.ExchangeId == exchange.Id);
+        Assert.Equal(exchange.SeekerId, only.AuthorId);
+        Assert.Null(only.PublishedAt);
+        Assert.Null(await check.Exchanges.Where(e => e.Id == exchange.Id).Select(e => e.ReviewsReleasedAt).SingleAsync());
+    }
+
     [Fact, Trait("AC", "AC-10")]
     public async Task ConcurrentCreatesKeepOneReviewAndDatabaseRejectsDuplicateKey()
     {
@@ -121,6 +154,33 @@ public sealed class PrivateReviewTests(RequestSite site)
         Assert.Equal(results[0] == ReviewOutcome.Saved ? "First" : "Second", row.Feedback);
         check.Add(row);
         await Assert.ThrowsAsync<DbUpdateException>(() => check.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Should_DecideAccessVersionAndDeadlineBeforeValidation_When_SavingAReview()
+    {
+        var e = (await ReviewCase.CompleteAsync(site, time)).Exchange;
+        await using var db = site.Database.Open();
+        var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);
+        var invalid = new ReviewInput { Overall = 9, Feedback = "" };
+
+        Assert.Equal(ReviewOutcome.NotFound, await reviews.SaveAsync(Guid.NewGuid(), e.Id, null, Input()));
+        Assert.Equal(ReviewOutcome.NotFound, await reviews.SaveAsync(e.SeekerId, Guid.NewGuid(), null, Input()));
+        Assert.Equal(ReviewOutcome.Conflict, await reviews.SaveAsync(e.SeekerId, e.Id, Guid.NewGuid(), invalid));
+        Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(e.SeekerId, e.Id, null, Input()));
+        Assert.Equal(ReviewOutcome.Conflict, await reviews.SaveAsync(e.SeekerId, e.Id, Guid.NewGuid(), invalid));
+        var own = (await reviews.LoadAsync(e.SeekerId, e.Id))!.Own!;
+        Assert.Equal(ReviewOutcome.Invalid, await reviews.SaveAsync(e.SeekerId, e.Id, own.Version, invalid));
+
+        time.Advance(ExchangeRules.ReviewWindow);
+        Assert.Equal(ReviewOutcome.Closed, await reviews.SaveAsync(e.SharerId, e.Id, null, invalid));
+        await db.Profiles.Where(p => p.Id == e.SharerId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Suspended, true));
+        Assert.Equal(ReviewOutcome.NotFound, await reviews.SaveAsync(e.SharerId, e.Id, null, Input()));
+
+        await using var check = site.Database.Open();
+        var only = await check.SharingReviews.SingleAsync(r => r.ExchangeId == e.Id);
+        Assert.Equal(own.Version, only.Version);
+        Assert.Null(only.PublishedAt);
     }
 
     [Fact, Trait("AC", "AC-10"), Trait("AC", "AC-11")]
