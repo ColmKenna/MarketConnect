@@ -179,7 +179,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         {
             return await Atomic(async () =>
             {
-                if (await ActAsync(memberId, exchangeId, ct) is not { } acting)
+                if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting)
                     return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
                 if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
                 var exchange = acting.Exchange;
@@ -218,6 +218,48 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         db.Exchanges.AsNoTracking().Where(ExchangeRules.IsActive)
             .Where(e => e.State != ExchangeState.OnLoan && !(e.State == ExchangeState.Agreed && e.FirstConfirmedById != null &&
                 db.Listings.Any(l => l.Id == e.ListingId && l.Kind == OfferKind.Item)));
+
+    // Wind-down access: a suspended Member keeps their own item exchanges tracked to the return, so the item can find
+    // its way home. Matches ExchangeRules.TrackedToReturn. The suspension middleware, /Suspended and the actions all
+    // use this one predicate, decided from the database on each request.
+    public IQueryable<ExchangeSummary> WindDownFor(Guid memberId) =>
+        Summaries().Where(e => (e.SeekerId == memberId || e.SharerId == memberId) && (e.State == ExchangeState.OnLoan ||
+            (e.State == ExchangeState.Agreed && e.FirstConfirmedById != null && e.Kind == OfferKind.Item)));
+
+    public Task<bool> HasWindDownAccessAsync(Guid memberId, Guid exchangeId, CancellationToken ct = default) =>
+        WindDownFor(memberId).AnyAsync(e => e.Id == exchangeId, ct);
+
+    // Tells the other party of each of a newly suspended Member's tracked items that the exchange continues. The
+    // alert never gives a reason, never goes to a suspended party, and is sent once per suspension.
+    public async Task AlertWindDownAsync(Guid memberId, CancellationToken ct = default)
+    {
+        var ids = await WindDownFor(memberId).Select(e => e.Id).ToListAsync(ct);
+        foreach (var id in ids)
+            await Atomic(async () =>
+            {
+                if (await ActAsync(memberId, id, ct, windDown: true) is not { Refusal: null } acting) return false;
+                var exchange = acting.Exchange;
+                if (!ExchangeRules.TrackedToReturn(exchange.State, exchange.FirstConfirmedById, acting.Kind)) return false;
+                var parties = await db.Profiles.AsNoTracking().Where(p => p.Id == memberId || p.Id == acting.CounterpartyId)
+                    .Select(p => new { p.Id, p.Suspended, p.SuspendedAt }).ToListAsync(ct);
+                if (parties.SingleOrDefault(p => p.Id == memberId) is not { Suspended: true } member ||
+                    parties.SingleOrDefault(p => p.Id == acting.CounterpartyId) is not { Suspended: false }) return false;
+                var text = WindDownText(exchange.State, acting.IsSharer, acting.Title, acting.ActorName);
+                var since = member.SuspendedAt ?? DateTimeOffset.MinValue;
+                if (await db.Set<ActivityEntry>().AnyAsync(a => a.OwnerId == acting.CounterpartyId && a.TargetId == id &&
+                        a.Target == ActivityTarget.Exchange && a.Summary == text && a.At >= since, ct)) return false;
+                db.Add(Alert(acting.CounterpartyId, id, text, seen: false));
+                return true;
+            });
+    }
+
+    // Addressed to the active party. suspendedIsSharer says which side the suspended Member is on.
+    private static string WindDownText(ExchangeState state, bool suspendedIsSharer, string title, string suspendedName) =>
+        state != ExchangeState.OnLoan
+            ? $"The exchange for “{title}” continues. You can still confirm the handover, cancel it or message {suspendedName}."
+            : suspendedIsSharer
+                ? $"The loan of “{title}” continues. Arrange its return with {suspendedName} in the exchange conversation, then report it returned."
+                : $"The loan of “{title}” continues. You can still message {suspendedName}, extend the loan or confirm its return.";
 
     // Closes a suspended Member's active exchanges as soon as the suspension commits. Each exchange closes in its own
     // transaction, so a failure part-way leaves the rest for the clock.
@@ -303,7 +345,8 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     {
         return await Atomic(async () =>
         {
-            if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+            if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting)
+                return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
             if (ValidateMessage(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
@@ -434,15 +477,16 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         }
     }
 
-    // The locked exchange, from a party's side. Refusal says why an ended exchange, or one with a suspended party,
-    // takes no more actions.
+    // The locked exchange, from a party's side. Refusal says why an ended exchange, or one with a suspended party or a
+    // hidden listing, takes no more actions. With windDown, an item tracked to its return is exempt from the last two:
+    // only its handover, loan, cancellation and message actions pass it.
     private sealed record Acting(Exchange Exchange, Guid CounterpartyId, string ActorName, string Title,
         OfferKind Kind, ExchangeActionOutcome? Refusal)
     {
         public bool IsSharer => Exchange.SharerId != CounterpartyId;
     }
 
-    private async Task<Acting?> ActAsync(Guid memberId, Guid exchangeId, CancellationToken ct)
+    private async Task<Acting?> ActAsync(Guid memberId, Guid exchangeId, CancellationToken ct, bool windDown = false)
     {
         var exchange = await db.Exchanges.FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
             .SingleOrDefaultAsync(ct);
@@ -453,9 +497,11 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         var listing = await db.Listings.Where(l => l.Id == exchange.ListingId)
             .Select(l => new { l.Title, l.Kind, Removed = l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden })
             .SingleAsync(ct);
+        var continues = windDown && ExchangeRules.TrackedToReturn(exchange.State, exchange.FirstConfirmedById, listing.Kind);
         ExchangeActionOutcome? refusal =
             !ExchangeRules.ActiveStates.Contains(exchange.State) ? ExchangeActionOutcome.Ended
-            : listing.Removed || parties.Count != 2 || parties.Any(p => p.Suspended) ? ExchangeActionOutcome.NoLongerActive
+            : parties.Count != 2 ? ExchangeActionOutcome.NoLongerActive
+            : !continues && (listing.Removed || parties.Any(p => p.Suspended)) ? ExchangeActionOutcome.NoLongerActive
             : null;
         var counterparty = exchange.SeekerId == memberId ? exchange.SharerId : exchange.SeekerId;
         var actor = parties.SingleOrDefault(p => p.Id == memberId)?.ProfileName ?? ExchangeRules.FormerMember;

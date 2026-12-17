@@ -56,8 +56,13 @@ app.Use(async (context, next) =>
         MemberAuthentication.TryGetSession(context.User, out var session))
     {
         var db = context.RequestServices.GetRequiredService<MarketConnectDbContext>();
-        if (await db.Profiles.AnyAsync(p => p.Issuer == session.Issuer && p.Subject == session.Subject &&
-                p.Suspended, context.RequestAborted))
+        var suspendedId = await db.Profiles.Where(p => p.Issuer == session.Issuer && p.Subject == session.Subject && p.Suspended)
+            .Select(p => (Guid?)p.Id).SingleOrDefaultAsync(context.RequestAborted);
+        // Wind-down access: only the exchange page, and only for the Member's own items tracked to their return.
+        if (suspendedId is { } memberId && !(page?.ViewEnginePath == "/Exchanges/Details" &&
+                Guid.TryParse(context.GetRouteValue("id")?.ToString(), out var exchangeId) &&
+                await context.RequestServices.GetRequiredService<ExchangeWorkflow>()
+                    .HasWindDownAccessAsync(memberId, exchangeId, context.RequestAborted)))
         {
             context.Response.Redirect(context.Request.PathBase + "/Suspended");
             return;

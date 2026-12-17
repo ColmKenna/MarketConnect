@@ -20,7 +20,7 @@ public sealed partial class ExchangeWorkflow
             var listing = await db.Listings
                 .FromSql($"SELECT * FROM Listings WITH (UPDLOCK) WHERE Id = {listingId.Value}")
                 .SingleAsync(ct);
-            if (await ActAsync(memberId, exchangeId, ct) is not { } acting)
+            if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 

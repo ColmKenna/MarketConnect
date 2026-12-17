@@ -23,6 +23,8 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public ExchangeAction? FailedAction { get; private set; }
     public bool SaveFailed { get; private set; }
     public bool IsSharer => Exchange?.SharerId == MemberId;
+    // The viewer is suspended and here through wind-down access, so the page hides the rest of the site.
+    public bool ViewerSuspended { get; private set; }
     public bool CanAct => Exchange is { IsActive: true };
     public bool CanPropose => CanAct && Exchange!.FirstConfirmedById == null;
     public bool ShowProposalForm => CanPropose && (ProposeOpen || FailedAction == ExchangeAction.Propose);
@@ -60,6 +62,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
         if (await profiles.EnsureAsync(User, ct) is not { } member) return Forbid();
+        ViewerSuspended = member.Suspended;
         // Anyone other than the two parties sees the same 404 as an exchange that doesn't exist.
         if (!await LoadAsync(member.Id, id, ct, markRead: true)) return NotFound();
         Version = Exchange!.Version;
@@ -113,6 +116,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         {
             member = await profiles.EnsureAsync(User, ct);
             if (member == null) return Forbid();
+            ViewerSuspended = member.Suspended;
             result = await act(member.Id);
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))

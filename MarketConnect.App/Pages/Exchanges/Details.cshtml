@@ -4,8 +4,18 @@
 @using MarketConnect.App.Pages.Exchanges
 @using MarketConnect.Domain
 @model MarketConnect.App.Pages.Exchanges.DetailsModel
-@{ ViewData["Title"] = Model.Exchange is { } loaded ? $"Exchange for {loaded.ListingTitle}" : "Exchange"; }
-<a asp-page="/Exchanges/Index">All exchanges</a>
+@{
+    ViewData["Title"] = Model.Exchange is { } loaded ? $"Exchange for {loaded.ListingTitle}" : "Exchange";
+    ViewData["Restricted"] = Model.ViewerSuspended;
+}
+@if (Model.ViewerSuspended)
+{
+    <a asp-page="/Suspended">Back to your account</a>
+}
+else
+{
+    <a asp-page="/Exchanges/Index">All exchanges</a>
+}
 @if (Model.Exchange is not { } exchange)
 {
     <h1>Exchange</h1>

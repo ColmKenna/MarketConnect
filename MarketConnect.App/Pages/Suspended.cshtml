@@ -13,4 +13,17 @@
 <h2>Reason for suspension</h2>
 <p>@Model.Reason</p>
 <p>Your active listings are hidden. You can browse and share again once your account is reinstated.</p>
+@if (Model.Loans.Count > 0)
+{
+    <h2>Your loans</h2>
+    <p>You can still use these exchanges to message the other person and finish the handover or return.</p>
+    <ul>
+        @foreach (var loan in Model.Loans)
+        {
+            var lent = loan.SharerId == Model.MemberId;
+            <li><a asp-page="/Exchanges/Details" asp-route-id="@loan.Id">@(lent ? "Lent out" : "Borrowed"): @loan.ListingTitle</a>
+                · @(loan.DueOn is { } due ? $"due back by {MarketConnect.App.RequestDisplay.Date(due)}" : "handover not yet confirmed by both")</li>
+        }
+    </ul>
+}
 <a class="action" href="@Model.Support">Contact support</a>

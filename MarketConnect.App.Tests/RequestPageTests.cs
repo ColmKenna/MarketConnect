@@ -34,6 +34,8 @@ public sealed class RequestSiteCollection : ICollectionFixture<RequestSite>
 public sealed class RequestSite : IAsyncLifetime
 {
     public const string SubjectHeader = "X-Request-Test-Subject";
+    // Opt-in: adds a member session to the test identity, so the suspension middleware applies as it does in a browser.
+    public const string SessionHeader = "X-Test-Session";
     public ProfileDatabase Database { get; } = new();
     public string Issuer { get; } = $"https://{Guid.NewGuid():N}.example.test";
     private WebApplicationFactory<Program>? factory;
@@ -77,11 +79,12 @@ public sealed class RequestSite : IAsyncLifetime
         factory!.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<MarketConnectDbContext>(options => options.AddInterceptors(interceptor))));
 
-    public HttpClient Client(string? subject)
+    public HttpClient Client(string? subject, bool session = false)
     {
         var client = factory!.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         if (subject != null) client.DefaultRequestHeaders.Add(SubjectHeader, subject);
+        if (session) client.DefaultRequestHeaders.Add(SessionHeader, "true");
         return client;
     }
 
@@ -103,10 +106,11 @@ public sealed class RequestTestAuthentication(IOptionsMonitor<AuthenticationSche
     {
         var subject = Request.Headers[RequestSite.SubjectHeader].ToString();
         if (subject.Length == 0) return Task.FromResult(AuthenticateResult.NoResult());
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim("iss", identity.Issuer), new Claim("sub", subject),
-            new Claim("member", "true"), new Claim("email_verified", "true")
-        ], SchemeName));
+        List<Claim> claims = [new("iss", identity.Issuer), new("sub", subject),
+            new("member", "true"), new("email_verified", "true")];
+        if (Request.Headers.ContainsKey(RequestSite.SessionHeader))
+            claims.Add(new("member_session_version", Guid.NewGuid().ToString()));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
     }
 }

@@ -91,7 +91,7 @@ public sealed partial class ExchangeWorkflow
         {
             return await Atomic(async () =>
             {
-                if (await ActAsync(memberId, exchangeId, ct) is not { } acting || acting.IsSharer != sharerActs)
+                if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting || acting.IsSharer != sharerActs)
                     return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
                 if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
                 if (acting.Exchange.State != ExchangeState.OnLoan) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
