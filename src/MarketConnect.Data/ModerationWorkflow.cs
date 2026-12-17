@@ -20,7 +20,7 @@ public sealed partial class ModerationWorkflow(
 
     private DateTimeOffset RetainCaseUntil =>Now.AddYears(Math.Max(1, _options.CaseRetentionYears));
 
-    private Task<T> Atomic<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+    private Task<T> AtomicAsync<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
     {
         db.ChangeTracker.Clear();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
@@ -92,7 +92,7 @@ public sealed partial class ModerationWorkflow(
             ? Task.FromResult(false)
             : db.ModeratorGrants.FromSql($"SELECT * FROM ModeratorGrants WITH (HOLDLOCK) WHERE StaffId = {actor}").AnyAsync();
 
-    public Task<bool> PermissionAsync(string admin, string target, bool grant) => Atomic(async () =>
+    public Task<bool> PermissionAsync(string admin, string target, bool grant) => AtomicAsync(async () =>
     {
         if (string.IsNullOrWhiteSpace(admin) || string.IsNullOrWhiteSpace(target)) return false;
 
@@ -144,7 +144,7 @@ public sealed partial class ModerationWorkflow(
         {
             try
             {
-                return await Atomic(() =>
+                return await AtomicAsync(() =>
                     SubmitReportOnceAsync(reporterProfileId, subjectKind, subjectId, reason, trimmedDetail, ct));
             }
             catch (DbUpdateConcurrencyException)
@@ -279,7 +279,7 @@ public sealed partial class ModerationWorkflow(
     }
 
     public Task<List<ModerationQueueItem>?> GetQueueAsync(string actor, string issuer, CancellationToken ct = default) =>
-        Atomic<List<ModerationQueueItem>?>(async () =>
+        AtomicAsync<List<ModerationQueueItem>?>(async () =>
         {
             if (!await IsModeratorAsync(actor))
             {
@@ -312,7 +312,7 @@ public sealed partial class ModerationWorkflow(
     {
         try
         {
-            return await Atomic<ModerationCaseDetail?>(async () =>
+            return await AtomicAsync<ModerationCaseDetail?>(async () =>
             {
                 if (!await IsModeratorAsync(actor))
                 {
@@ -355,7 +355,7 @@ public sealed partial class ModerationWorkflow(
     // Renders the case for its claimant. For a conversation case this is also the gate on private content: the
     // messages and terms are included only after this Moderator opened them for this case, and each render is audited.
     public Task<ModerationCaseDetail?> GetCaseDetailAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default) =>
-        Atomic<ModerationCaseDetail?>(async () =>
+        AtomicAsync<ModerationCaseDetail?>(async () =>
         {
             if (!await IsModeratorAsync(actor))
             {
@@ -386,7 +386,7 @@ public sealed partial class ModerationWorkflow(
     {
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Renew", allowResubmission: true, ct);
                 if (item == null) return false;
@@ -406,7 +406,7 @@ public sealed partial class ModerationWorkflow(
     {
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Release", allowResubmission: true, ct);
                 if (item == null) return false;
@@ -434,7 +434,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "AssignSeverity", allowResubmission: true, ct);
                 if (item == null) return false;
@@ -465,7 +465,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Dismiss", allowResubmission: false, ct);
                 if (item == null) return false;
@@ -505,7 +505,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "UpholdListing", allowResubmission: false, ct);
                 if (item == null || item.SubjectKind != ReportSubjectKind.Listing) return false;
@@ -556,7 +556,7 @@ public sealed partial class ModerationWorkflow(
         Action<Listing, List<ListingPhoto>> applyEdits,
         IReadOnlyList<Guid> keepPhotoIds,
         CancellationToken ct = default) =>
-        Atomic(async () =>
+        AtomicAsync(async () =>
         {
             SharingProfile? owner = await db.Profiles.SingleOrDefaultAsync(x => x.Id == ownerProfileId, ct);
             if (owner == null || owner.Suspended) return false;
@@ -628,7 +628,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "ReviewResubmission", allowResubmission: true, ct);
                 if (item == null || item.State != ModerationCaseState.PendingResubmissionReview || item.SubjectKind != ReportSubjectKind.Listing)
@@ -684,7 +684,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "IssueWarning", allowResubmission: false, ct);
                 if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
@@ -713,7 +713,7 @@ public sealed partial class ModerationWorkflow(
 
         try
         {
-            return await Atomic(async () =>
+            return await AtomicAsync(async () =>
             {
                 ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Escalate", allowResubmission: false, ct);
                 if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
