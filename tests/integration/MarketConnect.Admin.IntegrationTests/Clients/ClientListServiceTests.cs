@@ -47,6 +47,9 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     [InlineData(null, "Unknown", "SPA with BFF")]
     [InlineData("authorization_code", "Authorization Code", "SPA with BFF")]
     [InlineData("client_credentials", "Client Credentials", "Machine to Machine")]
+    [InlineData("hybrid", "Hybrid", "Hybrid App")]
+    [InlineData("implicit", "Implicit", "Implicit App")]
+    [InlineData("urn:ietf:params:oauth:grant-type:device_code", "Device Flow", "Device App")]
     [InlineData("custom__API  exchange", "Custom API Exchange", "Custom API Exchange")]
     [InlineData("mixed_CASE_value", "Mixed CASE Value", "Mixed CASE Value")]
     public async Task Should_KeepListAndDetailLabels_When_GrantTypesVary(
