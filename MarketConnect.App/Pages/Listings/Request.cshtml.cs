@@ -8,7 +8,7 @@ namespace MarketConnect.App.Pages.Listings;
 
 // Inside the folder-wide authorization convention: Visitors are challenged and return here after sign-in.
 public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, RequestWorkflow requests,
-    MarketConnectDbContext db, ILogger<RequestModel> logger) : PageModel
+    ReviewWorkflow reviews, MarketConnectDbContext db, ILogger<RequestModel> logger) : PageModel
 {
     [BindProperty] public string? Purpose { get; set; }
     [BindProperty] public DateOnly? From { get; set; }
@@ -92,7 +92,10 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
             Response.StatusCode = StatusCodes.Status404NotFound;
             return false;
         }
-        Listing = new OfferView(offer, Today, Localities.Get(seeker.LocalityId), seeker);
+        Listing = new OfferView(offer, Today, Localities.Get(seeker.LocalityId), seeker)
+        {
+            Reputation = await reviews.SummaryForAsync(offer.OwnerId, ct)
+        };
         if (offer.OwnerId == seeker.Id) Blocked = "This is your listing, so you can't request it.";
         return true;
     }

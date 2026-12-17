@@ -7,7 +7,8 @@ namespace MarketConnect.App.Pages.Requests;
 
 public enum RequestAction { Decline, KeepOpen, Accept }
 
-public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow requests, ILogger<DetailsModel> logger)
+public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow requests, ReviewWorkflow reviews,
+    ILogger<DetailsModel> logger)
     : PageModel
 {
     // Null only when a failed save is followed by a failed reload.
@@ -116,7 +117,10 @@ public sealed class DetailsModel(SharingProfiles profiles, RequestWorkflow reque
         if (IsSharer)
             Seeker = new MemberSummaryView(request.SeekerId, request.SeekerName, request.SeekerTrust,
                 Localities.Get(request.SeekerResidence), Localities.Get(member.ResidentialLocalityId), SignedIn: true,
-                ExplainMissingDistance: true);
+                ExplainMissingDistance: true)
+            {
+                Reputation = await reviews.SummaryForAsync(request.SeekerId, ct)
+            };
         return true;
     }
 }

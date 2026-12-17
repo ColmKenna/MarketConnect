@@ -144,6 +144,56 @@ public sealed class ReputationTests(RequestSite site)
         }
     }
 
+    [Fact, Trait("AC", "AC-11")]
+    public async Task RequestPagesShowPublishedReputationOfTheOtherParty()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+        var c = await ReviewCase.CompleteAsync(site, time);
+        var james = c.Seeker;
+        var sarah = c.Sharer;
+        await using (var db = site.Database.Open())
+        {
+            var reviews = new ReviewWorkflow(db, time);
+            Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(sarah.Id, c.Exchange.Id, null,
+                new ReviewInput { Overall = 4, Feedback = "Collected on time" }));
+            Assert.Equal(ReviewOutcome.Saved, await reviews.SaveAsync(james.Id, c.Exchange.Id, null,
+                new ReviewInput { Overall = 5, Feedback = "Lovely apples" }));
+        }
+        var listing = await SeedActiveListingAsync(sarah.Id, "Sarah Courgettes");
+
+        // The Seeker's request form shows the Sharer's published rating.
+        using var jamesClient = site.Client(james.Subject);
+        var form = await jamesClient.GetStringAsync($"/Listings/Request/{listing.Id}");
+        Assert.Contains("5 out of 5 from 1 review", form);
+        Assert.DoesNotContain("No ratings yet", form);
+
+        // The Sharer's request details show the Seeker's published rating.
+        var requestId = Guid.NewGuid();
+        await using (var db = site.Database.Open())
+        {
+            var today = ListingVisibility.Today(TimeProvider.System);
+            db.ListingRequests.Add(new ListingRequest
+            {
+                Id = requestId,
+                ListingId = listing.Id,
+                SeekerId = james.Id,
+                SharerId = sarah.Id,
+                From = today,
+                Until = today.AddDays(1),
+                Purpose = "Kitchen use",
+                State = RequestState.Open,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7)
+            });
+            await db.SaveChangesAsync();
+        }
+        using var sarahClient = site.Client(sarah.Subject);
+        var details = await sarahClient.GetStringAsync($"/Requests/Details/{requestId}");
+        var requestedBy = details[details.IndexOf("<h2>Requested by</h2>", StringComparison.Ordinal)..];
+        Assert.Contains("4 out of 5 from 1 review", requestedBy);
+        Assert.DoesNotContain("No ratings yet", requestedBy);
+    }
+
     [Fact, Trait("AC", "AC-15")]
     public async Task EditingPublishedReviewAfterDeadlineReplacesScoreAndShowsEditedDateWithoutChangingCount()
     {
