@@ -9,7 +9,7 @@ public sealed partial class ExchangeWorkflow
     // The second confirmation completes produce, and starts the loan of an item.
     public Task<ExchangeActionResult> ConfirmHandoverAsync(Guid memberId, Guid exchangeId, Guid version,
         CancellationToken ct = default) =>
-        Atomic(async () =>
+        AtomicAsync(async () =>
         {
             // Match request acceptance's listing-before-exchange order. The initial lookup only locates
             // the listing. ActAsync rechecks membership and state under the exchange lock.
@@ -89,7 +89,7 @@ public sealed partial class ExchangeWorkflow
         foreach (var row in due)
         {
             // A cancellation, forced closure or another sweep may have won since the batch was read.
-            await Atomic(async () =>
+            await AtomicAsync(async () =>
             {
                 if (row.FirstConfirmedById is not { } first ||
                     await ActAsync(first, row.Id, ct) is not { Refusal: null } acting)
