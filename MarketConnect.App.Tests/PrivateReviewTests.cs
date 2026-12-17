@@ -34,11 +34,10 @@ public sealed class PrivateReviewTests(RequestSite site)
     [InlineData("cancelled")]
     [InlineData("abandoned")]
     [InlineData("closed")]
-    [InlineData("item")]
+    // US-0064 made returned items reviewable. LoanReviewTests covers open and cancelled loans.
     public async Task DeniesEveryExchangeExceptCompletedProduce(string state)
     {
-        var c = await HandoverCase.CreateAsync(site, time, state == "item" ? OfferKind.Item : OfferKind.Produce,
-            state is not ("negotiating" or "abandoned"));
+        var c = await HandoverCase.CreateAsync(site, time, OfferKind.Produce, state is not ("negotiating" or "abandoned"));
         var e = c.Exchange;
         await using var db = site.Database.Open();
         var exchange = new ExchangeWorkflow(db, time);
@@ -54,11 +53,6 @@ public sealed class PrivateReviewTests(RequestSite site)
             case "closed":
                 await db.Profiles.Where(p => p.Id == e.SeekerId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Suspended, true));
                 await exchange.SweepAsync();
-                break;
-            case "item":
-                // A future completed loan must not enter the produce review flow.
-                await db.Exchanges.Where(x => x.Id == e.Id).ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.State, ExchangeState.Completed).SetProperty(x => x.EndedAt, time.GetUtcNow()));
                 break;
         }
         var reviews = new ReviewWorkflow(db, time, NullLogger<ReviewWorkflow>.Instance);

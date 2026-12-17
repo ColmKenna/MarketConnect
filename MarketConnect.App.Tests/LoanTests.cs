@@ -27,6 +27,16 @@ internal sealed record LoanCase(SharingProfile Sharer, SharingProfile Seeker, Ex
         return c with { Exchange = await db.Exchanges.AsNoTracking().SingleAsync(e => e.Id == c.Exchange.Id) };
     }
 
+    // A loan the Sharer has confirmed returned, so the exchange is Completed.
+    public static async Task<LoanCase> ReturnAsync(RequestSite site, TimeProvider time)
+    {
+        var c = await StartAsync(site, time);
+        await using var db = site.Database.Open();
+        Assert.Equal(ExchangeActionOutcome.Done,
+            (await new ExchangeWorkflow(db, time).ConfirmReturnAsync(c.Sharer.Id, c.Exchange.Id, c.Exchange.Version)).Outcome);
+        return c with { Exchange = await db.Exchanges.AsNoTracking().SingleAsync(e => e.Id == c.Exchange.Id) };
+    }
+
     public static IQueryable<ActivityEntry> Alerts(MarketConnectDbContext db, Guid exchangeId, string text) =>
         db.Set<ActivityEntry>().Where(a => a.TargetId == exchangeId && a.Target == ActivityTarget.Exchange &&
             a.Summary != null && a.Summary.Contains(text));

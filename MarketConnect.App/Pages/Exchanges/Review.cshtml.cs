@@ -48,7 +48,7 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
             {
                 if (await reviews.LoadAsync(member.Id, id, ct) is not { } loaded) return NotFound();
                 Review = loaded;
-                ApplyValidationErrors(loaded.IsSeeker);
+                ApplyValidationErrors(loaded);
                 return Page();
             }
 
@@ -83,7 +83,7 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
         switch (outcome)
         {
             case ReviewOutcome.Invalid:
-                ApplyValidationErrors(view.IsSeeker);
+                ApplyValidationErrors(view);
                 break;
             case ReviewOutcome.Conflict:
                 Conflict = true;
@@ -111,13 +111,14 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
             Respect = own.Respect,
             Accuracy = own.Accuracy,
             Quality = own.Quality,
+            ItemCondition = own.ItemCondition,
             Feedback = own.Feedback
         };
     }
 
-    private void ApplyValidationErrors(bool isSeeker)
+    private void ApplyValidationErrors(ReviewView view)
     {
-        foreach (var error in ReviewWorkflow.Validate(Input, isSeeker))
+        foreach (var error in ReviewWorkflow.Validate(Input, view.IsSeeker, view.Kind))
         {
             var key = $"{nameof(Input)}.{error.Field}";
             // Replace low-level binding errors (e.g. non-numeric score) with the domain message while preserving attempted value.

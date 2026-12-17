@@ -11,14 +11,7 @@ public sealed class ListingDeletionTests(RequestSite site)
 {
     private readonly FakeTimeProvider time = new(DateTimeOffset.UtcNow);
 
-    private async Task<LoanCase> ReturnedAsync()
-    {
-        var c = await LoanCase.StartAsync(site, time);
-        await using var db = site.Database.Open();
-        Assert.Equal(ExchangeActionOutcome.Done,
-            (await new ExchangeWorkflow(db, time).ConfirmReturnAsync(c.Sharer.Id, c.Exchange.Id, c.Exchange.Version)).Outcome);
-        return c;
-    }
+    private Task<LoanCase> ReturnedAsync() => LoanCase.ReturnAsync(site, time);
 
     private async Task<LoanCase> NegotiatingAsync()
     {

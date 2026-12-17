@@ -117,6 +117,8 @@ public static class ExchangeRules
 
     public static bool ReviewsPermitted(ExchangeState state) => state == ExchangeState.Completed;
 
-    public static bool ReviewEligible(ExchangeState state, OfferKind kind, DateTimeOffset? endedAt) =>
-        ReviewsPermitted(state) && kind == OfferKind.Produce && endedAt != null;
+    // Collected produce and returned items. Only those two paths complete an exchange, so a loan still open or an
+    // exchange cancelled before handover never qualifies.
+    public static bool ReviewEligible(ExchangeState state, DateTimeOffset? endedAt) =>
+        ReviewsPermitted(state) && endedAt != null;
 }

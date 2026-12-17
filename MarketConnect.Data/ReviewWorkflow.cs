@@ -14,6 +14,7 @@ public sealed class ReviewInput
     public int? Respect { get; set; }
     public int? Accuracy { get; set; }
     public int? Quality { get; set; }
+    public int? ItemCondition { get; set; }
     public string? Feedback { get; set; }
 }
 
@@ -74,6 +75,7 @@ public sealed record ReviewView
     public string? RecipientName { get; init; }
     public ReviewRole AuthorRole { get; init; }
     public bool IsSeeker => AuthorRole == ReviewRole.Seeker;
+    public OfferKind Kind { get; init; }
     public DateTimeOffset CompletedAt { get; init; }
     public DateTimeOffset Deadline { get; init; }
     public bool WindowClosed { get; init; }
@@ -97,12 +99,12 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
             where e.Id == exchangeId &&
                   (e.SeekerId == memberId || e.SharerId == memberId) &&
                   e.State == ExchangeState.Completed &&
-                  l.Kind == OfferKind.Produce &&
                   e.EndedAt != null
             select new
             {
                 e.Id,
                 ListingTitle = l.Title,
+                l.Kind,
                 IsSeeker = e.SeekerId == memberId,
                 AuthorId = memberId,
                 AuthorName = e.SeekerId == memberId
@@ -130,6 +132,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
             RecipientId = row.RecipientId,
             RecipientName = row.RecipientName,
             AuthorRole = row.IsSeeker ? ReviewRole.Seeker : ReviewRole.Sharer,
+            Kind = row.Kind,
             CompletedAt = row.CompletedAt,
             Deadline = deadline,
             WindowClosed = Now >= deadline,
@@ -137,7 +140,8 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         };
     }
 
-    public static IReadOnlyList<ReviewFieldError> Validate(ReviewInput input, bool isSeeker)
+    // Only the Seeker rates the listing: accuracy, and then quality for produce or condition for a lent item.
+    public static IReadOnlyList<ReviewFieldError> Validate(ReviewInput input, bool isSeeker, OfferKind kind)
     {
         List<ReviewFieldError> errors = [];
         if (input.Overall is not (>= ExchangeRules.ReviewMinScore and <= ExchangeRules.ReviewMaxScore))
@@ -153,11 +157,24 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                 errors.Add(new(nameof(ReviewInput.Accuracy), "Only the Seeker can rate accuracy of listing description."));
             if (input.Quality != null)
                 errors.Add(new(nameof(ReviewInput.Quality), "Only the Seeker can rate quality and condition of produce."));
+            if (input.ItemCondition != null)
+                errors.Add(new(nameof(ReviewInput.ItemCondition), "Only the Seeker can rate condition of the item."));
         }
         else
         {
             ValidateOptional(errors, nameof(ReviewInput.Accuracy), "Accuracy of listing description", input.Accuracy);
-            ValidateOptional(errors, nameof(ReviewInput.Quality), "Quality and condition of produce", input.Quality);
+            if (kind == OfferKind.Produce)
+            {
+                ValidateOptional(errors, nameof(ReviewInput.Quality), "Quality and condition of produce", input.Quality);
+                if (input.ItemCondition != null)
+                    errors.Add(new(nameof(ReviewInput.ItemCondition), "Condition of the item applies only to lent items."));
+            }
+            else
+            {
+                ValidateOptional(errors, nameof(ReviewInput.ItemCondition), "Condition of the item", input.ItemCondition);
+                if (input.Quality != null)
+                    errors.Add(new(nameof(ReviewInput.Quality), "Quality and condition applies only to produce."));
+            }
         }
 
         var text = input.Feedback?.Trim() ?? "";
@@ -190,7 +207,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                     .Where(l => l.Id == exchange.ListingId)
                     .Select(l => l.Kind)
                     .SingleAsync(ct);
-                if (!ExchangeRules.ReviewEligible(exchange.State, kind, exchange.EndedAt))
+                if (!ExchangeRules.ReviewEligible(exchange.State, exchange.EndedAt))
                     return ReviewOutcome.NotFound;
 
                 var activeAuthor = await db.Profiles.AsNoTracking()
@@ -213,7 +230,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                 }
 
                 var isSeeker = exchange.SeekerId == memberId;
-                if (Validate(input, isSeeker).Count > 0) return ReviewOutcome.Invalid;
+                if (Validate(input, isSeeker, kind).Count > 0) return ReviewOutcome.Invalid;
 
                 var feedback = input.Feedback!.Trim();
                 if (existing == null)
@@ -240,6 +257,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                         Respect = input.Respect,
                         Accuracy = isSeeker ? input.Accuracy : null,
                         Quality = isSeeker ? input.Quality : null,
+                        ItemCondition = isSeeker ? input.ItemCondition : null,
                         Feedback = feedback,
                         SubmittedAt = now,
                         UpdatedAt = now,
@@ -255,6 +273,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                     existing.Respect = input.Respect;
                     existing.Accuracy = isSeeker ? input.Accuracy : null;
                     existing.Quality = isSeeker ? input.Quality : null;
+                    existing.ItemCondition = isSeeker ? input.ItemCondition : null;
                     existing.Feedback = feedback;
                     existing.UpdatedAt = now;
                     if (existing.PublishedAt != null) existing.EditedAt = now;
@@ -303,7 +322,9 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
                 AccCount = g.Count(r => r.Accuracy != null),
                 AccAvg = g.Average(r => (double?)r.Accuracy),
                 QualCount = g.Count(r => r.Quality != null),
-                QualAvg = g.Average(r => (double?)r.Quality)
+                QualAvg = g.Average(r => (double?)r.Quality),
+                ConditionCount = g.Count(r => r.ItemCondition != null),
+                ConditionAvg = g.Average(r => (double?)r.ItemCondition)
             })
             .ToListAsync(ct);
 
@@ -316,6 +337,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
             if (row.RespectCount > 0 && row.RespectAvg is { } ra) aspects.Add(new("Friendliness and respect", ra, row.RespectCount));
             if (row.AccCount > 0 && row.AccAvg is { } aa) aspects.Add(new("Accuracy of listing description", aa, row.AccCount));
             if (row.QualCount > 0 && row.QualAvg is { } qa) aspects.Add(new("Quality and condition of produce", qa, row.QualCount));
+            if (row.ConditionCount > 0 && row.ConditionAvg is { } ia) aspects.Add(new("Condition of items lent", ia, row.ConditionCount));
             result[row.RecipientId] = new ReputationSummary(row.ReviewCount, row.OverallAvg, aspects);
         }
         return result;
@@ -381,9 +403,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
 
         var due = await (
             from e in db.Exchanges.AsNoTracking()
-            join l in db.Listings on e.ListingId equals l.Id
             where e.State == ExchangeState.Completed &&
-                  l.Kind == OfferKind.Produce &&
                   e.ReviewReminderAt == null &&
                   e.ReviewsReleasedAt == null &&
                   e.EndedAt != null &&
@@ -424,11 +444,10 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         var deadline = completedAt + ExchangeRules.ReviewWindow;
         if (now < remindAt || now >= deadline) return false;
 
-        var listing = await db.Listings.AsNoTracking()
+        var title = await db.Listings.AsNoTracking()
             .Where(l => l.Id == exchange.ListingId)
-            .Select(l => new { l.Kind, l.Title })
+            .Select(l => l.Title)
             .SingleAsync(ct);
-        if (listing.Kind != OfferKind.Produce) return false;
 
         var submitted = await db.SharingReviews.AsNoTracking()
             .Where(r => r.ExchangeId == exchangeId)
@@ -439,7 +458,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
             .Select(p => p.Id)
             .ToListAsync(ct);
 
-        var summary = ReminderText(listing.Title, deadline - now);
+        var summary = ReminderText(title, deadline - now);
         if (summary.Length > 300) summary = summary[..300];
         foreach (var partyId in activeParties.Where(id => !submitted.Contains(id)))
         {
@@ -473,9 +492,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
 
         var due = await (
             from e in db.Exchanges.AsNoTracking()
-            join l in db.Listings on e.ListingId equals l.Id
             where e.State == ExchangeState.Completed &&
-                  l.Kind == OfferKind.Produce &&
                   e.ReviewsReleasedAt == null &&
                   e.EndedAt != null &&
                   e.EndedAt <= deadlineCutoff
@@ -511,12 +528,6 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
 
         var now = Now;
         if (now < completedAt + ExchangeRules.ReviewWindow) return false;
-
-        var kind = await db.Listings.AsNoTracking()
-            .Where(l => l.Id == exchange.ListingId)
-            .Select(l => l.Kind)
-            .SingleAsync(ct);
-        if (kind != OfferKind.Produce) return false;
 
         var reviews = await db.SharingReviews
             .Where(r => r.ExchangeId == exchangeId)
