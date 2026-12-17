@@ -534,6 +534,43 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task Should_MatchTheFreshnessScopeOrdinallyWithinASpacedList_When_AuthorizingTheCaller()
+    {
+        ApplicationUser ada = await CreateConfirmedMemberAsync(NewEmail("freshness-scope"), "ScopeAda");
+        string issuer = await GetIssuerAsync();
+        string version = ada.SessionVersion?.ToString("N") ?? Guid.NewGuid().ToString("N");
+        var checkPayload = new { issuer, subject = ada.Id, sessionVersion = version };
+        const string scope = MemberClient.SessionFreshnessScope;
+        string?[] scopeClaims = [$"  openid {scope}  other ", scope.ToUpperInvariant(), $"{scope}x", null];
+        using HttpClient client = CreateCookieClient();
+
+        var statuses = new List<HttpStatusCode>();
+        foreach (string? scopeClaim in scopeClaims)
+        {
+            string token;
+            await using (AsyncServiceScope serviceScope = _app.Services.CreateAsyncScope())
+            {
+                var tools = ActivatorUtilities.CreateInstance<IdentityServerTools>(serviceScope.ServiceProvider);
+                var claims = new List<Claim>
+                {
+                    new("client_id", MemberClient.Id),
+                    new("aud", MemberClient.InternalIdentityAudience)
+                };
+                if (scopeClaim is not null)
+                    claims.Add(new Claim("scope", scopeClaim));
+                token = await tools.IssueJwtAsync(300, issuer, claims, CancellationToken.None);
+            }
+
+            using HttpResponseMessage response = await PostWithBearerAsync(client, token, checkPayload);
+            statuses.Add(response.StatusCode);
+        }
+
+        Assert.Equal(
+            new[] { HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden },
+            statuses);
+    }
+
     private static Task<string> RequestClientCredentialsTokenAsync(HttpClient client) =>
         RequestClientCredentialsTokenAsync(client, MemberClient.Id, MemberClientSecret);
 
