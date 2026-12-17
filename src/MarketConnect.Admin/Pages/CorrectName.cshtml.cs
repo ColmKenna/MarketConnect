@@ -21,7 +21,7 @@ public sealed class CorrectNameModel(SignInManager<ApplicationUser> signIn, Memb
     public bool Support { get; private set; }
     public string? Registered { get; private set; }
 
-    private async Task<(ApplicationUser User, SharingProfile Profile)?> Resolve()
+    private async Task<(ApplicationUser User, SharingProfile Profile)?> ResolveAsync()
     {
         if (await signIn.UserManager.GetUserAsync(User) is not
             { RegistrationConsentUtc: not null, EmailConfirmed: true, SessionVersion: { } version } user ||
@@ -34,11 +34,11 @@ public sealed class CorrectNameModel(SignInManager<ApplicationUser> signIn, Memb
         return (user, p);
     }
 
-    public async Task<IActionResult> OnGetAsync() => await Resolve() == null ? StatusCode(403) : Page();
+    public async Task<IActionResult> OnGetAsync() => await ResolveAsync() == null ? StatusCode(403) : Page();
 
     public async Task<IActionResult> OnPostAsync(string? fullName, string? password, CancellationToken ct)
     {
-        if (await Resolve() is not { } account) return StatusCode(403);
+        if (await ResolveAsync() is not { } account) return StatusCode(403);
         if (Support) return Page();
         var user = account.User;
         fullName = fullName?.Trim();
