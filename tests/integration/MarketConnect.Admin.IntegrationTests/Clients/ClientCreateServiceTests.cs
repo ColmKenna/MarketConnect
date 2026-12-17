@@ -91,6 +91,49 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
         });
     }
 
+    [Theory]
+    [InlineData("web", false, "authorization_code", "openid,profile")]
+    [InlineData("", false, "authorization_code", "openid,profile")]
+    [InlineData("m2m", true, "client_credentials", "")]
+    public async Task Should_ApplyPresetDefaults_When_GrantsAndScopesAreOmitted(
+        string preset, bool requireSecret, string grantType, string scopes)
+    {
+        await SeedIdentityScopesAsync();
+        string clientId = $"defaults-{Guid.NewGuid():N}";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientCreateService service = sp.GetRequiredService<IClientCreateService>();
+            ClientCreateResult result = await service.CreateClientAsync(new ClientCreateInputModel
+            {
+                ClientId = clientId,
+                ClientName = "Defaults",
+                SelectedPreset = preset,
+                RequirePkce = !requireSecret,
+                RequireClientSecret = requireSecret,
+                RedirectUris = requireSecret ? [] : ["https://defaults.example.test/callback"]
+            });
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(requireSecret, result.PlaintextSecret is not null);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+            var client = await db.Clients.AsNoTracking()
+                .Include(c => c.AllowedGrantTypes)
+                .Include(c => c.AllowedScopes)
+                .Include(c => c.Properties)
+                .SingleAsync(c => c.ClientId == clientId);
+            Assert.Equal(grantType, Assert.Single(client.AllowedGrantTypes).GrantType);
+            Assert.Equal(scopes, string.Join(',', client.AllowedScopes.Select(s => s.Scope).Order()));
+            Assert.Equal(3600, client.AccessTokenLifetime);
+            Assert.Equal(300, client.IdentityTokenLifetime);
+            Assert.True(client.Enabled);
+            Assert.Equal(preset == "" ? null : preset, client.Properties.SingleOrDefault(p => p.Key == ClientCreateService.PresetPropertyKey)?.Value);
+        });
+    }
+
     [Fact]
     public async Task Should_FailCreation_When_ClientIdAlreadyExists()
     {

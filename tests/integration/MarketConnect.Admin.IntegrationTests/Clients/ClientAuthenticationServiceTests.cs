@@ -112,6 +112,98 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
+    public async Task Should_ReportEveryFieldInOrderWithoutMutation_When_AuthenticationInputIsInvalid()
+    {
+        string clientId = "auth-order-" + Guid.NewGuid().ToString("N");
+        await SeedClientAsync(new Client
+        {
+            ClientId = clientId,
+            RequireClientSecret = false,
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://kept.example.test/callback"],
+            AllowedCorsOrigins = ["https://kept.example.test"]
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientAuthenticationService service = sp.GetRequiredService<IClientAuthenticationService>();
+            AdminMutationResult result = await service.UpdateClientAuthenticationAsync(ClientId.Create(clientId),
+                new ClientAuthenticationInputModel
+                {
+                    GrantTypes = [new string('g', ValidationConstants.MaxGrantTypeLength + 1)],
+                    RedirectUris = ["https://ok.example.test/callback", "not-a-url"],
+                    PostLogoutRedirectUris = ["/relative"],
+                    CorsOrigins = ["https://ok.example.test", "https://bad.example.test/path", "ftp://ignored"],
+                    FrontChannelLogoutUri = "javascript:alert(1)",
+                    BackChannelLogoutUri = "relative/logout"
+                });
+
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal(
+                [
+                    $"Input.GrantTypes=Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters.",
+                    "Input.RedirectUris=Each Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.",
+                    "Input.PostLogoutRedirectUris=Each Post-Logout Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.",
+                    "Input.CorsOrigins=Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port.",
+                    "Input.FrontChannelLogoutUri=Front-channel logout URI must be an absolute HTTP or HTTPS URL within the configured length limit.",
+                    "Input.BackChannelLogoutUri=Back-channel logout URI must be an absolute HTTP or HTTPS URL within the configured length limit."
+                ],
+                result.Errors.SelectMany(error => error.Value.Select(message => $"{error.Key}={message}")));
+        });
+
+        await AssertAuthenticationUnchangedAsync(clientId);
+    }
+
+    [Fact]
+    public async Task Should_KeyConfigurationRejectionToGrantTypes_When_NormalizedClientIsInvalid()
+    {
+        string clientId = "auth-config-" + Guid.NewGuid().ToString("N");
+        await SeedClientAsync(new Client
+        {
+            ClientId = clientId,
+            RequireClientSecret = false,
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://kept.example.test/callback"],
+            AllowedCorsOrigins = ["https://kept.example.test"]
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientAuthenticationService service = sp.GetRequiredService<IClientAuthenticationService>();
+            // Field validation passes. The IdentityServer validator then rejects a code flow with no redirect URI.
+            AdminMutationResult result = await service.UpdateClientAuthenticationAsync(ClientId.Create(clientId),
+                new ClientAuthenticationInputModel
+                {
+                    GrantTypes = ["authorization_code"],
+                    RedirectUris = ["   "],
+                    CorsOrigins = ["https://new.example.test"]
+                });
+
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal(["Input.GrantTypes"], result.Errors.Keys);
+            Assert.False(string.IsNullOrWhiteSpace(Assert.Single(result.Errors["Input.GrantTypes"])));
+        });
+
+        await AssertAuthenticationUnchangedAsync(clientId);
+    }
+
+    private async Task AssertAuthenticationUnchangedAsync(string clientId)
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientAuthenticationService service = sp.GetRequiredService<IClientAuthenticationService>();
+            ClientAuthenticationModel? saved = await service.GetClientAuthenticationAsync(ClientId.Create(clientId));
+            Assert.NotNull(saved);
+            Assert.Equal(["authorization_code"], saved.GrantTypes);
+            Assert.Equal(["https://kept.example.test/callback"], saved.RedirectUris);
+            Assert.Empty(saved.PostLogoutRedirectUris);
+            Assert.Equal(["https://kept.example.test"], saved.AllowedCorsOrigins);
+            Assert.Null(saved.FrontChannelLogoutUri);
+            Assert.Null(saved.BackChannelLogoutUri);
+        });
+    }
+
+    [Fact]
     public async Task UpdateClientAuthenticationAsync_ChangesGrantTypes()
     {
         string clientId = "auth-update-grants-" + Guid.NewGuid().ToString("N");

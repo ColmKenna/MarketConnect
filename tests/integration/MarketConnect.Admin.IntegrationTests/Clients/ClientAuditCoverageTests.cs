@@ -5,6 +5,7 @@ using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Clients;
+using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -77,6 +78,102 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
             await Task.CompletedTask;
         });
         return found!;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_AuditTheTargetAsACreation_When_CloningAClient(bool targetExists)
+    {
+        string source = $"source-{Guid.NewGuid():N}";
+        string target = $"clone-{Guid.NewGuid():N}";
+        await SeedIdentityScopesAsync();
+        await SeedAsync(MakeClient(source, "Source"));
+        if (targetExists)
+            await SeedAsync(MakeClient(target, "Existing"));
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            var result = await service.CloneClientAsync(source, new ClientCreateInputModel
+            {
+                ClientId = target,
+                ClientName = "Clone"
+            });
+            Assert.Equal(!targetExists, result.Success);
+        });
+
+        var entry = await GetSingleAuditEntryAsync(AuditAction.Create, target);
+        Assert.Equal(targetExists ? AuditOutcome.Denied : AuditOutcome.Succeeded, entry.Outcome);
+        Assert.Equal(targetExists ? AuditReasonCode.NameCollision : AuditReasonCode.Succeeded, entry.ReasonCode);
+    }
+
+    [Fact]
+    public async Task Should_KeepGeneratedSecretsOutOfAudit_When_CreatingAndCloning()
+    {
+        string source = $"secret-source-{Guid.NewGuid():N}";
+        string clone = $"secret-clone-{Guid.NewGuid():N}";
+        string?[] secrets = new string?[2];
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            var created = await service.CreateClientAsync(new ClientCreateInputModel
+            {
+                ClientId = source,
+                ClientName = "Secret Source",
+                SelectedPreset = "m2m",
+                RequireClientSecret = true,
+                GrantTypes = ["client_credentials"]
+            });
+            var cloned = await service.CloneClientAsync(source, new ClientCreateInputModel
+            {
+                ClientId = clone,
+                ClientName = "Secret Clone"
+            });
+            secrets = [created.PlaintextSecret, cloned.PlaintextSecret];
+        });
+
+        Assert.All(secrets, secret => Assert.False(string.IsNullOrEmpty(secret)));
+        Assert.NotEqual(secrets[0], secrets[1]);
+        AuditLogEntry createEntry = await GetSingleAuditEntryAsync(AuditAction.Create, source);
+        AuditLogEntry cloneEntry = await GetSingleAuditEntryAsync(AuditAction.Create, clone);
+        Assert.Equal("Created client 'Secret Source'", createEntry.Details);
+        Assert.Equal($"Cloned client 'Secret Clone' from '{source}'", cloneEntry.Details);
+        foreach (AuditLogEntry entry in new[] { createEntry, cloneEntry })
+        {
+            Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
+            foreach (string secret in secrets.OfType<string>())
+            {
+                Assert.DoesNotContain(secret, entry.Details ?? string.Empty, StringComparison.Ordinal);
+                Assert.DoesNotContain(secret, entry.OldValuesJson ?? string.Empty, StringComparison.Ordinal);
+                Assert.DoesNotContain(secret, entry.NewValuesJson ?? string.Empty, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Should_AuditDeniedValidation_When_CreateInputIsInvalid()
+    {
+        string clientId = $"invalid-audit-{Guid.NewGuid():N}";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            var result = await service.CreateClientAsync(new ClientCreateInputModel
+            {
+                ClientId = $" {clientId} ",
+                ClientName = "  ",
+                RedirectUris = ["not-a-url"]
+            });
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+        });
+
+        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.Create, clientId);
+        Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+        Assert.Equal(AuditReasonCode.ValidationFailed, entry.ReasonCode);
+        Assert.Equal(string.Empty, entry.TargetName);
+        Assert.Equal("Client creation validation failed.", entry.Details);
     }
 
     [Fact]

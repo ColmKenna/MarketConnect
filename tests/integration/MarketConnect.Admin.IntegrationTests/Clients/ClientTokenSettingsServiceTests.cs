@@ -30,6 +30,74 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
         });
     }
 
+    [Theory]
+    // Codes: A = absolute out of range, S = sliding out of range, X = sliding exceeds absolute.
+    [InlineData(60, 60, "")]
+    [InlineData(60, 61, "X")]
+    [InlineData(59, 60, "A,X")]
+    [InlineData(60, 59, "S")]
+    [InlineData(60, 15552001, "S,X")]
+    [InlineData(31536000, 15552000, "")]
+    [InlineData(31536001, 15552000, "A")]
+    [InlineData(31536000, 15552001, "S")]
+    [InlineData(null, null, "")]
+    public async Task Should_ValidateRefreshLifetimesBeforeSaving_When_OfflineAccessIsEnabled(
+        int? absolute, int? sliding, string codes)
+    {
+        string[] expectedErrors = codes.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(code => code switch
+        {
+            "A" => "Input.AbsoluteRefreshTokenLifetime=Absolute Refresh Token Lifetime must be between 60 and 31536000 seconds.",
+            "S" => "Input.SlidingRefreshTokenLifetime=Sliding Refresh Token Lifetime must be between 60 and 15552000 seconds.",
+            _ => "Input.SlidingRefreshTokenLifetime=Sliding Refresh Token Lifetime cannot exceed the Absolute Refresh Token Lifetime."
+        }).ToArray();
+        bool valid = expectedErrors.Length == 0;
+        string clientId = $"refresh-{Guid.NewGuid():N}";
+        await SeedClientAsync(new Client
+        {
+            ClientId = clientId,
+            RequireClientSecret = false,
+            RequirePkce = true,
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
+            AbsoluteRefreshTokenLifetime = 86400,
+            SlidingRefreshTokenLifetime = 43200
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientTokenSettingsService>();
+            var input = new ClientTokenSettingsInputModel
+            {
+                AccessTokenLifetime = TokenLifetime.FromSeconds(3600),
+                IdentityTokenLifetime = TokenLifetime.FromSeconds(300),
+                AllowOfflineAccess = true,
+                RefreshToken = absolute.HasValue && sliding.HasValue
+                    ? new RefreshTokenSettings
+                    {
+                        AbsoluteLifetime = TokenLifetime.FromSeconds(absolute.Value),
+                        SlidingLifetime = TokenLifetime.FromSeconds(sliding.Value)
+                    }
+                    : null!
+            };
+
+            var result = await service.UpdateClientTokenSettingsAsync(ClientId.Create(clientId), input);
+            if (valid)
+                Assert.True(result.Succeeded, result.ErrorMessage);
+            else
+            {
+                Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+                Assert.Equal(expectedErrors,
+                    result.Errors.SelectMany(error => error.Value.Select(message => $"{error.Key}={message}")));
+            }
+
+            var saved = await sp.GetRequiredService<ConfigurationDbContext>().Clients
+                .AsNoTracking().SingleAsync(c => c.ClientId == clientId);
+            Assert.Equal(valid, saved.AllowOfflineAccess);
+            Assert.Equal(valid ? absolute ?? 2592000 : 86400, saved.AbsoluteRefreshTokenLifetime);
+            Assert.Equal(valid ? sliding ?? 1296000 : 43200, saved.SlidingRefreshTokenLifetime);
+        });
+    }
+
     [Fact]
     public async Task GetClientTokenSettingsAsync_NonExistentClient_ReturnsNull()
     {

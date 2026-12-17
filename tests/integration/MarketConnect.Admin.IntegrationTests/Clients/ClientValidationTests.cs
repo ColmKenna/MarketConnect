@@ -39,6 +39,147 @@ public class ClientValidationTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
+    public async Task Should_RejectNullInput_When_CreatingClient()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            await Assert.ThrowsAsync<ArgumentNullException>("input", () => service.CreateClientAsync(null!));
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_ReportClientErrorsInOrder_When_SeveralFieldsAreInvalid(bool blank)
+    {
+        string clientId = blank ? "   " : Guid.NewGuid().ToString("N").PadRight(ValidationConstants.MaxClientIdLength + 1, 'a');
+        var input = new ClientCreateInputModel
+        {
+            ClientId = clientId,
+            ClientName = blank ? "   " : new string('n', ValidationConstants.MaxNameLength + 1),
+            Description = new string('d', ValidationConstants.MaxDescriptionLength + 1),
+            RedirectUris = ["not-a-url", "ftp://example.test/second"],
+            PostLogoutRedirectUris = ["/relative"],
+            GrantTypes = [new string('g', ValidationConstants.MaxGrantTypeLength + 1)],
+            // An oversized scope suppresses the unknown-scope check, so each case pins a different message.
+            AllowedScopes = [blank ? "unknown.scope" : new string('s', ValidationConstants.MaxScopeNameLength + 1)],
+            CorsOrigins = ["https://example.test/invalid-path", "https://example.test/second-path"]
+        };
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            ClientCreateResult result = await service.CreateClientAsync(input);
+
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal(
+                ["ClientId", "ClientName", "Description", "RedirectUris", "PostLogoutRedirectUris", "CorsOrigins",
+                    "GrantTypes", "AllowedScopes"],
+                result.Errors.Keys);
+            Assert.Equal(blank ? "Client ID is required." : "Client ID cannot exceed 200 characters.",
+                Assert.Single(result.Errors["ClientId"]));
+            Assert.Equal("Redirect URI 'not-a-url' must be an absolute HTTP or HTTPS URL.",
+                Assert.Single(result.Errors["RedirectUris"]));
+            Assert.Equal(
+                "CORS origin 'https://example.test/invalid-path' must contain only an HTTP or HTTPS scheme, host, and optional port.",
+                Assert.Single(result.Errors["CorsOrigins"]));
+            Assert.Equal(blank
+                    ? "Scope 'unknown.scope' is not a valid API scope or identity resource."
+                    : "Scopes cannot exceed 200 characters.",
+                Assert.Single(result.Errors["AllowedScopes"]));
+            Assert.Null(result.PlaintextSecret);
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.False(await db.Clients.AsNoTracking().AnyAsync(c => c.ClientId == clientId.Trim()));
+        });
+    }
+
+    [Fact]
+    public async Task Should_TrimBeforeCheckingLimits_When_ClientFieldsAreAtMaximumLength()
+    {
+        string id = Guid.NewGuid().ToString("N").PadRight(ValidationConstants.MaxClientIdLength, 'x');
+        string name = new('n', ValidationConstants.MaxNameLength);
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = sp.GetRequiredService<IClientCreateService>();
+            var result = await service.CreateClientAsync(new ClientCreateInputModel
+            {
+                ClientId = $" {id} ",
+                ClientName = $" {name} ",
+                SelectedPreset = "m2m",
+                RequireClientSecret = true,
+                GrantTypes = ["client_credentials"]
+            });
+
+            Assert.True(result.Success, result.ErrorMessage);
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.Equal(name, await db.Clients.Where(c => c.ClientId == id).Select(c => c.ClientName).SingleAsync());
+        });
+    }
+
+    [Fact]
+    public async Task Should_ReturnFieldErrorsWithoutMutation_When_AuthenticationInputIsMissing()
+    {
+        string id = $"auth-null-{Guid.NewGuid():N}";
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            db.Clients.Add(new Duende.IdentityServer.Models.Client
+            {
+                ClientId = id,
+                AllowedGrantTypes = ["client_credentials"]
+            }.ToEntity());
+            await db.SaveChangesAsync();
+
+            var service = sp.GetRequiredService<ClientDetailsService>();
+            var result = await service.UpdateClientAuthenticationAsync(ClientId.Create(id), null!);
+
+            Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+            Assert.Equal("Authentication settings are required.", Assert.Single(result.Errors["Input"]));
+            Assert.Equal("At least one grant type must be selected.", Assert.Single(result.Errors["Input.GrantTypes"]));
+            Assert.Equal("client_credentials", await db.Clients.Where(c => c.ClientId == id)
+                .SelectMany(c => c.AllowedGrantTypes).Select(g => g.GrantType).SingleAsync());
+        });
+    }
+
+    [Fact]
+    public async Task Should_PreserveFirstOccurrenceOrder_When_NormalizingAuthenticationEndpoints()
+    {
+        var id = ClientId.Create($"endpoints-{Guid.NewGuid():N}");
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var db = sp.GetRequiredService<ConfigurationDbContext>();
+            db.Clients.Add(new Duende.IdentityServer.Models.Client
+            {
+                ClientId = id.Value,
+                RequireClientSecret = false,
+                RequirePkce = true,
+                AllowedGrantTypes = ["authorization_code"],
+                RedirectUris = ["https://old.example.test/callback"]
+            }.ToEntity());
+            await db.SaveChangesAsync();
+
+            var service = sp.GetRequiredService<IClientAuthenticationService>();
+            var result = await service.UpdateClientAuthenticationAsync(id, new ClientAuthenticationInputModel
+            {
+                RequirePkce = true,
+                GrantTypes = ["authorization_code"],
+                RedirectUris = [" https://z.test/A ", "https://a.test/b", "https://z.test/A", "https://z.test/a"],
+                CorsOrigins = ["https://Z.test/", "https://a.test", "https://z.test"]
+            });
+            Assert.True(result.Succeeded, result.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var saved = await sp.GetRequiredService<IClientAuthenticationService>().GetClientAuthenticationAsync(id);
+            Assert.NotNull(saved);
+            Assert.Equal(["https://z.test/A", "https://a.test/b", "https://z.test/a"], saved.RedirectUris);
+            Assert.Equal(["https://z.test", "https://a.test"], saved.AllowedCorsOrigins);
+        });
+    }
+
+    [Fact]
     public async Task CreateClientAsync_CorsOrigins_AreNormalizedAndDeduplicated()
     {
         string clientId = $"cors-create-{Guid.NewGuid():N}";
