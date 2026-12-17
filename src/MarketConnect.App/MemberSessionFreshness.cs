@@ -24,6 +24,9 @@ public sealed class HttpMemberSessionFreshness(
     private static readonly TimeSpan TotalTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan TokenRefreshMargin = TimeSpan.FromSeconds(60);
 
+    // One retry: after a 401 with a freshly fetched token, or after a server error or fault if budget remains.
+    private const int MaxCheckAttempts = 2;
+
     private readonly SemaphoreSlim tokenGate = new(1, 1);
     private string? cachedToken;
     private DateTimeOffset tokenExpiresUtc = DateTimeOffset.MinValue;
@@ -40,7 +43,7 @@ public sealed class HttpMemberSessionFreshness(
         totalCts.CancelAfter(TotalTimeout);
 
         bool forceRefreshToken = false;
-        for (int attempt = 0; attempt < 2; attempt++)
+        for (int attempt = 0; attempt < MaxCheckAttempts; attempt++)
         {
             string? bearer = await GetClientTokenAsync(authority, forceRefreshToken, totalCts.Token, cancellationToken);
             if (bearer == null)
@@ -52,18 +55,9 @@ public sealed class HttpMemberSessionFreshness(
             try
             {
                 HttpClient client = httpClientFactory.CreateClient(MemberAuthentication.FreshnessClientName);
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"{authority}/connect/member-session-check")
-                {
-                    Content = JsonContent.Create(new
-                    {
-                        issuer = session.Issuer,
-                        subject = session.Subject,
-                        sessionVersion = session.SessionVersion
-                    })
-                };
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-
+                using HttpRequestMessage request = CreateCheckRequest(authority, session, bearer);
                 using HttpResponseMessage response = await client.SendAsync(request, attemptCts.Token);
+                // A rejected bearer may only mean the cached token was revoked, so fetch a new one once.
                 if (response.StatusCode == HttpStatusCode.Unauthorized && !forceRefreshToken)
                 {
                     forceRefreshToken = true;
@@ -73,7 +67,7 @@ public sealed class HttpMemberSessionFreshness(
                 if (!response.IsSuccessStatusCode)
                 {
                     logger.LogWarning("Member session check returned HTTP {StatusCode}.", (int)response.StatusCode);
-                    if ((int)response.StatusCode >= 500 && attempt == 0 && !totalCts.IsCancellationRequested)
+                    if ((int)response.StatusCode >= 500 && CanRetry(attempt))
                         continue;
                     return MemberSessionState.Unavailable;
                 }
@@ -96,13 +90,30 @@ public sealed class HttpMemberSessionFreshness(
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
             {
                 logger.LogWarning("Member session check unavailable ({ErrorType}).", ex.GetType().Name);
-                if (attempt == 0 && !totalCts.IsCancellationRequested)
+                if (CanRetry(attempt))
                     continue;
                 return MemberSessionState.Unavailable;
             }
         }
 
         return MemberSessionState.Unavailable;
+
+        bool CanRetry(int attempt) => attempt == 0 && !totalCts.IsCancellationRequested;
+    }
+
+    private static HttpRequestMessage CreateCheckRequest(string authority, MemberSession session, string bearer)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{authority}/connect/member-session-check")
+        {
+            Content = JsonContent.Create(new
+            {
+                issuer = session.Issuer,
+                subject = session.Subject,
+                sessionVersion = session.SessionVersion
+            })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return request;
     }
 
     private async Task<string?> GetClientTokenAsync(
@@ -111,7 +122,7 @@ public sealed class HttpMemberSessionFreshness(
         CancellationToken budgetToken,
         CancellationToken callerToken)
     {
-        if (!forceRefresh && Volatile.Read(ref cachedToken) is { } existing && clock.GetUtcNow() < tokenExpiresUtc)
+        if (!forceRefresh && UnexpiredCachedToken() is { } existing)
             return existing;
 
         try
@@ -127,7 +138,8 @@ public sealed class HttpMemberSessionFreshness(
 
         try
         {
-            if (!forceRefresh && cachedToken is { } current && clock.GetUtcNow() < tokenExpiresUtc)
+            // Another caller may have refreshed the token while this one waited for the gate.
+            if (!forceRefresh && UnexpiredCachedToken() is { } current)
                 return current;
 
             if (forceRefresh)
@@ -146,14 +158,7 @@ public sealed class HttpMemberSessionFreshness(
             try
             {
                 HttpClient client = httpClientFactory.CreateClient(MemberAuthentication.FreshnessClientName);
-                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["grant_type"] = "client_credentials",
-                    ["client_id"] = "marketconnect-member",
-                    ["client_secret"] = clientSecret,
-                    ["scope"] = "member_session_freshness"
-                });
-
+                using FormUrlEncodedContent form = CreateTokenRequestForm(clientSecret);
                 using HttpResponseMessage response = await client.PostAsync(
                     $"{authority}/connect/token", form, attemptCts.Token);
                 if (!response.IsSuccessStatusCode)
@@ -166,11 +171,7 @@ public sealed class HttpMemberSessionFreshness(
                 if (string.IsNullOrWhiteSpace(tokenResponse?.AccessToken))
                     return null;
 
-                DateTimeOffset now = clock.GetUtcNow();
-                TimeSpan lifetime = TimeSpan.FromSeconds(Math.Max(0, tokenResponse.ExpiresIn));
-                DateTimeOffset expiry = now.Add(lifetime) - TokenRefreshMargin;
-                tokenExpiresUtc = expiry > now ? expiry : now;
-                Volatile.Write(ref cachedToken, tokenResponse.AccessToken);
+                CacheToken(tokenResponse.AccessToken, tokenResponse.ExpiresIn);
                 return tokenResponse.AccessToken;
             }
             catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
@@ -188,6 +189,28 @@ public sealed class HttpMemberSessionFreshness(
             tokenGate.Release();
         }
     }
+
+    private string? UnexpiredCachedToken() =>
+        Volatile.Read(ref cachedToken) is { } token && clock.GetUtcNow() < tokenExpiresUtc ? token : null;
+
+    // The token is treated as expired a margin before its real expiry, and never earlier than now.
+    private void CacheToken(string accessToken, int expiresInSeconds)
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        TimeSpan lifetime = TimeSpan.FromSeconds(Math.Max(0, expiresInSeconds));
+        DateTimeOffset expiry = now.Add(lifetime) - TokenRefreshMargin;
+        tokenExpiresUtc = expiry > now ? expiry : now;
+        Volatile.Write(ref cachedToken, accessToken);
+    }
+
+    private static FormUrlEncodedContent CreateTokenRequestForm(string clientSecret) =>
+        new(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = "marketconnect-member",
+            ["client_secret"] = clientSecret,
+            ["scope"] = "member_session_freshness"
+        });
 
     public void Dispose() => tokenGate.Dispose();
 
