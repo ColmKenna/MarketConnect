@@ -456,6 +456,27 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
     }
 
     [Fact]
+    public async Task Should_ShowTheFirstBrokenLimit_When_EvidenceIsRejected()
+    {
+        static IFormFile FileOf(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, "files", "test.png");
+        static async Task<string> MessageFor(FormFileCollection files) =>
+            (await Assert.ThrowsAsync<InvalidDataException>(() => Evidence.Render(files, default))).Message;
+        const string count = "Choose one to three files.";
+        const string size = "Each file must be non-empty and at most 10 MB.";
+        const string unreadable =
+            "Replace the unreadable file. Use JPEG, PNG (up to 32 megapixels) or an unlocked PDF up to 30 pages.";
+        IFormFile empty = FileOf([]);
+        IFormFile junk = FileOf([0, 1]);
+
+        Assert.Equal(count, await MessageFor([]));
+        Assert.Equal(count, await MessageFor([empty, empty, empty, empty]));
+        Assert.Equal(size, await MessageFor([empty]));
+        Assert.Equal(size, await MessageFor([FileOf(new byte[Evidence.Limit + 1])]));
+        Assert.Equal(unreadable, await MessageFor([junk]));
+        Assert.Equal(unreadable, await MessageFor([FileOf("%PDF-broken"u8.ToArray())]));
+    }
+
+    [Fact]
     public async Task EvidenceLimits()
     {
         static IFormFile FileOf(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, "files", "test.png");
