@@ -146,6 +146,25 @@ public sealed class PrivateReviewPageTests(RequestSite site)
         }
     }
 
+    [Fact, Trait("AC", "AC-14")]
+    public async Task SubmittingAfterTheWindowClosesShowsTheClosedNotice()
+    {
+        var c = await ReviewCase.CompleteAsync(site, TimeProvider.System);
+        var id = c.Exchange.Id;
+        using var client = site.Client(c.Seeker.Subject);
+        var form = await client.GetStringAsync(Path(id));
+
+        // The form was opened in time, but the window closes before it is submitted.
+        await using var db = site.Database.Open();
+        var ended = TimeProvider.System.GetUtcNow() - ExchangeRules.ReviewWindow - TimeSpan.FromMinutes(1);
+        await db.Exchanges.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.EndedAt, ended));
+        using var response = await Post(client, id, form, "Too late");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("The 14-day review window closed", await response.Content.ReadAsStringAsync());
+        Assert.False(await db.SharingReviews.AnyAsync(r => r.ExchangeId == id));
+    }
+
     // Lets the save run, then fails the review page reload that follows it. Only commands for this exchange count,
     // so the host's background sweeps, which lock other exchanges, can't arm it early.
     private sealed class FailReloadAfterSave(Guid exchangeId) : DbCommandInterceptor
