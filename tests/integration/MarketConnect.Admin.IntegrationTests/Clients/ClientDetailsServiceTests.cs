@@ -295,4 +295,133 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             Assert.DoesNotContain(entityAfterReEnable.Properties, p => p.Key == "admin:disabledAt");
         });
     }
+
+    [Fact]
+    public async Task GetClientDetailsAsync_ExecutesAtMostThreeQueriesAndDoesNotSelectSecretValues()
+    {
+        string clientId = "details-query-budget-" + Guid.NewGuid().ToString("N");
+        Client client = MakeClient(clientId, "Query Budget Client");
+        client.AllowedGrantTypes = new List<string> { "authorization_code", "client_credentials" };
+        client.AllowedCorsOrigins = new List<string> { "https://localhost:5001" };
+        client.ClientSecrets = new List<Secret> { new("secret-hash-1"), new("secret-hash-2") };
+        client.Properties = new Dictionary<string, string>
+        {
+            ["custom:other"] = "ignored",
+            [ClientDetailsService.DisabledAtPropertyKey] = DateTime.UtcNow.AddDays(-100).ToString("O")
+        };
+        await SeedAsync(client);
+
+        _factory.ConfigurationCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            ClientDetailsModel? details = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+
+            Assert.NotNull(details);
+            Assert.Equal("Query Budget Client", details!.ClientName);
+            Assert.Equal("authorization_code, client_credentials", details.AllowedGrantTypes);
+            Assert.Equal("SPA with BFF", details.ClientType);
+            Assert.Equal(2, details.RedirectUrisCount);
+            Assert.Equal(1, details.CorsOriginsCount);
+            Assert.Equal(2, details.SecretsCount);
+            Assert.Equal(3, details.AllowedScopesCount);
+            Assert.Equal(new[] { "openid", "profile", "coop.market.api" }, details.AllowedScopes);
+        });
+
+        Assert.InRange(_factory.ConfigurationCommands.ReadCount, 1, 3);
+        Assert.DoesNotContain(_factory.ConfigurationCommands.Commands,
+            sql => sql.Contains("JOIN \"ClientSecrets\"", StringComparison.OrdinalIgnoreCase)
+                   || sql.Contains("JOIN \"ClientRedirectUris\"", StringComparison.OrdinalIgnoreCase)
+                   || sql.Contains("JOIN \"ClientCorsOrigins\"", StringComparison.OrdinalIgnoreCase)
+                   || sql.Contains("JOIN \"ClientProperties\"", StringComparison.OrdinalIgnoreCase)
+                   || sql.Contains("\"Expiration\"", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetClientDetailsAsync_EdgeCases_PreservesFallbacksAndRetentionWording()
+    {
+        string clientId = "details-edge-cases-" + Guid.NewGuid().ToString("N");
+        Client client = MakeClient(clientId, "   ", enabled: false);
+        client.AllowedGrantTypes = new List<string>();
+        client.Properties = new Dictionary<string, string>
+        {
+            [ClientDetailsService.DisabledAtPropertyKey] = "not-a-valid-timestamp"
+        };
+        await SeedAsync(client);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            ClientDetailsModel? details = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+
+            Assert.NotNull(details);
+            Assert.Equal(clientId, details!.ClientName);
+            Assert.Equal("None", details.AllowedGrantTypes);
+            Assert.Equal("SPA with BFF", details.ClientType);
+            Assert.False(details.CanDelete);
+            Assert.Equal(
+                $"Client must be disabled for at least {ClientDetailsService.MinimumDisabledDaysBeforeDelete} days before it can be deleted.",
+                details.DeleteBlockReason);
+        });
+    }
+
+    [Fact]
+    public async Task GetClientBasicsAsync_ExistingClient_ExecutesSingleQueryAndReturnsMappedBasics()
+    {
+        string clientId = "basics-query-budget-" + Guid.NewGuid().ToString("N");
+        Client client = MakeClient(clientId, "Basics Client", "Basics description", enabled: true);
+        client.ClientUri = "https://client.example";
+        client.LogoUri = "https://client.example/logo.png";
+        await SeedAsync(client);
+
+        _factory.ConfigurationCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            ClientBasicsModel? basics = await service.GetClientBasicsAsync(ClientId.Create(clientId));
+
+            Assert.NotNull(basics);
+            Assert.Equal(clientId, basics!.ClientId);
+            Assert.Equal("Basics Client", basics.ClientName);
+            Assert.Equal("Basics description", basics.Description);
+            Assert.True(basics.Enabled);
+            Assert.Equal("https://client.example", basics.ClientUri);
+            Assert.Equal("https://client.example/logo.png", basics.LogoUri);
+        });
+
+        Assert.Equal(1, _factory.ConfigurationCommands.ReadCount);
+        Assert.DoesNotContain(_factory.ConfigurationCommands.Commands,
+            sql => sql.Contains("JOIN", StringComparison.OrdinalIgnoreCase)
+                   || sql.Contains("ClientSecrets", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetClientBasicsAsync_NonExistentOrEmptyClient_ReturnsNull()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+
+            Assert.Null(await service.GetClientBasicsAsync(ClientId.Empty));
+            Assert.Null(await service.GetClientBasicsAsync(ClientId.Create("non-existent-basics-client")));
+        });
+    }
+
+    [Fact]
+    public async Task GetClientBasicsAsync_WhitespaceClientName_FallsBackToClientId()
+    {
+        string clientId = "basics-fallback-" + Guid.NewGuid().ToString("N");
+        await SeedAsync(MakeClient(clientId, "   "));
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            ClientBasicsModel? basics = await service.GetClientBasicsAsync(ClientId.Create(clientId));
+
+            Assert.NotNull(basics);
+            Assert.Equal(clientId, basics!.ClientName);
+        });
+    }
 }
