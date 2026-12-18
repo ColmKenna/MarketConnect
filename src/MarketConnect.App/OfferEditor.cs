@@ -28,18 +28,18 @@ public sealed class OfferEditor
         if (SpoilBy == null || SpoilBy < today) yield return "Choose today or a later spoil-by date.";
     }
 
-    public bool RequiresPreview(Listing prior) => prior.Title != Title || prior.Description != Description
+    public bool RequiresPreview(Listing prior, IReadOnlyList<Guid>? priorPhotoIds = null) => prior.Title != Title || prior.Description != Description
         || prior.PickupId != Localities.Find(Pickup)?.Id
-        || !prior.Photos.OrderBy(p => p.Position).Select(p => p.Id).SequenceEqual(PhotoIds);
+        || !(priorPhotoIds ?? prior.Photos.OrderBy(p => p.Position).Select(p => p.Id)).SequenceEqual(PhotoIds);
 
     // The listing details a Seeker relies on, named as their change alert names them. Pausing isn't one of them.
-    public IReadOnlyList<string> MaterialChanges(Listing prior, IReadOnlyList<Guid> photoIds)
+    public IReadOnlyList<string> MaterialChanges(Listing prior, IReadOnlyList<Guid> photoIds, IReadOnlyList<Guid>? priorPhotoIds = null)
     {
         List<string> changed = [];
         if (prior.Title != Title) changed.Add("title");
         if (prior.Description != Description) changed.Add("description");
         if (prior.PickupId != Localities.Find(Pickup)?.Id) changed.Add("pickup area");
-        if (!prior.Photos.OrderBy(p => p.Position).Select(p => p.Id).SequenceEqual(photoIds)) changed.Add("photographs");
+        if (!(priorPhotoIds ?? prior.Photos.OrderBy(p => p.Position).Select(p => p.Id)).SequenceEqual(photoIds)) changed.Add("photographs");
         if (prior.Kind != OfferKind.Produce) return changed;
         if (prior.Quantity != Quantity) changed.Add("quantity");
         if (prior.Unit != Unit) changed.Add("unit");
