@@ -25,13 +25,16 @@ public sealed partial class ExchangeWorkflow
     }
 
     // A new due date must be later than the current one, no earlier than today and within the handover horizon.
-    public static IReadOnlyList<string> ValidateExtension(DateOnly? newDueOn, DateOnly currentDueOn, DateOnly today)
+    public static IReadOnlyList<string> ValidateExtension(DateOnly? newDueOn, DateOnly currentDueOn, DateOnly today) =>
+        ValidateExtensionFields(newDueOn, currentDueOn, today).Select(e => e.Message).ToList();
+
+    public static IReadOnlyList<FieldError> ValidateExtensionFields(DateOnly? newDueOn, DateOnly currentDueOn, DateOnly today)
     {
-        if (newDueOn is not { } due) return ["Choose a new due date."];
-        if (due <= currentDueOn) return [$"Choose a date later than the current due date, {DueText(currentDueOn)}."];
-        if (due < today) return ["Choose today or a later date."];
+        if (newDueOn is not { } due) return [new("NewDueOn", "Choose a new due date.")];
+        if (due <= currentDueOn) return [new("NewDueOn", $"Choose a date later than the current due date, {DueText(currentDueOn)}.")];
+        if (due < today) return [new("NewDueOn", "Choose today or a later date.")];
         return due > today.AddDays(ExchangeRules.HandoverLatestDays)
-            ? [$"Choose a date within the next {ExchangeRules.HandoverLatestDays} days."]
+            ? [new("NewDueOn", $"Choose a date within the next {ExchangeRules.HandoverLatestDays} days.")]
             : [];
     }
 
@@ -42,7 +45,7 @@ public sealed partial class ExchangeWorkflow
         {
             var exchange = acting.Exchange;
             var today = Today;
-            if (ValidateExtension(newDueOn, exchange.DueOn!.Value, today) is { Count: > 0 } errors)
+            if (ValidateExtensionFields(newDueOn, exchange.DueOn!.Value, today) is { Count: > 0 } errors)
                 return ExchangeActionResult.Invalid(errors);
             var due = newDueOn!.Value;
             exchange.DueOn = due;

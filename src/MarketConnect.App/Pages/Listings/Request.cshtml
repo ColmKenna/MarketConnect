@@ -34,7 +34,7 @@ else if (Model.Listing == null)
     var untilLabel = Model.Listing != null ? RequestDisplay.UntilLabel(Model.Listing.Offer.Kind) : "End date";
     <form method="post">
         <input type="hidden" asp-for="ListingVersion" />
-        <partial name="_ValidationAlert" model="ValidationSummary.ModelOnly" />
+        <partial name="_ValidationAlert" model="ValidationSummary.All" />
         <label asp-for="Purpose">What do you need it for? <span class="required" aria-hidden="true">*</span></label>
         <textarea asp-for="Purpose" rows="4" required minlength="@RequestRules.PurposeMinLength"
                   maxlength="@RequestRules.PurposeMaxLength"></textarea>

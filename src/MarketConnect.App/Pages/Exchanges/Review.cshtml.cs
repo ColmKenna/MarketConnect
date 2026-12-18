@@ -116,14 +116,6 @@ public sealed class ReviewModel(SharingProfiles profiles, ReviewWorkflow reviews
         };
     }
 
-    private void ApplyValidationErrors(ReviewView view)
-    {
-        foreach (var error in ReviewWorkflow.Validate(Input, view.IsSeeker, view.Kind))
-        {
-            var key = $"{nameof(Input)}.{error.Field}";
-            // Replace low-level binding errors (e.g. non-numeric score) with the domain message while preserving attempted value.
-            if (ModelState.TryGetValue(key, out var entry)) entry.Errors.Clear();
-            ModelState.AddModelError(key, error.Message);
-        }
-    }
+    private void ApplyValidationErrors(ReviewView view) =>
+        ModelState.AddFieldErrors(ReviewWorkflow.Validate(Input, view.IsSeeker, view.Kind), nameof(Input));
 }

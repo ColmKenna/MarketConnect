@@ -165,17 +165,17 @@ public sealed partial class ModerationWorkflow(
     {
         trimmedDetail = null;
         if (!Enum.IsDefined(subjectKind))
-            return new ReportSubmissionResult(false, "This subject cannot be reported yet.");
+            return ReportSubmissionResult.Rejected("", "This subject cannot be reported yet.");
 
         if (!Enum.IsDefined(reason))
-            return new ReportSubmissionResult(false, "Select a valid reason.");
+            return ReportSubmissionResult.Rejected("Reason", "Select a valid reason.");
 
         trimmedDetail = string.IsNullOrWhiteSpace(detail) ? null : detail.Trim();
         if (reason == ReportReason.Other && trimmedDetail == null)
-            return new ReportSubmissionResult(false, "Please explain your report when selecting Other.");
+            return ReportSubmissionResult.Rejected("Detail", "Please explain your report when selecting Other.");
 
         if (trimmedDetail?.Length > 1000)
-            return new ReportSubmissionResult(false, "Details must be 1000 characters or fewer.");
+            return ReportSubmissionResult.Rejected("Detail", "Details must be 1000 characters or fewer.");
 
         return null;
     }
@@ -1008,7 +1008,23 @@ public sealed record ReportSubmissionResult(
     string? Error = null,
     Guid? CaseId = null,
     Guid? ReportId = null,
-    bool Forbidden = false);
+    bool Forbidden = false)
+{
+    public IReadOnlyList<FieldError> FieldErrors { get; init; } = [];
+
+    public static ReportSubmissionResult Rejected(string field, string message) =>
+        new(false, message) { FieldErrors = [new FieldError(field, message)] };
+
+    public bool Equals(ReportSubmissionResult? other) =>
+        other is not null &&
+        Accepted == other.Accepted &&
+        string.Equals(Error, other.Error, StringComparison.Ordinal) &&
+        CaseId == other.CaseId &&
+        ReportId == other.ReportId &&
+        Forbidden == other.Forbidden;
+
+    public override int GetHashCode() => HashCode.Combine(Accepted, Error, CaseId, ReportId, Forbidden);
+}
 
 public sealed record ModerationQueueItem(
     Guid CaseId,

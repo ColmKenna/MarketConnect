@@ -87,7 +87,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             var (photos, priorPhotos, photoProblem) = await StagePhotosAsync(owner.Id, prior != null, uploads, remove, now, ct);
             if (photoProblem != null) return photoProblem;
             if (action == "revise") return Page();
-            foreach (var error in Input.Errors(Kind, Today)) ModelState.AddModelError("", error);
+            ModelState.AddFieldErrors(Input.FieldErrors(Kind, Today), nameof(Input));
             if (!ModelState.IsValid) return Page();
 
             Guid[] priorPhotoIds = priorPhotos.Select(x => x.Id).ToArray();

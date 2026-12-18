@@ -131,9 +131,10 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
                 return NotFound();
             case ExchangeActionOutcome.Invalid:
                 if (!await LoadAsync(member.Id, id, ct)) return NotFound();
-                foreach (var error in result.Errors) ModelState.AddModelError("", error);
-                FailedAction = action;
-                ConfirmEnd = action == ExchangeAction.End;
+                ModelState.AddFieldErrors(result.FieldErrors.Count > 0
+                    ? result.FieldErrors
+                    : result.Errors.Select(error => new FieldError("", error)));
+                RestoreFailedAction(action);
                 return Page();
         }
         TempData["Notice"] = Notice(result.Outcome, action);
@@ -240,11 +241,19 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     {
         try { if (member != null) await LoadAsync(member.Id, id, ct); }
         catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
-        FailedAction = action;
-        SaveFailed = true;
-        ConfirmEnd = action == ExchangeAction.End;
+        RestoreFailedAction(action, saveFailed: true);
         Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         return Page();
+    }
+
+    private void RestoreFailedAction(ExchangeAction action, bool saveFailed = false)
+    {
+        FailedAction = action;
+        SaveFailed = saveFailed;
+        ConfirmHandover = action == ExchangeAction.Handover;
+        ConfirmReturn = action == ExchangeAction.ConfirmReturn;
+        ReportReturn = action == ExchangeAction.ReportReturn;
+        ConfirmEnd = action == ExchangeAction.End;
     }
 
     private static string? Notice(ExchangeActionOutcome outcome, ExchangeAction action) =>

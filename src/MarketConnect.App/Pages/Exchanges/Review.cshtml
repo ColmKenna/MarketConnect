@@ -42,25 +42,11 @@
             <a asp-page="/Exchanges/Details" asp-route-id="@exchangeId">Maybe later</a>
         </div>
     </form>
+    <partial name="_ReviewSubmitScript" />
     return;
 }
 @{
     var recipientName = ExchangeDisplay.Party(review.RecipientName);
-    (string Name, string Legend, int? Value)[] optionalAspects = review.IsSeeker
-        ? [
-            ("Communication", "Communication (optional)", Model.Input.Communication),
-            ("Punctuality", "Punctuality (optional)", Model.Input.Punctuality),
-            ("Respect", "Friendliness and respect (optional)", Model.Input.Respect),
-            ("Accuracy", "Accuracy of listing description (optional)", Model.Input.Accuracy),
-            review.Kind == OfferKind.Item
-                ? ("ItemCondition", "Condition of the item (optional)", Model.Input.ItemCondition)
-                : ("Quality", "Quality and condition of produce (optional)", Model.Input.Quality)
-        ]
-        : [
-            ("Communication", "Communication (optional)", Model.Input.Communication),
-            ("Punctuality", "Punctuality (optional)", Model.Input.Punctuality),
-            ("Respect", "Friendliness and respect (optional)", Model.Input.Respect)
-        ];
 }
 <h1>Review your exchange with @recipientName</h1>
 <p>Exchange for @review.ListingTitle</p>
@@ -98,24 +84,120 @@
         <span asp-validation-for="Input.Overall" id="Input_Overall-error"></span>
     </fieldset>
 
-    @foreach (var (name, legend, value) in optionalAspects)
+    <fieldset class="review-fieldset">
+        <legend>Communication (optional)</legend>
+        <div class="rating-group">
+            <label class="rating-option">
+                <input type="radio" asp-for="Input.Communication" id="Input_Communication_skip" value="" />
+                <span>Skip</span>
+            </label>
+            @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
+            {
+                <label class="rating-option">
+                    <input type="radio" asp-for="Input.Communication" id="Input_Communication_@star" value="@star" />
+                    <span>@star @(star == 1 ? "star" : "stars")</span>
+                </label>
+            }
+        </div>
+        <span asp-validation-for="Input.Communication"></span>
+    </fieldset>
+
+    <fieldset class="review-fieldset">
+        <legend>Punctuality (optional)</legend>
+        <div class="rating-group">
+            <label class="rating-option">
+                <input type="radio" asp-for="Input.Punctuality" id="Input_Punctuality_skip" value="" />
+                <span>Skip</span>
+            </label>
+            @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
+            {
+                <label class="rating-option">
+                    <input type="radio" asp-for="Input.Punctuality" id="Input_Punctuality_@star" value="@star" />
+                    <span>@star @(star == 1 ? "star" : "stars")</span>
+                </label>
+            }
+        </div>
+        <span asp-validation-for="Input.Punctuality"></span>
+    </fieldset>
+
+    <fieldset class="review-fieldset">
+        <legend>Friendliness and respect (optional)</legend>
+        <div class="rating-group">
+            <label class="rating-option">
+                <input type="radio" asp-for="Input.Respect" id="Input_Respect_skip" value="" />
+                <span>Skip</span>
+            </label>
+            @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
+            {
+                <label class="rating-option">
+                    <input type="radio" asp-for="Input.Respect" id="Input_Respect_@star" value="@star" />
+                    <span>@star @(star == 1 ? "star" : "stars")</span>
+                </label>
+            }
+        </div>
+        <span asp-validation-for="Input.Respect"></span>
+    </fieldset>
+
+    @if (review.IsSeeker)
     {
         <fieldset class="review-fieldset">
-            <legend>@legend</legend>
+            <legend>Accuracy of listing description (optional)</legend>
             <div class="rating-group">
                 <label class="rating-option">
-                    <input type="radio" name="Input.@name" value="" checked="@(value == null)" />
+                    <input type="radio" asp-for="Input.Accuracy" id="Input_Accuracy_skip" value="" />
                     <span>Skip</span>
                 </label>
                 @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
                 {
                     <label class="rating-option">
-                        <input type="radio" name="Input.@name" value="@star" checked="@(value == star)" />
+                        <input type="radio" asp-for="Input.Accuracy" id="Input_Accuracy_@star" value="@star" />
                         <span>@star @(star == 1 ? "star" : "stars")</span>
                     </label>
                 }
             </div>
+            <span asp-validation-for="Input.Accuracy"></span>
         </fieldset>
+
+        @if (review.Kind == OfferKind.Item)
+        {
+            <fieldset class="review-fieldset">
+                <legend>Condition of the item (optional)</legend>
+                <div class="rating-group">
+                    <label class="rating-option">
+                        <input type="radio" asp-for="Input.ItemCondition" id="Input_ItemCondition_skip" value="" />
+                        <span>Skip</span>
+                    </label>
+                    @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
+                    {
+                        <label class="rating-option">
+                            <input type="radio" asp-for="Input.ItemCondition" id="Input_ItemCondition_@star" value="@star" />
+                            <span>@star @(star == 1 ? "star" : "stars")</span>
+                        </label>
+                    }
+                </div>
+                <span asp-validation-for="Input.ItemCondition"></span>
+            </fieldset>
+        }
+        else
+        {
+            <fieldset class="review-fieldset">
+                <legend>Quality and condition of produce (optional)</legend>
+                <div class="rating-group">
+                    <label class="rating-option">
+                        <input type="radio" asp-for="Input.Quality" id="Input_Quality_skip" value="" />
+                        <span>Skip</span>
+                    </label>
+                    @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
+                    {
+                        <label class="rating-option">
+                            <input type="radio" asp-for="Input.Quality" id="Input_Quality_@star" value="@star" />
+                            <span>@star @(star == 1 ? "star" : "stars")</span>
+                        </label>
+                    }
+                </div>
+                <span asp-validation-for="Input.Quality"></span>
+            </fieldset>
+        }
     }
 
     <label asp-for="Input.Feedback">Written feedback (1 to @ExchangeRules.ReviewFeedbackMaxLength characters) <span class="required" aria-hidden="true">*</span></label>
@@ -128,12 +210,4 @@
     </div>
 </form>
 
-<script>
-    document.querySelector('[data-review-form]')?.addEventListener('submit', function (e) {
-        var btn = this.querySelector('button[type=submit]');
-        if (!btn || btn.disabled) { e.preventDefault(); return; }
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
-        window.announceStatus?.('Saving review...', 'polite');
-    });
-</script>
+<partial name="_ReviewSubmitScript" />
