@@ -79,7 +79,9 @@ module.exports = async function verify(browser, owner, reader, app, profile, ema
     await reviewer.goto(queue);
     await button(reviewer,'Review Address');
     await reviewer.waitForSelector('#pages img');
-    await button(owner,'Withdraw Address');
+    await owner.getByText('Withdraw Address', {exact: true}).click();
+    await owner.locator('form[action*="handler=Withdraw"] [name=confirm]').check();
+    await button(owner, 'Confirm withdrawal');
     await reviewer.getByText('Review closed.').waitFor({timeout:45000});
     await owner.goto(authority + '/CorrectName');
     await owner.getByText('Contact support to change your verified name.').waitFor();

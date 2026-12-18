@@ -69,7 +69,16 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
         @if (c.State == Outcome.Pending)
         {
             <p>Review target @c.Received.AddHours(48).ToString("u")</p>
-            <form method="post" asp-page-handler="Withdraw"><input type="hidden" name="id" value="@c.Id" /><button>Withdraw @c.Kind</button></form>
+            <details>
+                <summary>Withdraw @c.Kind</summary>
+                <form method="post" asp-page-handler="Withdraw">
+                    <input type="hidden" name="id" value="@c.Id" />
+                    <p>Withdrawing permanently deletes your uploaded @c.Kind.ToString().ToLowerInvariant() evidence. You will need to submit fresh documents to restart verification.</p>
+                    <label><input type="checkbox" name="confirm" required value="true" /> I want to withdraw this @c.Kind.ToString().ToLowerInvariant() check and delete its evidence.</label>
+                    <a asp-page="/Verification">Cancel</a>
+                    <button>Confirm withdrawal</button>
+                </form>
+            </details>
         }
         else { <p>@c.Closed?.ToString("u", System.Globalization.CultureInfo.InvariantCulture) @c.Reason @c.Note</p> }
         @if (c.State == Outcome.Rejected) { <a href="#@c.Kind" aria-label="@ActionLabels.For("Submit fresh evidence", $"for {c.Kind} check ({RequestDisplay.IrishTime(c.Received)})")">Submit fresh evidence</a> }

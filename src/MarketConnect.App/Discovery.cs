@@ -12,6 +12,7 @@ public sealed record OfferView(Listing Offer, DateOnly Today, Locality? Origin,
     // The due date when the hold is a loan. Nothing else about the loan or the borrower is shown.
     public DateOnly? OnLoanUntil { get; init; }
     public ReputationSummary? Reputation { get; init; }
+    public int HeadingLevel { get; init; } = 2;
 }
 
 // The public trust signals one Member sees about another. Signed-out viewers see the profile name only.

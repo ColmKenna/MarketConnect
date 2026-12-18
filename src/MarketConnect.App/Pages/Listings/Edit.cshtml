@@ -51,11 +51,18 @@
             <span asp-validation-for="Input.SpoilBy" id="Input_SpoilBy-error"></span>
         }
         <p>Photographs · @(Model.Kind == OfferKind.Item ? "At least one required" : "Optional"). Check for private details. We remove metadata.</p>
-        @foreach (var photo in Model.Input.PhotoIds)
+        @if (Model.Input.PhotoIds.Length > 0)
         {
-            <input type="hidden" name="Input.PhotoIds" value="@photo" />
-            <label><img width="100" src="@Url.Page("Photo", new { id = photo })" alt="Selected photograph" />
-                <input type="checkbox" name="remove" value="@photo" /> Remove</label>
+            <fieldset>
+                <legend>Current photographs</legend>
+                @for (var i = 0; i < Model.Input.PhotoIds.Length; i++)
+                {
+                    var photo = Model.Input.PhotoIds[i];
+                    <input type="hidden" name="Input.PhotoIds" value="@photo" />
+                    <label><img width="100" src="@Url.Page("Photo", new { id = photo })" alt="" />
+                        <input type="checkbox" name="remove" value="@photo" /> Remove photograph @(i + 1)</label>
+                }
+            </fieldset>
         }
         <label>Add photographs (up to five JPEG or PNG files, 6 MB each)
             <input type="file" name="uploads" accept="image/jpeg,image/png" multiple />
