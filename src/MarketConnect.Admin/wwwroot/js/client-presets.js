@@ -65,6 +65,13 @@ function checkDefaultScopes() {
     });
 }
 
+document.addEventListener('click', event => {
+    const card = event.target?.closest?.('.preset-card[data-preset]');
+    if (card) {
+        selectPreset(card.dataset.preset);
+    }
+});
+
 // Initialise preset view state on page load
 document.addEventListener('DOMContentLoaded', () => {
     const presets = getAvailablePresets();

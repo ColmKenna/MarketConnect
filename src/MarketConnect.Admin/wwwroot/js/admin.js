@@ -12,13 +12,13 @@ function initializeAdminPage() {
     initializeScopeDeletionDialog();
     initializeDialogCloseButtons();
     initializeCopyButtons();
+    initializeConfirmActions();
 }
 
 function initializeSidebar() {
     const storageKey = 'admin_sidebar_collapsed';
     const burger = document.getElementById('burger');
     const sidebar = document.getElementById('sidebar');
-    document.documentElement.classList.remove('sidebar-collapsed-preload');
 
     function isMobileViewport() {
         return window.innerWidth <= MOBILE_BREAKPOINT;
@@ -42,7 +42,6 @@ function initializeSidebar() {
 
     function setCollapsed(collapsed) {
         document.body.classList.toggle('collapsed', collapsed);
-        document.documentElement.classList.remove('sidebar-collapsed-preload');
         syncSidebarState();
 
         try {
@@ -330,6 +329,19 @@ function initializeCopyButtons() {
                 }, 2000));
             });
         });
+    });
+}
+
+function initializeConfirmActions() {
+    document.addEventListener('click', event => {
+        const trigger = event.target?.closest?.('[data-confirm]');
+        if (!trigger || trigger.disabled) {
+            return;
+        }
+
+        if (!window.confirm(trigger.dataset.confirm)) {
+            event.preventDefault();
+        }
     });
 }
 

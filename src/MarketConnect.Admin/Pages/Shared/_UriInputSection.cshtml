@@ -16,7 +16,7 @@
                 <input type="url" name="@Model.InputName" class="form-control"
                        placeholder="@Model.Placeholder"
                        aria-label="@Model.AriaLabel" aria-describedby="@errorId"/>
-                <button type="button" class="btn-danger btn-sm" onclick="removeUriRow(this)" aria-label="Remove @Model.AriaLabel.ToLowerInvariant()">&times;</button>
+                <button type="button" class="btn-danger btn-sm" data-action="remove-uri-row" aria-label="Remove @Model.AriaLabel.ToLowerInvariant()">&times;</button>
             </div>
         }
         else
@@ -27,13 +27,17 @@
                     <input type="url" name="@Model.InputName" class="form-control" value="@val"
                            placeholder="@Model.Placeholder"
                            aria-label="@Model.AriaLabel" aria-describedby="@errorId"/>
-                    <button type="button" class="btn-danger btn-sm" onclick="removeUriRow(this)" aria-label="Remove @Model.AriaLabel.ToLowerInvariant()">&times;</button>
+                    <button type="button" class="btn-danger btn-sm" data-action="remove-uri-row" aria-label="Remove @Model.AriaLabel.ToLowerInvariant()">&times;</button>
                 </div>
             }
         }
     </div>
     <button type="button" class="btn-secondary btn-sm uri-add-btn"
-            onclick="addUriRow('@Model.ContainerId', '@Model.InputName', '@Model.Placeholder')">
+            data-action="add-uri-row"
+            data-container-id="@Model.ContainerId"
+            data-input-name="@Model.InputName"
+            data-placeholder="@Model.Placeholder"
+            data-aria-label="@Model.AriaLabel">
         @Model.ButtonText
     </button>
 </fieldset>

@@ -1,91 +1,92 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import vm from 'node:vm';
 import {JSDOM} from 'jsdom';
 
-async function loadClientUriRowsScript() {
-    const containers = new Map();
-    const document = {
-        addEventListener() {
-        },
-        createElement() {
-            return {
-                className: '',
-                style: {},
-                innerHTML: '',
-                remove() {
-                    this.removed = true;
-                }
-            };
-        },
-        getElementById(id) {
-            return containers.get(id) ?? null;
-        },
-        querySelectorAll() {
-            return [];
-        }
-    };
-    const context = {
-        document, window: {}, navigator: {}, setTimeout() {
-        }
-    };
+async function loadClientUriRowsDom(body) {
     const script = await readFile(new URL('../wwwroot/js/client-uri-rows.js', import.meta.url), 'utf8');
-    vm.runInNewContext(script, context);
-
-    return {containers, context};
+    const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
+        runScripts: 'outside-only'
+    });
+    dom.window.eval(script);
+    return dom;
 }
 
-test('addUriRow appends a removable URI input using the supplied binding name and placeholder', async () => {
-    const {containers, context} = await loadClientUriRowsScript();
-    const rows = [];
-    containers.set('redirect-uris', {appendChild: row => rows.push(row)});
+test('addUriRow appends a removable URI input using DOM APIs without inline styles or onclick', async () => {
+    const dom = await loadClientUriRowsDom('<div id="redirect-uris"></div>');
 
-    context.addUriRow('redirect-uris', 'Input.RedirectUris', 'https://example.test/signin');
+    dom.window.addUriRow('redirect-uris', 'Input.RedirectUris', 'https://example.test/signin');
 
+    const rows = dom.window.document.querySelectorAll('#redirect-uris .uri-input-row');
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].className, 'uri-input-row');
-    assert.match(rows[0].innerHTML, /name="Input.RedirectUris"/);
-    assert.match(rows[0].innerHTML, /placeholder="https:\/\/example.test\/signin"/);
-    assert.match(rows[0].innerHTML, /removeUriRow\(this\)/);
+    assert.equal(rows[0].getAttribute('style'), null);
+
+    const input = rows[0].querySelector('input');
+    assert.ok(input);
+    assert.equal(input.type, 'url');
+    assert.equal(input.name, 'Input.RedirectUris');
+    assert.equal(input.placeholder, 'https://example.test/signin');
+
+    const removeBtn = rows[0].querySelector('button');
+    assert.ok(removeBtn);
+    assert.equal(removeBtn.getAttribute('onclick'), null);
+    assert.equal(removeBtn.getAttribute('data-action'), 'remove-uri-row');
 });
 
 test('addUriRow describes an added row with the group validation message', async () => {
-    const {containers, context} = await loadClientUriRowsScript();
-    const rows = [];
-    containers.set('redirect-uris-container', {appendChild: row => rows.push(row)});
-    containers.set('redirect-uris-container-error', {});
+    const dom = await loadClientUriRowsDom(
+        '<span id="redirect-uris-container-error"></span><div id="redirect-uris-container"></div>'
+    );
 
-    context.addUriRow('redirect-uris-container', 'Input.RedirectUris', 'https://example.test/signin');
+    dom.window.addUriRow('redirect-uris-container', 'Input.RedirectUris', 'https://example.test/signin');
 
-    assert.match(rows[0].innerHTML, /aria-describedby="redirect-uris-container-error"/);
+    const input = dom.window.document.querySelector('#redirect-uris-container input');
+    assert.equal(input.getAttribute('aria-describedby'), 'redirect-uris-container-error');
 });
 
 test('addUriRow omits the description when the group has no message element', async () => {
-    const {containers, context} = await loadClientUriRowsScript();
-    const rows = [];
-    containers.set('redirect-uris-container', {appendChild: row => rows.push(row)});
+    const dom = await loadClientUriRowsDom('<div id="redirect-uris-container"></div>');
 
-    context.addUriRow('redirect-uris-container', 'Input.RedirectUris', 'https://example.test/signin');
+    dom.window.addUriRow('redirect-uris-container', 'Input.RedirectUris', 'https://example.test/signin');
 
-    assert.doesNotMatch(rows[0].innerHTML, /aria-describedby/);
+    const input = dom.window.document.querySelector('#redirect-uris-container input');
+    assert.equal(input.hasAttribute('aria-describedby'), false);
+});
+
+test('delegated click listeners add and remove URI rows without inline handlers', async () => {
+    const dom = await loadClientUriRowsDom(`
+        <fieldset>
+            <div id="redirect-uris-container"></div>
+            <button type="button" class="uri-add-btn"
+                    data-action="add-uri-row"
+                    data-container-id="redirect-uris-container"
+                    data-input-name="Input.RedirectUris"
+                    data-placeholder="https://example.test/signin"
+                    data-aria-label="Redirect URI">+ Add Redirect URI</button>
+        </fieldset>
+    `);
+
+    dom.window.document.querySelector('[data-action="add-uri-row"]').click();
+    assert.equal(dom.window.document.querySelectorAll('#redirect-uris-container .uri-input-row').length, 1);
+
+    dom.window.document.querySelector('[data-action="remove-uri-row"]').click();
+    assert.equal(dom.window.document.querySelectorAll('#redirect-uris-container .uri-input-row').length, 0);
 });
 
 test('removeUriRow removes the closest URI row when one exists', async () => {
-    const {context} = await loadClientUriRowsScript();
-    const row = {
-        removed: false,
-        nextElementSibling: null,
-        previousElementSibling: null,
-        closest: () => null,
-        remove() {
-            this.removed = true;
-        }
-    };
+    const dom = await loadClientUriRowsDom(`
+        <div id="redirect-uris-container">
+            <div class="uri-input-row">
+                <input type="url" />
+                <button type="button" data-action="remove-uri-row">&times;</button>
+            </div>
+        </div>
+    `);
 
-    context.removeUriRow({closest: selector => selector === '.uri-input-row' ? row : null});
+    const button = dom.window.document.querySelector('[data-action="remove-uri-row"]');
+    dom.window.removeUriRow(button);
 
-    assert.equal(row.removed, true);
+    assert.equal(dom.window.document.querySelectorAll('.uri-input-row').length, 0);
 });
 
 test('selectPreset reads available presets from application/json script element', async () => {
@@ -146,5 +147,34 @@ test('selectPreset syncs aria-pressed across preset cards using admin syncPreset
     assert.equal(webCard.getAttribute('aria-pressed'), 'false');
     assert.equal(m2mCard.classList.contains('active'), true);
     assert.equal(m2mCard.getAttribute('aria-pressed'), 'true');
+});
+
+test('clicking a preset card selects the preset via delegated click listener', async () => {
+    const adminScript = await readFile(new URL('../wwwroot/js/admin.js', import.meta.url), 'utf8');
+    const presetScript = await readFile(new URL('../wwwroot/js/client-presets.js', import.meta.url), 'utf8');
+    const dom = new JSDOM(`<!doctype html><html><body>
+        <script id="available-presets-data" type="application/json">
+            [
+                {"id":"web","requirePkce":true,"requireClientSecret":true,"grantTypes":["authorization_code"]},
+                {"id":"m2m","requirePkce":false,"requireClientSecret":true,"grantTypes":["client_credentials"]}
+            ]
+        </script>
+        <input id="selected-preset-input" value="web" />
+        <button id="preset-web" class="preset-card active" aria-pressed="true" data-preset="web"></button>
+        <button id="preset-m2m" class="preset-card" aria-pressed="false" data-preset="m2m"></button>
+        <input id="input-require-pkce" type="checkbox" checked />
+        <input id="input-require-secret" type="checkbox" checked />
+        <input id="grant-auth-code" type="checkbox" checked />
+        <input id="grant-client-creds" type="checkbox" />
+        <div id="uri-configuration-section"></div>
+    </body></html>`, {runScripts: 'outside-only'});
+
+    dom.window.eval(adminScript);
+    dom.window.eval(presetScript);
+    dom.window.document.getElementById('preset-m2m').click();
+
+    assert.equal(dom.window.document.getElementById('selected-preset-input').value, 'm2m');
+    assert.equal(dom.window.document.getElementById('uri-configuration-section').style.display, 'none');
+    assert.equal(dom.window.document.getElementById('preset-m2m').classList.contains('active'), true);
 });
 

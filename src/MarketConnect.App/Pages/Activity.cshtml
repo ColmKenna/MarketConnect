@@ -31,13 +31,10 @@
 {
     <form method="post" id="seen"><input type="hidden" name="receipt" value="@Model.Receipt" /></form>
     <p role="status" id="updated"></p>
-    <script>
-    window.addEventListener('load', async () => {
-        try {
-            const response = await fetch('/Activity', {method:'POST', body:new FormData(document.getElementById('seen'))});
-            if (!response.ok) throw new Error();
-            document.querySelector('header a[href="/Activity"]').textContent = 'Activity (' + await response.json() + ')';
-        } catch { document.querySelector('#updated').textContent = 'Could not mark entries seen. Reload to retry.'; }
-    });
-    </script>
+}
+@section Scripts {
+    @if (Model.Entries.Any(x => !x.Seen))
+    {
+        <script src="~/js/activity.js" asp-append-version="true"></script>
+    }
 }

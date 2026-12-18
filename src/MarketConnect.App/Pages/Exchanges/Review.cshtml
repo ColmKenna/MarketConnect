@@ -6,14 +6,12 @@
     ViewData["Title"] = Model.Review is { } loaded ? $"Review exchange for {loaded.ListingTitle}" : "Review exchange";
     var exchangeId = Model.Review?.ExchangeId.ToString() ?? RouteData.Values["id"]?.ToString();
 }
-<style>
-    .review-fieldset { border: 1px solid #c8d8cf; border-radius: .5rem; padding: .75rem 1rem; margin: 1rem 0; min-width: 0; max-width: 100%; box-sizing: border-box }
-    .review-fieldset legend { font-weight: 650; padding: 0 .25rem }
-    .rating-group { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .25rem }
-    .rating-option { display: inline-flex; align-items: center; gap: .35rem; margin: 0; min-height: 2.75rem; font-weight: 500; cursor: pointer }
-    .review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 1.25rem }
-    .review-fieldset input:focus-visible, .review-actions a:focus-visible, .review-actions button:focus-visible, textarea:focus-visible { outline: 3px solid #146050; outline-offset: 2px }
-</style>
+@section Styles {
+    <link rel="stylesheet" href="~/css/review.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/review.js" asp-append-version="true"></script>
+}
 <a asp-page="/Exchanges/Details" asp-route-id="@exchangeId">Back to exchange</a>
 @if (Model.Review is not { } review)
 {
@@ -127,13 +125,3 @@
         <a asp-page="/Exchanges/Details" asp-route-id="@review.ExchangeId">Maybe later</a>
     </div>
 </form>
-
-<script>
-    document.querySelector('[data-review-form]')?.addEventListener('submit', function (e) {
-        var btn = this.querySelector('button[type=submit]');
-        if (!btn || btn.disabled) { e.preventDefault(); return; }
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
-        window.announceStatus?.('Saving review...', 'polite');
-    });
-</script>

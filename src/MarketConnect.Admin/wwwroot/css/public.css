@@ -160,6 +160,10 @@ body.public-page .public-container {
     color: var(--text-dim-on-light);
 }
 
+.signout-iframe {
+    display: none;
+}
+
 @media (max-width: 480px) {
     body.public-page {
         padding: 16px 12px;

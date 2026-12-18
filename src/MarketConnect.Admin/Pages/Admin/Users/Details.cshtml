@@ -195,7 +195,7 @@
                 <p class="text-muted user-detail-description" id="delete-user-desc">Once you delete a user, there is
                     no going back. Please be certain.</p>
                 <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Id"
-                      onsubmit="return confirmDelete(this);">
+                      data-confirm-delete-form>
                     <div class="delete-confirmation-row">
                         <label for="deleteConfirmInput" class="visually-hidden">Type DELETE to confirm user deletion</label>
                         <input type="text" id="deleteConfirmInput" asp-for="DeleteConfirmation" class="form-control form-control-grow"

@@ -9,10 +9,27 @@ namespace MarketConnect.App.Tests;
 [Collection(RequestSiteCollection.Name)]
 public sealed class LiveRegionAndValidationAlertTests(RequestSite site)
 {
-    private static void AssertLayoutLiveRegions(IDocument doc, string html)
+    private static async Task AssertLayoutLiveRegionsAsync(IDocument doc, HttpClient client)
     {
-        Assert.Contains(".visually-hidden", html);
-        Assert.Contains("window.announceStatus", html);
+        IElement? stylesheet = doc.QuerySelector("head link[rel='stylesheet'][href^='/css/site.css']");
+        Assert.NotNull(stylesheet);
+        string siteCssHref = stylesheet.GetAttribute("href")!;
+        Assert.Contains("?v=", siteCssHref);
+
+        IElement? siteScript = doc.QuerySelector("script[src^='/js/site.js']");
+        Assert.NotNull(siteScript);
+        string siteJsSrc = siteScript.GetAttribute("src")!;
+        Assert.Contains("?v=", siteJsSrc);
+
+        using HttpResponseMessage cssResponse = await client.GetAsync(siteCssHref);
+        Assert.Equal(HttpStatusCode.OK, cssResponse.StatusCode);
+        Assert.False(cssResponse.Headers.CacheControl?.NoStore ?? false);
+        Assert.Contains(".visually-hidden", await cssResponse.Content.ReadAsStringAsync());
+
+        using HttpResponseMessage jsResponse = await client.GetAsync(siteJsSrc);
+        Assert.Equal(HttpStatusCode.OK, jsResponse.StatusCode);
+        Assert.False(jsResponse.Headers.CacheControl?.NoStore ?? false);
+        Assert.Contains("window.announceStatus", await jsResponse.Content.ReadAsStringAsync());
 
         IElement? polite = doc.QuerySelector("#live-status-polite");
         Assert.NotNull(polite);
@@ -40,12 +57,32 @@ public sealed class LiveRegionAndValidationAlertTests(RequestSite site)
         var c = await ReviewCase.CompleteAsync(site, TimeProvider.System);
         using var author = site.Client(c.Sharer.Subject);
 
-        string html = await author.GetStringAsync($"/Exchanges/Review/{c.Exchange.Id}");
+        using HttpResponseMessage response = await author.GetAsync($"/Exchanges/Review/{c.Exchange.Id}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore ?? false);
+
+        string html = await response.Content.ReadAsStringAsync();
         using var doc = new HtmlParser().ParseDocument(html);
 
-        AssertLayoutLiveRegions(doc, html);
+        await AssertLayoutLiveRegionsAsync(doc, author);
         Assert.Empty(EmptyValidationAlerts(doc));
-        Assert.Contains("window.announceStatus?.('Saving review...', 'polite')", html);
+        Assert.Null(doc.QuerySelector("main style"));
+
+        IElement? reviewStylesheet = doc.QuerySelector("head link[rel='stylesheet'][href^='/css/review.css']");
+        Assert.NotNull(reviewStylesheet);
+        string reviewCssHref = reviewStylesheet.GetAttribute("href")!;
+        Assert.Contains("?v=", reviewCssHref);
+        using HttpResponseMessage reviewCssResponse = await author.GetAsync(reviewCssHref);
+        Assert.Equal(HttpStatusCode.OK, reviewCssResponse.StatusCode);
+        Assert.Contains(".review-fieldset", await reviewCssResponse.Content.ReadAsStringAsync());
+
+        IElement? reviewScript = doc.QuerySelector("script[src^='/js/review.js']");
+        Assert.NotNull(reviewScript);
+        string reviewJsSrc = reviewScript.GetAttribute("src")!;
+        Assert.Contains("?v=", reviewJsSrc);
+        using HttpResponseMessage reviewJsResponse = await author.GetAsync(reviewJsSrc);
+        Assert.Equal(HttpStatusCode.OK, reviewJsResponse.StatusCode);
+        Assert.Contains("window.announceStatus?.('Saving review...', 'polite')", await reviewJsResponse.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -83,13 +120,20 @@ public sealed class LiveRegionAndValidationAlertTests(RequestSite site)
         string html = await member.GetStringAsync("/Listings/Edit?kind=Produce");
         using var doc = new HtmlParser().ParseDocument(html);
 
-        AssertLayoutLiveRegions(doc, html);
+        await AssertLayoutLiveRegionsAsync(doc, member);
         Assert.Empty(EmptyValidationAlerts(doc));
 
         IElement? townError = doc.QuerySelector("#town-error");
         Assert.NotNull(townError);
         Assert.Equal("alert", townError.GetAttribute("role"));
-        Assert.Contains("town suggestions available.", html);
+
+        IElement? localityScript = doc.QuerySelector("script[src^='/js/locality.js']");
+        Assert.NotNull(localityScript);
+        string localityJsSrc = localityScript.GetAttribute("src")!;
+        Assert.Contains("?v=", localityJsSrc);
+        using HttpResponseMessage localityJsResponse = await member.GetAsync(localityJsSrc);
+        Assert.Equal(HttpStatusCode.OK, localityJsResponse.StatusCode);
+        Assert.Contains("town suggestions available.", await localityJsResponse.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -117,7 +161,7 @@ public sealed class LiveRegionAndValidationAlertTests(RequestSite site)
         string html = await client.GetStringAsync($"/Listings/Request/{listing.Id}");
         using var doc = new HtmlParser().ParseDocument(html);
 
-        AssertLayoutLiveRegions(doc, html);
+        await AssertLayoutLiveRegionsAsync(doc, client);
         Assert.NotNull(doc.QuerySelector("form[method='post']"));
         Assert.Empty(EmptyValidationAlerts(doc));
     }

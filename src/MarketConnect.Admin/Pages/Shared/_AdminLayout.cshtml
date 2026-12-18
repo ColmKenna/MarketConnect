@@ -12,16 +12,7 @@
     @await RenderSectionAsync("Styles", false)
 </head>
 <body>
-<script>
-    (function () {
-        try {
-            if (localStorage.getItem('admin_sidebar_collapsed') === 'true') {
-                document.body.classList.add('collapsed');
-            }
-        } catch (e) {
-        }
-    })();
-</script>
+<script src="~/js/sidebar-preload.js" asp-append-version="true"></script>
 <a class="skip-link" href="#main-content">Skip to main content</a>
 
 <!-- ===== Sidebar ===== -->
