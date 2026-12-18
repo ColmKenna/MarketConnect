@@ -144,9 +144,9 @@ public interface IUserDetailsService
     Task<UserSuspendResult> SuspendUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     Unlocks a locked-out user account.
+    ///     Unlocks a locked-out user account. Blocked when the target is the current administrator.
     /// </summary>
-    Task<UserUnlockResult> UnlockUserAsync(UserId userId, CancellationToken cancellationToken = default);
+    Task<UserUnlockResult> UnlockUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Deletes a user account entirely. Blocked when the target is the current administrator.

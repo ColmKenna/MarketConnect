@@ -172,11 +172,12 @@ public sealed class MemberAccess(ApplicationDbContext db, PersistedGrantDbContex
 
         var state = await db.Users.AsNoTracking()
             .Where(u => u.Id == subjectId)
-            .Select(u => new { u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion, u.Email })
+            .Select(u => new { u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion, u.Email, u.LockoutEnd })
             .SingleOrDefaultAsync(ct);
 
         return state is { RegistrationConsentUtc: not null, EmailConfirmed: true, Email.Length: > 0 }
-            && state.SessionVersion == parsedVersion;
+            && state.SessionVersion == parsedVersion
+            && !(state.LockoutEnd > clock.GetUtcNow());
     }
 
     // Serialize password attempts and link transitions, including across identity host instances.

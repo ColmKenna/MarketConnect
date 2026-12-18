@@ -14,6 +14,7 @@ using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Registration;
+using MarketConnect.Admin.Services.Users;
 using MarketConnect.Admin.Tests.Infrastructure;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -386,6 +387,64 @@ public sealed class MemberSessionIssuanceTests(Task02SqlServerFactory factory) :
             using JsonDocument body = JsonDocument.Parse(await staffResp.Content.ReadAsStringAsync());
             Assert.False(body.RootElement.GetProperty("active").GetBoolean());
         }
+    }
+
+    [Fact]
+    public async Task AdminRevocationPasswordResetAndSuspensionImmediatelyInvalidateMemberSessions()
+    {
+        ApplicationUser revokedMember = await CreateConfirmedMemberAsync(NewEmail("admin-revoke"), "RevokeAda");
+        ApplicationUser resetMember = await CreateConfirmedMemberAsync(NewEmail("admin-reset"), "ResetAda");
+        ApplicationUser suspendedMember = await CreateConfirmedMemberAsync(NewEmail("admin-suspend"), "SuspendAda");
+
+        using HttpClient client = CreateCookieClient();
+        string issuer = await GetIssuerAsync();
+        string clientToken = await RequestClientCredentialsTokenAsync(client);
+
+        // Capture a pre-suspension authorization code to verify MemberProfileService rejects suspended users too.
+        using HttpClient suspendedBrowser = CreateCookieClient();
+        (string suspendedCode, string suspendedVerifier) = await AuthorizeViaMemberLoginAsync(
+            suspendedBrowser, suspendedMember.Email!, MemberPassword, rememberMe: false);
+
+        string revokedVersion = revokedMember.SessionVersion!.Value.ToString("N");
+        string resetVersion = resetMember.SessionVersion!.Value.ToString("N");
+        string suspendedVersion = suspendedMember.SessionVersion!.Value.ToString("N");
+
+        await using (AsyncServiceScope scope = _app.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IUserDetailsService>();
+
+            UserAccessRevokeResult revokeResult = await service.RevokeUserAccessAsync(
+                new UserActionContext(UserId.Create(revokedMember.Id), UserId.Create("other-admin")));
+            Assert.True(revokeResult.Success, revokeResult.ErrorMessage);
+
+            PasswordResetResult resetResult = await service.ResetPasswordAsync(
+                UserId.Create(resetMember.Id), "RotatedPass9!");
+            Assert.True(resetResult.Success, resetResult.ErrorMessage);
+
+            UserSuspendResult suspendResult = await service.SuspendUserAsync(
+                new UserActionContext(UserId.Create(suspendedMember.Id), UserId.Create("other-admin")));
+            Assert.True(suspendResult.Success, suspendResult.ErrorMessage);
+        }
+
+        foreach ((string subject, string version) in new[]
+        {
+            (revokedMember.Id, revokedVersion),
+            (resetMember.Id, resetVersion),
+            (suspendedMember.Id, suspendedVersion)
+        })
+        {
+            using HttpResponseMessage resp = await PostWithBearerAsync(
+                client, clientToken, new { issuer, subject, sessionVersion = version });
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using JsonDocument body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.False(body.RootElement.GetProperty("active").GetBoolean());
+        }
+
+        using HttpResponseMessage suspendedTokenResp = await PostAuthorizationCodeAsync(
+            suspendedBrowser, suspendedCode, suspendedVerifier);
+        Assert.Equal(HttpStatusCode.BadRequest, suspendedTokenResp.StatusCode);
+        using JsonDocument tokenError = JsonDocument.Parse(await suspendedTokenResp.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_grant", tokenError.RootElement.GetProperty("error").GetString());
     }
 
     private HttpClient CreateCookieClient() => _app.CreateClient(new WebApplicationFactoryClientOptions
