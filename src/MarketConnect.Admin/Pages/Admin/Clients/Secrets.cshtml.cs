@@ -35,8 +35,6 @@ public class SecretsModel(
 
     [TempData] public string? SecretRevealHandle { get; set; }
 
-    [TempData] public string? RevokeErrorMessage { get; set; }
-
     public ClientSecretsModel Client { get; private set; } = default!;
 
     public int ActiveTabIndex { get; private set; }
@@ -116,7 +114,7 @@ public class SecretsModel(
             if (result.ErrorMessage is "Client not found." or "Secret not found.")
                 return NotFound();
 
-            RevokeErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
 
         return RedirectToPage(new { id = Id });

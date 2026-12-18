@@ -3,7 +3,7 @@
 @using MarketConnect.Domain
 @model MarketConnect.Admin.Pages.Moderation.CaseModel
 @{
-    ViewData["Title"] = "Moderation case";
+    ViewData["Title"] = Model.Conflict?.Title ?? "Moderation case";
     ViewData["Breadcrumbs"] = new List<Breadcrumb>
     {
         new("Moderation", "/Moderation/Index"),
@@ -11,7 +11,11 @@
     };
 }
 
-@if (Model.Detail is { } item)
+@if (Model.Conflict is { } conflict)
+{
+    <partial name="_ConflictBanner" model="conflict" />
+}
+else if (Model.Detail is { } item)
 {
     <h1>@item.SubjectKind case · @item.SubjectTitle</h1>
     <p>
@@ -21,14 +25,7 @@
         <span>Claim active until @item.ClaimUntil.ToString("u")</span>
     </p>
 
-    @if (TempData["Notice"] is string notice)
-    {
-        <p role="status">@notice</p>
-    }
-    @if (Model.Error != null)
-    {
-        <p role="alert">@Model.Error</p>
-    }
+    <partial name="_StatusBanners" model="TempData.ReadStatusBanners(errorMessage: Model.Error)" />
 
     @if (!string.IsNullOrEmpty(item.SubjectDescription))
     {

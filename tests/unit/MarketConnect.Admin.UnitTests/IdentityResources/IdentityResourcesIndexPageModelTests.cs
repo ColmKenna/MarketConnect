@@ -1,3 +1,4 @@
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Pages.Admin.IdentityResources;
 using MarketConnect.Admin.Services.IdentityResources;
@@ -74,13 +75,16 @@ public class IdentityResourcesIndexPageModelTests
             .Setup(s => s.DeleteIdentityResourceAsync("openid", It.IsAny<CancellationToken>()))
             .ReturnsAsync(IdentityResourceDeleteResult.Blocked);
 
-        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostDeleteAsync("openid", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
-        Assert.NotNull(model.DeleteErrorMessage);
-        Assert.Contains("openid", model.DeleteErrorMessage);
+        Assert.NotNull(model.TempData.GetErrorMessage());
+        Assert.Contains("openid", model.TempData.GetErrorMessage());
     }
 
     [Fact]

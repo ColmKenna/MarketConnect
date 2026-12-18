@@ -20,20 +20,13 @@
     <partial name="_BackLink" />
 </div>
 
-@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
-{
-    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
-}
+<partial name="_StatusBanners" />
 
 @if (!string.IsNullOrWhiteSpace(Model.GeneratedSecret))
 {
-    <div class="alert alert-success" role="alert" id="generated-secret-banner">
-        <div class="alert-success-title">New secret generated — copy it now, it will not be shown again.</div>
-        <div class="alert-success-row">
-            <code id="generated-secret-value">@Model.GeneratedSecret</code>
-            <button type="button" class="btn-secondary" id="copy-secret-btn" data-copy-target="generated-secret-value">
-                Copy
-            </button>
-        </div>
-    </div>
+    <partial name="_SecretRevealBanner" model='new SecretRevealBannerModel(
+        Model.GeneratedSecret,
+        description: "A new secret has been generated for API resource <strong><code>{0}</code></strong>. Below is the one-time value.",
+        descriptionArgs: new[] { Model.Editor.Name },
+        title: "API Resource Secret Generated")' />
 }

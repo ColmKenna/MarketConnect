@@ -1,3 +1,4 @@
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Pages.Admin.Grants;
 using MarketConnect.Admin.Services.Clients;
@@ -87,14 +88,15 @@ public class GrantsIndexPageModelTests
             PageNumber = 2,
             SubjectId = "user-456",
             ClientId = "client-app",
-            TypeFilter = "refresh_token"
+            TypeFilter = "refresh_token",
+            TempData = TestTempData.Create()
         };
 
         IActionResult result = await model.OnPostRevokeAsync(GrantKey.Create("grant-123"), CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
-        Assert.NotNull(model.SuccessMessage);
-        Assert.Contains("revoked successfully", model.SuccessMessage);
+        Assert.NotNull(model.TempData.GetStatusMessage());
+        Assert.Contains("revoked successfully", model.TempData.GetStatusMessage());
         Assert.Equal(2, redirect.RouteValues!["PageNumber"]);
         Assert.Equal("user-456", redirect.RouteValues["SubjectId"]);
         Assert.Equal("client-app", redirect.RouteValues["ClientId"]);

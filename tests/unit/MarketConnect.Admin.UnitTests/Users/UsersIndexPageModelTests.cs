@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Pages.Admin.Users;
 using MarketConnect.Admin.Services.Users;
@@ -91,12 +92,16 @@ public class UsersIndexPageModelTests
         mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.Succeeded);
 
-        var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostUnlockAsync("u1", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
-        Assert.NotNull(model.StatusMessage);
+        Assert.NotNull(model.TempData.GetStatusMessage());
+        Assert.Null(model.TempData.GetErrorMessage());
         mock.Verify(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -108,7 +113,10 @@ public class UsersIndexPageModelTests
         mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("invalid"), null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.NotFound);
 
-        var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostUnlockAsync("invalid", CancellationToken.None);
 
@@ -124,12 +132,16 @@ public class UsersIndexPageModelTests
                 UserUnlockStatus.Failed,
                 new[] { "The lockout state could not be updated." }));
 
-        var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostUnlockAsync("u1", CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);
-        Assert.Contains("could not be updated", model.StatusMessage);
+        Assert.Contains("could not be updated", model.TempData.GetErrorMessage());
+        Assert.Null(model.TempData.GetStatusMessage());
     }
 
     [Fact]
@@ -153,13 +165,15 @@ public class UsersIndexPageModelTests
             PageContext = new PageContext(actionContext)
             {
                 ViewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), modelState)
-            }
+            },
+            TempData = TestTempData.Create(httpContext)
         };
 
         IActionResult result = await model.OnPostUnlockAsync("admin", CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);
-        Assert.Equal("You cannot unlock your own account.", model.StatusMessage);
+        Assert.Equal("You cannot unlock your own account.", model.TempData.GetErrorMessage());
+        Assert.Null(model.TempData.GetStatusMessage());
         mock.Verify(s => s.UnlockUserAsync(
             new UserActionContext(UserId.Create("admin"), UserId.Create("admin")),
             It.IsAny<CancellationToken>()), Times.Once);

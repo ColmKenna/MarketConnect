@@ -189,10 +189,16 @@ public class ApisEditorIntegrationTests : IDisposable
         IDocument document = await GetDocumentAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        IElement? banner = document.QuerySelector("#generated-secret-banner");
+        IElement? banner = document.QuerySelector("#secret-reveal-banner");
         Assert.NotNull(banner);
-        string? secretValue = document.QuerySelector("#generated-secret-value")?.TextContent;
-        Assert.False(string.IsNullOrWhiteSpace(secretValue));
+        Assert.Equal("status", banner.GetAttribute("role"));
+        Assert.Contains("API Resource Secret Generated", banner.TextContent);
+        var secretInput = document.QuerySelector("#generated-secret-input") as IHtmlInputElement;
+        Assert.NotNull(secretInput);
+        Assert.False(string.IsNullOrWhiteSpace(secretInput.Value));
+        IElement? copyButton = document.QuerySelector("#copy-secret-btn");
+        Assert.NotNull(copyButton);
+        Assert.Equal("generated-secret-input", copyButton.GetAttribute("data-copy-target"));
     }
 
     [Fact]
@@ -218,7 +224,7 @@ public class ApisEditorIntegrationTests : IDisposable
         HttpResponseMessage response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         IDocument document = await GetDocumentAsync(response);
-        Assert.Null(document.QuerySelector("#generated-secret-banner"));
+        Assert.Null(document.QuerySelector("#secret-reveal-banner"));
 
         await factory.RunInScopeAsync(async services =>
         {
@@ -252,7 +258,7 @@ public class ApisEditorIntegrationTests : IDisposable
         HttpResponseMessage secondResponse = await client.GetAsync($"/Admin/Apis/Editor?name={name}&tab=secrets");
         IDocument secondDocument = await GetDocumentAsync(secondResponse);
 
-        Assert.Null(secondDocument.QuerySelector("#generated-secret-banner"));
+        Assert.Null(secondDocument.QuerySelector("#secret-reveal-banner"));
     }
 
     // ---------- Type-to-confirm delete modal (server-side contract) ----------

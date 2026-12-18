@@ -42,8 +42,6 @@ public class EditorModel : PageModel
 
     [TempData] public string? SecretRevealHandle { get; set; }
 
-    [TempData] public string? ErrorMessage { get; set; }
-
     [BindProperty] public BasicsInputModel Basics { get; set; } = new();
 
     [BindProperty] public SecretInputModel Secret { get; set; } = new();
@@ -280,7 +278,7 @@ public class EditorModel : PageModel
 
     private IActionResult RedirectToTabWithError(string tab, string message)
     {
-        ErrorMessage = message;
+        TempData.SetErrorMessage(message);
         return RedirectToEditorTab(tab);
     }
 

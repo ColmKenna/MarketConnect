@@ -1,15 +1,21 @@
 @page "{id:guid}"
 @model MarketConnect.Admin.Pages.Admin.Suspensions.MemberModel
 @{
-    ViewData["Title"] = "Review Member";
+    ViewData["Title"] = Model.Conflict?.Title ?? "Review Member";
     ViewData["Breadcrumbs"] = new List<Breadcrumb>
     {
         new("Admin", "/Admin/Index"),
         new("Suspensions", "/Admin/Suspensions/Index"),
-        new(Model.Member.ProfileName)
+        new(Model.Conflict?.Title ?? Model.Member.ProfileName)
     };
 }
 
+@if (Model.Conflict is { } conflict)
+{
+    <partial name="_ConflictBanner" model="conflict" />
+}
+else
+{
 <page-header title="@Model.Member.ProfileName" sub="@($"Profile ID {Model.Member.Id}")">
     <partial name="_BackLink" model='new BackLinkModel("./Index", "Back to suspensions")' />
 </page-header>
@@ -59,3 +65,4 @@ else { <p>Active Member</p> }
     }
 </form>
 <a asp-page="History" asp-route-id="@Model.Member.Id">View suspension history</a>
+}

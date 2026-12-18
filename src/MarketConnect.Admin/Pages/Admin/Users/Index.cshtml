@@ -13,12 +13,7 @@
 </page-header>
 
 <div class="panel">
-    @if (!string.IsNullOrEmpty(Model.StatusMessage))
-    {
-        <div class="alert alert-success alert-dismissible" role="alert">
-            @Model.StatusMessage
-        </div>
-    }
+    <partial name="_StatusBanners" />
 
     <partial name="_ListFilter" model='new ListFilterModel("user-filter", "Filter users", "Filter by name, username, or email", Model.Filter)' />
 

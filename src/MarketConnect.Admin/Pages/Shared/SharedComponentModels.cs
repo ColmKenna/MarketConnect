@@ -70,6 +70,8 @@ public class AuthCardHeaderModel
 
 public class SecretRevealBannerModel
 {
+    public const string DefaultTitle = "Client Secret Generated";
+
     public string? SecretValue { get; }
     public string? ClientId { get; }
 
@@ -79,16 +81,20 @@ public class SecretRevealBannerModel
     /// <summary>Runtime values substituted into <see cref="Description" />, HTML-encoded on render.</summary>
     public IReadOnlyList<string> DescriptionArgs { get; }
 
+    public string Title { get; }
+
     public SecretRevealBannerModel(
         string? secretValue,
         string? clientId = null,
         string? description = null,
-        IReadOnlyList<string>? descriptionArgs = null)
+        IReadOnlyList<string>? descriptionArgs = null,
+        string? title = null)
     {
         SecretValue = secretValue;
         ClientId = clientId;
         Description = description;
         DescriptionArgs = descriptionArgs ?? Array.Empty<string>();
+        Title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title;
     }
 }
 

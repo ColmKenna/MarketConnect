@@ -1,5 +1,7 @@
 using MarketConnect.Admin.Pages.Admin.Clients;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Clients;
+using MarketConnect.Admin.Tests.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Moq;
@@ -122,12 +124,12 @@ public class ClientsDetailsPageModelTests
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Failed("Client not found."));
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE" };
+        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE", TempData = TestTempData.Create() };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
-        Assert.Null(pageModel.DeleteBlockedMessage);
+        Assert.Null(pageModel.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -140,14 +142,14 @@ public class ClientsDetailsPageModelTests
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Failed(blockReason));
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE" };
+        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE", TempData = TestTempData.Create() };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Null(redirect.PageName); // Redirects back to the current Details page
         Assert.Equal("coop.market.razor", redirect.RouteValues?["id"]);
-        Assert.Equal(blockReason, pageModel.DeleteBlockedMessage);
+        Assert.Equal(blockReason, pageModel.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -158,7 +160,7 @@ public class ClientsDetailsPageModelTests
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Succeeded());
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = " DELETE " };
+        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = " DELETE ", TempData = TestTempData.Create() };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
@@ -177,13 +179,13 @@ public class ClientsDetailsPageModelTests
     public async Task OnPostDeleteAsync_InvalidTypedConfirmation_DoesNotCallService(string? confirmation)
     {
         var mockService = new Mock<IClientOverviewService>();
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = confirmation };
+        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = confirmation, TempData = TestTempData.Create() };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("coop.market.razor", redirect.RouteValues?["id"]);
-        Assert.Equal("Type DELETE exactly to confirm permanent deletion.", pageModel.DeleteBlockedMessage);
+        Assert.Equal("Type DELETE exactly to confirm permanent deletion.", pageModel.TempData.GetErrorMessage());
         mockService.Verify(
             s => s.DeleteClientAsync(It.IsAny<ClientId>(), It.IsAny<CancellationToken>()),
             Times.Never);

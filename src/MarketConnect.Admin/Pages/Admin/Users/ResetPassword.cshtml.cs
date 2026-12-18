@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -53,7 +54,7 @@ public class ResetPasswordModel(IUserDetailsService userDetailsService) : PageMo
             return await LoadPageAsync(cancellationToken);
         }
 
-        TempData["StatusMessage"] = "Password has been successfully reset.";
+        TempData.SetStatusMessage("Password has been successfully reset.");
         return RedirectToPage("./Details", new { id = Id });
     }
 

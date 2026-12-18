@@ -4,13 +4,17 @@
 @model MarketConnect.Admin.Pages.VerificationModel
 @{
     Layout = "Shared/_AdminLayout";
-    ViewData["Title"] = "Verification reviews";
+    ViewData["Title"] = Model.Conflict?.Title ?? "Verification reviews";
     ViewData["Breadcrumbs"] = new List<Breadcrumb>
     {
         new("Verification reviews")
     };
 }
-@if (Model.Review is not { } result)
+@if (Model.Conflict is { } conflict)
+{
+    <partial name="_ConflictBanner" model="conflict" />
+}
+else if (Model.Review is not { } result)
 {
     <h1>Verification reviews</h1>
     @if (Model.Queue.Count == 0) { <p>No pending applications.</p> }

@@ -1,0 +1,16 @@
+@model MarketConnect.Admin.Pages.Shared.ConflictBannerModel
+
+<section class="panel panel-padded conflict-panel">
+    <h1>@Model.Title</h1>
+    <div class="alert alert-error" role="alert">@Model.Message</div>
+    <p class="conflict-recovery">
+        @if (Model.RecoveryRouteValues is not null)
+        {
+            <a asp-page="@Model.RecoveryPage" asp-all-route-data="@Model.RecoveryRouteValues" class="btn-secondary">@Model.RecoveryLinkText</a>
+        }
+        else
+        {
+            <a asp-page="@Model.RecoveryPage" class="btn-secondary">@Model.RecoveryLinkText</a>
+        }
+    </p>
+</section>

@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Configuration;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services;
 using MarketConnect.Admin.Services.Grants;
 using Microsoft.AspNetCore.Mvc;
@@ -27,10 +28,6 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)] public string? TypeFilter { get; set; }
 
     public ListResult<GrantListItem> Grants { get; private set; } = default!;
-
-    [TempData] public string? SuccessMessage { get; set; }
-
-    [TempData] public string? ErrorMessage { get; set; }
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
@@ -72,7 +69,7 @@ public class IndexModel : PageModel
                 PageNumber = remaining.TotalPages;
         }
 
-        SuccessMessage = "Grant revoked successfully.";
+        TempData.SetStatusMessage("Grant revoked successfully.");
         return RedirectToPage(new
         {
             PageNumber,

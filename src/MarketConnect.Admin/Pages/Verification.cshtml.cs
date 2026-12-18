@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.App;
 using MarketConnect.Data;
 using MarketConnect.Domain;
@@ -18,6 +19,7 @@ public sealed class VerificationModel(UserManager<ApplicationUser> users, Verifi
     public DateTimeOffset Now => workflow.Now;
     public List<VerificationCase> Queue { get; private set; } = [];
     public ReviewResult? Review { get; private set; }
+    public ConflictBannerModel? Conflict { get; private set; }
     public string? RegisteredName { get; private set; }
     public string? Place => Localities.Get(Review?.Locality)?.Name;
     public static DateOnly Dublin(DateTimeOffset at) => DateOnly.FromDateTime(
@@ -46,8 +48,17 @@ public sealed class VerificationModel(UserManager<ApplicationUser> users, Verifi
         return ConflictResult();
     }
 
-    private ContentResult ConflictResult() => new() { StatusCode = 409, ContentType = "text/html",
-        Content = "<p>Review unavailable or changed. <a href='/Verification'>Refresh queue</a></p>" };
+    private PageResult ConflictResult()
+    {
+        Conflict = new ConflictBannerModel(
+            "Review Unavailable",
+            "Review unavailable or changed.",
+            "/Verification",
+            "Refresh queue");
+        PageResult result = Page();
+        result.StatusCode = StatusCodes.Status409Conflict;
+        return result;
+    }
 
     public async Task<IActionResult> OnPostImageAsync(Guid id, Guid token, int position)
     {

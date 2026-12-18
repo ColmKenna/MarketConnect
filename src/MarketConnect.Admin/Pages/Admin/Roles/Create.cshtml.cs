@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Roles;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
@@ -32,7 +33,7 @@ public class CreateModel(IRoleService roleService) : PageModel
             return Page();
         }
 
-        TempData["StatusMessage"] = $"Role '{Input.Name}' was successfully created.";
+        TempData.SetStatusMessage($"Role '{Input.Name}' was successfully created.");
         return RedirectToPage("./Index");
     }
 

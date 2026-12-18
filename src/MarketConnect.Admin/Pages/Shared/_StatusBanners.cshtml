@@ -1,0 +1,17 @@
+@model object?
+@{
+    var banners = Model as MarketConnect.Admin.Pages.Shared.StatusBannersModel ?? TempData.ReadStatusBanners();
+}
+
+@if (!string.IsNullOrWhiteSpace(banners.StatusMessage))
+{
+    <div class="alert alert-success" role="status">@banners.StatusMessage</div>
+}
+@if (!string.IsNullOrWhiteSpace(banners.WarningMessage))
+{
+    <div class="alert alert-warning" role="alert">@banners.WarningMessage</div>
+}
+@if (!string.IsNullOrWhiteSpace(banners.ErrorMessage))
+{
+    <div class="alert alert-error" role="alert">@banners.ErrorMessage</div>
+}
