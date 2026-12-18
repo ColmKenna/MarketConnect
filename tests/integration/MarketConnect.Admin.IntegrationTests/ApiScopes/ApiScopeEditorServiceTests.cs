@@ -89,7 +89,8 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
 
-            bool success = await service.UpdateBasicsAsync(name, "New", "New desc", true, false, false, true);
+            bool success = await service.UpdateBasicsAsync(
+                new UpdateApiScopeBasicsCommand(ScopeName.Create(name), "New", "New desc", true, false, false, true));
 
             Assert.True(success);
         });
@@ -112,8 +113,9 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
 
-            bool success = await service.UpdateBasicsAsync(Guid.NewGuid().ToString("N"), "New", "New desc", true, false,
-                false, true);
+            bool success = await service.UpdateBasicsAsync(
+                new UpdateApiScopeBasicsCommand(ScopeName.Create(Guid.NewGuid().ToString("N")), "New", "New desc", true,
+                    false, false, true));
 
             Assert.False(success);
         });
@@ -253,7 +255,8 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
-            AdminMutationResult result = await service.CreateAsync(name, "Scope display", "Scope description");
+            AdminMutationResult result = await service.CreateAsync(
+                new CreateApiScopeCommand(ScopeName.Create(name), "Scope display", "Scope description"));
 
             Assert.True(result.Succeeded, result.ErrorMessage);
             ApiScopeEditorModel? editor = await service.GetForEditAsync(ScopeName.Create(name));
@@ -275,7 +278,8 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
             await db.SaveChangesAsync();
 
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
-            AdminMutationResult result = await service.CreateAsync(name, "Scope display", null);
+            AdminMutationResult result = await service.CreateAsync(
+                new CreateApiScopeCommand(ScopeName.Create(name), "Scope display", null));
 
             Assert.False(result.Succeeded);
             Assert.Equal("An identity resource with this name already exists.", result.ErrorMessage);

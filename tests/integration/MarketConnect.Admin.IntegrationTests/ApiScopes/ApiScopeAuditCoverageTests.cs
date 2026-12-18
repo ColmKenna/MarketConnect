@@ -4,6 +4,7 @@ using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Services.ApiScopes;
 using MarketConnect.Admin.Services.AuditLogs;
+using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -89,7 +90,8 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
-            AdminMutationResult result = await service.CreateAsync(name, "Duplicate", null);
+            AdminMutationResult result = await service.CreateAsync(
+                new CreateApiScopeCommand(ScopeName.Create(name), "Duplicate", null));
             Assert.False(result.Succeeded);
         });
 
@@ -106,7 +108,8 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
-            AdminMutationResult result = await service.CreateAsync(name, "New Scope", null);
+            AdminMutationResult result = await service.CreateAsync(
+                new CreateApiScopeCommand(ScopeName.Create(name), "New Scope", null));
             Assert.True(result.Succeeded);
         });
 
@@ -122,7 +125,8 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
-            bool result = await service.UpdateBasicsAsync(name, "New Display", null, true, false, false, true);
+            bool result = await service.UpdateBasicsAsync(
+                new UpdateApiScopeBasicsCommand(ScopeName.Create(name), "New Display", null, true, false, false, true));
             Assert.False(result);
         });
 
@@ -140,7 +144,8 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
             await sp.GetRequiredService<ConfigurationDbContext>().DisposeAsync();
-            await service.UpdateBasicsAsync(name, "Display", null, true, false, false, true);
+            await service.UpdateBasicsAsync(
+                new UpdateApiScopeBasicsCommand(ScopeName.Create(name), "Display", null, true, false, false, true));
         }));
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.Update, name);

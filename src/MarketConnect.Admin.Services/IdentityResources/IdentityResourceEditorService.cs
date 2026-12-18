@@ -17,22 +17,32 @@ public class IdentityResourceEditorService(
 
     public Task<AdminMutationResult> CreateAsync(CreateIdentityResourceCommand command,
         CancellationToken cancellationToken = default) =>
-        CreateAsync(command.Name.Value, command.DisplayName, command.Description,
-            enabled: command.Enabled,
-            required: command.Required,
-            emphasize: command.Emphasize,
-            showInDiscoveryDocument: command.ShowInDiscoveryDocument,
-            userClaims: command.UserClaims,
-            cancellationToken: cancellationToken);
+        ExecuteAuditedAsync(
+            AuditAction.Create,
+            command.Name.Value ?? string.Empty,
+            command.DisplayName ?? command.Name.Value ?? string.Empty,
+            () => CreateCoreAsync(command.Name.Value ?? string.Empty, command.DisplayName, command.Description,
+                enabled: command.Enabled,
+                required: command.Required,
+                emphasize: command.Emphasize,
+                showInDiscoveryDocument: command.ShowInDiscoveryDocument,
+                userClaims: command.UserClaims ?? [],
+                cancellationToken: cancellationToken),
+            cancellationToken);
 
     public Task<IdentityResourceEditResult> UpdateBasicsAsync(UpdateIdentityResourceBasicsCommand command,
         CancellationToken cancellationToken = default) =>
-        UpdateBasicsAsync(command.Name.Value, command.DisplayName, command.Description,
-            enabled: command.Enabled,
-            required: command.Required,
-            emphasize: command.Emphasize,
-            showInDiscoveryDocument: command.ShowInDiscoveryDocument,
-            cancellationToken: cancellationToken);
+        ExecuteAuditedAsync(
+            AuditAction.Update,
+            command.Name.Value ?? string.Empty,
+            command.DisplayName ?? command.Name.Value ?? string.Empty,
+            () => UpdateBasicsCoreAsync(command.Name.Value ?? string.Empty, command.DisplayName, command.Description,
+                enabled: command.Enabled,
+                required: command.Required,
+                emphasize: command.Emphasize,
+                showInDiscoveryDocument: command.ShowInDiscoveryDocument,
+                cancellationToken: cancellationToken),
+            cancellationToken);
 
     public async Task<IdentityResourceEditorModel?> GetForEditAsync(ScopeName name,
         CancellationToken cancellationToken = default)
@@ -40,29 +50,6 @@ public class IdentityResourceEditorService(
         IdentityResource? entity = await LoadIdentityResourceAsync(name.Value, true, cancellationToken);
         return entity is null ? null : MapToEditorModel(entity);
     }
-
-    public Task<AdminMutationResult> CreateAsync(
-        string name,
-        string? displayName,
-        string? description,
-        bool enabled,
-        bool required,
-        bool emphasize,
-        bool showInDiscoveryDocument,
-        List<string> userClaims,
-        CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
-            AuditAction.Create,
-            name ?? string.Empty,
-            displayName ?? name ?? string.Empty,
-            () => CreateCoreAsync(name ?? string.Empty, displayName, description,
-                enabled: enabled,
-                required: required,
-                emphasize: emphasize,
-                showInDiscoveryDocument: showInDiscoveryDocument,
-                userClaims: userClaims ?? [],
-                cancellationToken: cancellationToken),
-            cancellationToken);
 
     private async Task<AdminMutationResult> CreateCoreAsync(
         string name,
@@ -161,27 +148,6 @@ public class IdentityResourceEditorService(
             message, cancellationToken);
         return AdminMutationResult.ConflictResult(string.Empty, message);
     }
-
-    public Task<IdentityResourceEditResult> UpdateBasicsAsync(
-        string name,
-        string? displayName,
-        string? description,
-        bool enabled,
-        bool required,
-        bool emphasize,
-        bool showInDiscoveryDocument,
-        CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
-            AuditAction.Update,
-            name ?? string.Empty,
-            displayName ?? name ?? string.Empty,
-            () => UpdateBasicsCoreAsync(name ?? string.Empty, displayName, description,
-                enabled: enabled,
-                required: required,
-                emphasize: emphasize,
-                showInDiscoveryDocument: showInDiscoveryDocument,
-                cancellationToken: cancellationToken),
-            cancellationToken);
 
     private async Task<IdentityResourceEditResult> UpdateBasicsCoreAsync(
         string name,
