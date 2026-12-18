@@ -485,4 +485,78 @@ public sealed class VerificationTests(ProfileDatabase database) : IClassFixture<
                      [FileOf(new byte[Evidence.Limit + 1])], [FileOf("%PDF-broken"u8.ToArray())] })
             await Assert.ThrowsAsync<InvalidDataException>(() => Evidence.Render(files, default));
     }
+
+    [Fact]
+    public async Task Should_NotHoldProfileLock_When_SubmitChecksSessionFreshness()
+    {
+        await using var a = database.Open();
+        await using var b = database.Open();
+        var flow = await Start(a);
+        var pendingId = await Submit(flow, CheckType.Identity);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var submitTask = flow.Submit(owner, CheckType.Address, 2, [[1]], async () =>
+        {
+            entered.SetResult();
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            return true;
+        });
+
+        await entered.Task;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var withdrawn = await Flow(b).Withdraw(owner, pendingId);
+        var updated = await Flow(b).Residence(owner, 2, false, null, null);
+        sw.Stop();
+
+        Assert.True(withdrawn);
+        Assert.True(updated);
+        Assert.False(submitTask.IsCompleted, $"Concurrent profile operations waited {sw.ElapsedMilliseconds} ms for Submit's freshness check.");
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(400), $"Expected concurrent operations to complete without blocking, took {sw.ElapsedMilliseconds} ms.");
+        Assert.Null(await submitTask);
+    }
+
+    [Fact]
+    public async Task Should_RejectSubmit_When_CorrectNameCommitsDuringSessionFreshnessCheck()
+    {
+        await using var a = database.Open();
+        await using var b = database.Open();
+        var flow = await Start(a);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var submitTask = flow.Submit(owner, CheckType.Identity, null, [[1]], async () =>
+        {
+            entered.SetResult();
+            await resume.Task;
+            return true;
+        });
+
+        await entered.Task;
+        Assert.True(await Flow(b).CorrectName(owner, () => Task.FromResult(true)));
+        resume.SetResult();
+
+        Assert.Equal("Refresh and try again.", await submitTask);
+        Assert.Empty(await b.Set<VerificationCase>().Where(x => x.OwnerId == owner).ToListAsync());
+        Assert.Null(await flow.Submit(owner, CheckType.Identity, null, [[1]], () => Task.FromResult(true)));
+    }
+
+    [Fact]
+    public async Task Should_RejectInvalidSubmitInput_WithoutCheckingSessionFreshness()
+    {
+        await using var db = database.Open();
+        var flow = await Start(db);
+        bool checkedSession = false;
+
+        Assert.Equal("Refresh and try again.", await flow.Submit(owner, (CheckType)999, null, [[1]], () =>
+        {
+            checkedSession = true;
+            return Task.FromResult(true);
+        }));
+        Assert.Equal("Refresh and try again.", await flow.Submit(owner, CheckType.Identity, null, [], () =>
+        {
+            checkedSession = true;
+            return Task.FromResult(true);
+        }));
+        Assert.False(checkedSession);
+    }
 }
