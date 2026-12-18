@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Apis;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.SecretReveals;
@@ -96,6 +97,9 @@ public class EditorModel : PageModel
 
     public async Task<IActionResult> OnPostSaveBasicsAsync(CancellationToken cancellationToken = default)
     {
+        if (!ModelState.IsPrefixValid(nameof(Basics)))
+            return await RedisplayTabAsync(EditorTab.Basics, cancellationToken);
+
         var command = new SaveApiResourceBasicsCommand(
             Name is not null ? ScopeName.Create(Name) : null,
             ScopeName.Create(Basics.Name),
@@ -117,6 +121,9 @@ public class EditorModel : PageModel
     {
         if (!HasResourceName)
             return NotFound();
+
+        if (!ModelState.IsPrefixValid(nameof(Secret)))
+            return await RedisplayTabAsync(EditorTab.Secrets, cancellationToken);
 
         var command = new AddApiResourceSecretCommand(ResourceScopeName, Secret.Description, Secret.Expiration);
         ApiResourceAddSecretResult result = await _apiResourceEditorService.AddSecretAsync(command, cancellationToken);
@@ -155,7 +162,8 @@ public class EditorModel : PageModel
             () => _apiResourceEditorService.AttachScopeAsync(ResourceScopeName,
                 ScopeName.Create(AttachScope.ScopeName), cancellationToken),
             EditorTab.Scopes,
-            cancellationToken);
+            cancellationToken,
+            nameof(AttachScope));
 
     public Task<IActionResult> OnPostCreateScopeAsync(CancellationToken cancellationToken = default) =>
         ExecuteEditorMutationAsync(
@@ -164,7 +172,8 @@ public class EditorModel : PageModel
                     CreateScope.ScopeDisplayName),
                 cancellationToken),
             EditorTab.Scopes,
-            cancellationToken);
+            cancellationToken,
+            nameof(CreateScope));
 
     public Task<IActionResult> OnPostDetachScopeAsync(string scopeName,
         CancellationToken cancellationToken = default) =>
@@ -180,7 +189,8 @@ public class EditorModel : PageModel
                 new AddApiResourceClaimCommand(ResourceScopeName, ClaimType.Create(Claim.ClaimType)),
                 cancellationToken),
             EditorTab.Claims,
-            cancellationToken);
+            cancellationToken,
+            nameof(Claim));
 
     public Task<IActionResult> OnPostRemoveClaimAsync(string claimType,
         CancellationToken cancellationToken = default) =>
@@ -243,15 +253,22 @@ public class EditorModel : PageModel
         return Page();
     }
 
+    private async Task<IActionResult> RedisplayTabAsync(
+        string tab,
+        CancellationToken cancellationToken = default)
+    {
+        await PopulateEditorAsync(cancellationToken);
+        Tab = tab;
+        return Page();
+    }
+
     private async Task<IActionResult> RedisplayWithErrorsAsync(
         SaveApiResourceBasicsResult result,
         string tab,
         CancellationToken cancellationToken = default)
     {
         AddErrorsToModelState(result);
-        await PopulateEditorAsync(cancellationToken);
-        Tab = tab;
-        return Page();
+        return await RedisplayTabAsync(tab, cancellationToken);
     }
 
     private void AddErrorsToModelState(SaveApiResourceBasicsResult result)
@@ -303,19 +320,20 @@ public class EditorModel : PageModel
         CancellationToken cancellationToken)
     {
         AddErrorsToModelState(errors);
-
-        await PopulateEditorAsync(cancellationToken);
-        Tab = tab;
-        return Page();
+        return await RedisplayTabAsync(tab, cancellationToken);
     }
 
     private async Task<IActionResult> ExecuteEditorMutationAsync(
         Func<Task<AdminMutationResult>> mutation,
         string tab,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? modelPrefix = null)
     {
         if (!HasResourceName)
             return NotFound();
+
+        if (modelPrefix is not null && !ModelState.IsPrefixValid(modelPrefix))
+            return await RedisplayTabAsync(tab, cancellationToken);
 
         AdminMutationResult result = await mutation();
 

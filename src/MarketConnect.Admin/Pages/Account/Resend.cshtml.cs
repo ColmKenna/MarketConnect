@@ -15,8 +15,10 @@ public sealed class ResendModel(MemberAccess access) : PageModel
 
     public async Task OnPostAsync(CancellationToken ct)
     {
-        if (ModelState.IsValid)
-            Sent = await access.CheckAsync(Email, Password, true, ct) == PasswordResult.Sent;
+        if (!ModelState.IsValid)
+            return;
+
+        Sent = await access.CheckAsync(Email, Password, true, ct) == PasswordResult.Sent;
         if (!Sent)
             ModelState.AddModelError("", "Invalid email or password.");
     }

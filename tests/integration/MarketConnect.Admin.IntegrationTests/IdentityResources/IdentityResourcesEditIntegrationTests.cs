@@ -332,4 +332,65 @@ public class IdentityResourcesEditIntegrationTests : IDisposable
             Assert.DoesNotContain(resource.UserClaims, c => c.Type == "phone_number");
         });
     }
+
+    [Fact]
+    public async Task OnPostSave_ProtectedResource_DisplaysErrorAndRedisplaysPersistedValues()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            configDb.IdentityResources.Add(new IdentityResource
+            {
+                Name = "protected.resource",
+                DisplayName = "Persisted Display Name",
+                Description = "Persisted Description",
+                Enabled = true,
+                Required = true,
+                Emphasize = false,
+                ShowInDiscoveryDocument = true,
+                NonEditable = true
+            });
+            await configDb.SaveChangesAsync();
+        });
+
+        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("protected.resource");
+
+        var request = new HttpRequestMessage(HttpMethod.Post,
+            "/Admin/IdentityResources/Edit?name=protected.resource&handler=Save");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("Input.DisplayName", "Rejected Display Name"),
+            new KeyValuePair<string, string>("Input.Description", "Rejected Description"),
+            new KeyValuePair<string, string>("Input.Enabled", "false"),
+            new KeyValuePair<string, string>("Input.Required", "false"),
+            new KeyValuePair<string, string>("Input.Emphasize", "true"),
+            new KeyValuePair<string, string>("Input.ShowInDiscoveryDocument", "false"),
+            new KeyValuePair<string, string>("__RequestVerificationToken", token)
+        });
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument doc = await GetDocumentAsync(response);
+
+        IElement? summary = doc.QuerySelector(".validation-summary[role='alert']");
+        Assert.NotNull(summary);
+        Assert.False(string.IsNullOrWhiteSpace(summary!.TextContent));
+
+        var displayNameInput = doc.QuerySelector("input[name='Input.DisplayName']") as IHtmlInputElement;
+        var descriptionInput = doc.QuerySelector("textarea[name='Input.Description']") as IHtmlTextAreaElement;
+        var enabledCheckbox = doc.QuerySelector("input[type='checkbox'][name='Input.Enabled']") as IHtmlInputElement;
+        var requiredCheckbox = doc.QuerySelector("input[type='checkbox'][name='Input.Required']") as IHtmlInputElement;
+        var emphasizeCheckbox = doc.QuerySelector("input[type='checkbox'][name='Input.Emphasize']") as IHtmlInputElement;
+        var showDiscoveryCheckbox =
+            doc.QuerySelector("input[type='checkbox'][name='Input.ShowInDiscoveryDocument']") as IHtmlInputElement;
+
+        Assert.Equal("Persisted Display Name", displayNameInput?.Value);
+        Assert.Equal("Persisted Description", descriptionInput?.Value);
+        Assert.True(enabledCheckbox?.IsChecked);
+        Assert.True(requiredCheckbox?.IsChecked);
+        Assert.False(emphasizeCheckbox?.IsChecked);
+        Assert.True(showDiscoveryCheckbox?.IsChecked);
+    }
 }

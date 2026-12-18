@@ -212,4 +212,58 @@ public class ApiScopesCreateIntegrationTests : IDisposable
         Assert.NotNull(name);
         Assert.True(name!.IsRequired);
     }
+
+    [Fact]
+    public async Task OnPost_DuplicateName_RendersInlineErrorInsideScopeNameErrorSpan()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            configDb.ApiScopes.Add(new ApiScope { Name = "inline.duplicate.scope", Enabled = true });
+            await configDb.SaveChangesAsync();
+        });
+
+        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/ApiScopes/Create");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("Input.Name", "inline.duplicate.scope"),
+            new KeyValuePair<string, string>("Input.DisplayName", "Duplicate Display"),
+            new KeyValuePair<string, string>("__RequestVerificationToken", token)
+        });
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument doc = await GetDocumentAsync(response);
+
+        IElement? inlineError = doc.GetElementById("scope-name-error");
+        Assert.NotNull(inlineError);
+        Assert.Contains("already exists", inlineError!.TextContent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task OnPost_WhitespaceName_RendersInlineErrorInsideScopeNameErrorSpan()
+    {
+        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/ApiScopes/Create");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("Input.Name", "   "),
+            new KeyValuePair<string, string>("__RequestVerificationToken", token)
+        });
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument doc = await GetDocumentAsync(response);
+
+        IElement? inlineError = doc.GetElementById("scope-name-error");
+        Assert.NotNull(inlineError);
+        Assert.Contains("required", inlineError!.TextContent, StringComparison.OrdinalIgnoreCase);
+    }
 }

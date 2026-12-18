@@ -418,4 +418,61 @@ public class ClientsAuthenticationIntegrationTests : IDisposable
         Assert.NotEmpty(grantTypes);
         Assert.All(grantTypes, checkbox => Assert.False(checkbox.IsRequired));
     }
+
+    [Fact]
+    public async Task Post_InvalidUris_RendersInlineErrorsInsideUriInputSectionsAndPreservesRows()
+    {
+        var mock = new Mock<IClientAuthenticationService>();
+        mock.Setup(s => s.GetClientAuthenticationAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleAuthentication());
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Authentication/test-client");
+
+        const string badRedirectUri = "not-a-valid-uri";
+        const string badPostLogoutUri = "ftp://invalid.example/logout";
+        const string badCorsOrigin = "https://example.com/disallowed-path";
+
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(token), "__RequestVerificationToken");
+        content.Add(new StringContent("authorization_code"), "Input.GrantTypes");
+        content.Add(new StringContent(badRedirectUri), "Input.RedirectUris");
+        content.Add(new StringContent(badPostLogoutUri), "Input.PostLogoutRedirectUris");
+        content.Add(new StringContent(badCorsOrigin), "Input.CorsOrigins");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Authentication/test-client")
+        {
+            Content = content
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        foreach ((string errorId, string inputName, string submittedValue) in new[]
+                 {
+                     ("redirect-uris-container-error", "Input.RedirectUris", badRedirectUri),
+                     ("post-logout-uris-container-error", "Input.PostLogoutRedirectUris", badPostLogoutUri),
+                     ("cors-origins-container-error", "Input.CorsOrigins", badCorsOrigin)
+                 })
+        {
+            IElement? errorSpan = document.GetElementById(errorId);
+            Assert.NotNull(errorSpan);
+            Assert.False(string.IsNullOrWhiteSpace(errorSpan!.TextContent),
+                $"Expected inline validation error text inside #{errorId}");
+
+            var input = document.QuerySelector($"input[name='{inputName}']") as IHtmlInputElement;
+            Assert.NotNull(input);
+            Assert.Equal(submittedValue, input!.Value);
+            Assert.Equal(errorId, input.GetAttribute("aria-describedby"));
+        }
+
+        mock.Verify(
+            service => service.UpdateClientAuthenticationAsync(
+                It.IsAny<ClientId>(), It.IsAny<ClientAuthenticationInputModel>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }
