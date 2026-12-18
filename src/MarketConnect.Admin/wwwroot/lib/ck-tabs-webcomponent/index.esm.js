@@ -42,6 +42,9 @@ class CKTab extends HTMLElement {
  * Container element that manages tab state and presentation
  */
 class CKTabs extends HTMLElement {
+    static get observedAttributes() {
+        return ['aria-label'];
+    }
     constructor() {
         super();
         this.currentActiveIndex = 0;
@@ -51,6 +54,23 @@ class CKTabs extends HTMLElement {
         this.render();
         this.setupEventListeners();
     }
+    attributeChangedCallback(name, oldValue, newValue) {
+        if (name === 'aria-label' && oldValue !== newValue) {
+            this.syncTablistLabel();
+        }
+    }
+    syncTablistLabel(tabHeadings = this.shadow?.querySelector('.tab-headings')) {
+        if (!tabHeadings) {
+            return;
+        }
+        const ariaLabel = this.getAttribute('aria-label');
+        if (ariaLabel && ariaLabel.trim() !== '') {
+            tabHeadings.setAttribute('aria-label', ariaLabel);
+        }
+        else {
+            tabHeadings.removeAttribute('aria-label');
+        }
+    }
     /**
      * Creates and applies styles using Constructable Stylesheet Pattern with fallback
      */
@@ -59,7 +79,7 @@ class CKTabs extends HTMLElement {
       .tab-headings {
         display: flex;
         flex-direction: row;
-        overflow-x: overlay;
+        flex-wrap: wrap;
         width: 100%;
         border-bottom: 1px solid var(--tab-border, #e0e0e0);
         background: var(--tab-bg, #ffffff);
@@ -71,9 +91,11 @@ class CKTabs extends HTMLElement {
         border: 1px solid var(--tab-border, #e0e0e0);
         border-radius: 8px;
         align-items: stretch;
-        width: 80%;
+        width: 100%;
+        max-width: 100%;
         margin: 0 auto;
-        overflow: hidden;
+        overflow: visible;
+        box-sizing: border-box;
         font-family: var(--tab-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
       }
 
@@ -90,6 +112,7 @@ class CKTabs extends HTMLElement {
         text-align: left;
         font-family: inherit;
         border-bottom: 1px solid var(--tab-border, #e0e0e0);
+        box-sizing: border-box;
       }
 
       .tab-heading:hover {
@@ -116,8 +139,9 @@ class CKTabs extends HTMLElement {
         display: none;
         background: var(--tab-content-bg, #ffffff);
         width: 100%;
-        height: 450px;
-        overflow: hidden;
+        height: var(--tab-panel-height, auto);
+        max-height: var(--tab-panel-max-height, none);
+        overflow: var(--tab-panel-overflow, visible);
         box-sizing: border-box;
       }
 
@@ -127,12 +151,18 @@ class CKTabs extends HTMLElement {
 
       .panel-content {
         width: 100%;
-        height: 100%;
+        height: var(--tab-panel-content-height, 100%);
+        max-height: var(--tab-panel-content-max-height, none);
         padding: 20px 30px 30px;
-        overflow-x: hidden;
-        overflow-y: auto;
+        overflow-x: var(--tab-panel-overflow-x, visible);
+        overflow-y: var(--tab-panel-overflow-y, visible);
         color: var(--tab-content-text, #333333);
         box-sizing: border-box;
+      }
+
+      .panel-content:focus-visible {
+        outline: 2px solid var(--focus-color, #007bff);
+        outline-offset: -2px;
       }
 
       .panel-content h1 {
@@ -262,6 +292,7 @@ class CKTabs extends HTMLElement {
         aria-selected="${index === activeIndex}"
         aria-controls="panel-${index}"
         id="tab-${index}"
+        tabindex="${index === activeIndex ? '0' : '-1'}"
         type="button"
       >
         ${this.escapeHtml(tab.label)}
@@ -277,7 +308,7 @@ class CKTabs extends HTMLElement {
         id="panel-${index}"
         ${index !== activeIndex ? 'aria-hidden="true"' : ''}
       >
-        <div class="panel-content">
+        <div class="panel-content" tabindex="0">
         <slot name="tab-${index}"></slot>
         </div>
       </div>
@@ -285,9 +316,10 @@ class CKTabs extends HTMLElement {
             .join('');
         this.shadow.innerHTML = `
       ${styleElement}
-      <div class="tab-headings">${headingsHtml}</div>
+      <div class="tab-headings" role="tablist">${headingsHtml}</div>
       ${panelsHtml}
     `;
+        this.syncTablistLabel();
         // Assign slot names to tabs
         tabs.forEach((tab, index) => {
             tab.setAttribute('slot', `tab-${index}`);
@@ -316,28 +348,28 @@ class CKTabs extends HTMLElement {
                     case 'ArrowUp': {
                         keyEvent.preventDefault();
                         const prevIndex = index > 0 ? index - 1 : tabs.length - 1;
-                        tabs[prevIndex].focus();
                         this.setActiveTab(prevIndex);
+                        tabs[prevIndex].focus();
                         break;
                     }
                     case 'ArrowRight':
                     case 'ArrowDown': {
                         keyEvent.preventDefault();
                         const nextIndex = index < tabs.length - 1 ? index + 1 : 0;
-                        tabs[nextIndex].focus();
                         this.setActiveTab(nextIndex);
+                        tabs[nextIndex].focus();
                         break;
                     }
                     case 'Home': {
                         keyEvent.preventDefault();
-                        tabs[0].focus();
                         this.setActiveTab(0);
+                        tabs[0].focus();
                         break;
                     }
                     case 'End': {
                         keyEvent.preventDefault();
-                        tabs[tabs.length - 1].focus();
                         this.setActiveTab(tabs.length - 1);
+                        tabs[tabs.length - 1].focus();
                         break;
                     }
                 }
@@ -356,6 +388,7 @@ class CKTabs extends HTMLElement {
         headings.forEach((h) => {
             h.classList.remove('active');
             h.setAttribute('aria-selected', 'false');
+            h.setAttribute('tabindex', '-1');
         });
         panels.forEach((p) => {
             p.classList.remove('active');
@@ -366,6 +399,7 @@ class CKTabs extends HTMLElement {
         if (headings[index]) {
             headings[index].classList.add('active');
             headings[index].setAttribute('aria-selected', 'true');
+            headings[index].setAttribute('tabindex', '0');
         }
         if (panels[index]) {
             panels[index].classList.add('active');
