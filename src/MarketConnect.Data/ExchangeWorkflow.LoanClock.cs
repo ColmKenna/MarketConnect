@@ -27,7 +27,7 @@ public sealed partial class ExchangeWorkflow
             .Where(e => e.State == ExchangeState.OnLoan && e.DueOn <= today &&
                         (e.DueReminderAt == null || (e.DueOn < today && e.OverdueAt == null)))
             .OrderBy(e => e.DueOn).ThenBy(e => e.Id).Select(e => e.Id).Take(SweepBatch).ToListAsync(ct);
-        foreach (var id in due) await AtomicAsync(() => FlagLoanAsync(id, ct));
+        foreach (var id in due) await db.AtomicAsync(() => FlagLoanAsync(id, ct));
     }
 
     private async Task<bool> FlagLoanAsync(Guid exchangeId, CancellationToken ct)

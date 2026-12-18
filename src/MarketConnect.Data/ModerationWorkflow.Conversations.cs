@@ -15,7 +15,7 @@ public sealed partial class ModerationWorkflow
     // to catch. The claim is checked under the case lock.
     public Task<bool> OpenConversationAsync(string actor, string issuer, Guid caseId, Guid claimToken,
         CancellationToken ct = default) =>
-        AtomicAsync(async () =>
+        db.AtomicAsync(async () =>
         {
             ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "OpenConversation",
                 allowResubmission: false, ct);
