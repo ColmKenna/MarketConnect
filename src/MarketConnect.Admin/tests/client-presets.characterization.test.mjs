@@ -74,7 +74,11 @@ test('addUriRow omits the description when the group has no message element', as
 test('removeUriRow removes the closest URI row when one exists', async () => {
     const {context} = await loadClientUriRowsScript();
     const row = {
-        removed: false, remove() {
+        removed: false,
+        nextElementSibling: null,
+        previousElementSibling: null,
+        closest: () => null,
+        remove() {
             this.removed = true;
         }
     };

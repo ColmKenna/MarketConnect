@@ -11,7 +11,7 @@
 {
     <p role="status">Moderator revision requested: @Model.SoftRemovalReason</p>
 }
-<div asp-validation-summary="All" role="alert"></div>
+<partial name="_ValidationAlert" model="ValidationSummary.All" />
 <form method="post" enctype="multipart/form-data">
     <input type="hidden" asp-for="Kind" />
     <input type="hidden" asp-for="PublicationId" />

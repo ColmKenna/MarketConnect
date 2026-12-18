@@ -13,7 +13,16 @@
                 const response = await fetch('/Suggestions?term=' + encodeURIComponent(value));
                 if (!response.ok) throw new Error();
                 const names = await response.json();
-                if (town.value.trim() === value) choices.replaceChildren(...names.map(name => new Option(name, name)));
+                if (town.value.trim() === value) {
+                    choices.replaceChildren(...names.map(name => new Option(name, name)));
+                    const count = names.length;
+                    const message = count === 0
+                        ? 'No matching towns found.'
+                        : count === 1
+                            ? '1 town suggestion available.'
+                            : `${count} town suggestions available.`;
+                    window.announceStatus?.(message, 'polite');
+                }
                 document.getElementById('town-error').textContent = '';
             } catch {
                 document.getElementById('town-error').textContent = 'Suggestions unavailable. Type the town again to retry.';
@@ -21,4 +30,4 @@
         }, 150);
     });
 </script>
-<span id="town-error" role="status"></span>
+<span id="town-error" role="alert"></span>

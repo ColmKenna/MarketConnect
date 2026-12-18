@@ -1,0 +1,17 @@
+@model ValidationSummary
+@{
+    bool hasErrors = Model == ValidationSummary.ModelOnly
+        ? ViewData.ModelState.TryGetValue(string.Empty, out var entry) && entry.Errors.Count > 0
+        : !ViewData.ModelState.IsValid;
+}
+@if (hasErrors)
+{
+    if (Model == ValidationSummary.ModelOnly)
+    {
+        <div asp-validation-summary="ModelOnly" role="alert"></div>
+    }
+    else
+    {
+        <div asp-validation-summary="All" role="alert"></div>
+    }
+}

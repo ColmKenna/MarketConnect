@@ -47,7 +47,7 @@ public sealed class RegistrationPreviewTests(AdminWebFactory factory) : IClassFi
 
         Assert.Contains(message, page.QuerySelector($"#{errorId}")?.TextContent);
         Assert.Null(page.QuerySelector($"#Input_{field}[checked]"));
-        Assert.Null(page.QuerySelector("[role=status]"));
+        Assert.Null(page.QuerySelector("main [role=status]"));
     }
 
     [Theory]
@@ -93,8 +93,8 @@ public sealed class RegistrationPreviewTests(AdminWebFactory factory) : IClassFi
     {
         IDocument page = await PostAsync(_ => { });
 
-        Assert.Contains("No account was created and no email was sent", page.QuerySelector("[role=status]")?.TextContent);
-        Assert.Null(page.QuerySelector("[role=alert]"));
+        Assert.Contains("No account was created and no email was sent", page.QuerySelector("main [role=status]")?.TextContent);
+        Assert.Null(page.QuerySelector("main [role=alert]"));
 
         using IServiceScope scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();

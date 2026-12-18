@@ -89,7 +89,7 @@ else
     }
 }
 
-<div asp-validation-summary="All" role="alert"></div>
+<partial name="_ValidationAlert" model="ValidationSummary.All" />
 
 <form method="post" asp-route-id="@review.ExchangeId" data-review-form>
     @if (Model.Version is { } version)
@@ -146,5 +146,6 @@ else
         if (!btn || btn.disabled) { e.preventDefault(); return; }
         btn.disabled = true;
         btn.textContent = 'Saving...';
+        window.announceStatus?.('Saving review...', 'polite');
     });
 </script>
