@@ -35,21 +35,25 @@ else if (Model.Listing == null)
     <form method="post">
         <input type="hidden" asp-for="ListingVersion" />
         <div asp-validation-summary="ModelOnly" role="alert"></div>
-        <label asp-for="Purpose">What do you need it for?</label>
+        <label asp-for="Purpose">What do you need it for? <span class="required" aria-hidden="true">*</span></label>
         <textarea asp-for="Purpose" rows="4" required minlength="@RequestRules.PurposeMinLength"
                   maxlength="@RequestRules.PurposeMaxLength"></textarea>
+        <span asp-validation-for="Purpose" id="Purpose-error"></span>
         <p>Don't include email addresses or phone numbers. Contact details are shared after acceptance.</p>
-        <label asp-for="From">From</label>
+        <label asp-for="From">From <span class="required" aria-hidden="true">*</span></label>
         <input asp-for="From" type="date" required min="@Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)"
                max="@Model.Today.AddDays(RequestRules.LatestStartDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+        <span asp-validation-for="From" id="From-error"></span>
         <label asp-for="Until">@untilLabel (optional)</label>
         <input asp-for="Until" type="date" min="@Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+        <span asp-validation-for="Until" id="Until-error"></span>
         <fieldset>
             <legend>Keep this request open for</legend>
             @foreach (var days in RequestRules.WindowDays)
             {
-                <label><input type="radio" asp-for="WindowDays" value="@days" /> @days days@(days == RequestRules.DefaultWindowDays ? " (default)" : "")</label>
+                <label><input type="radio" asp-for="WindowDays" id="WindowDays_@days" value="@days" /> @days days@(days == RequestRules.DefaultWindowDays ? " (default)" : "")</label>
             }
+            <span asp-validation-for="WindowDays" id="WindowDays-error"></span>
         </fieldset>
         <button class="action" type="submit">@(Model.SaveFailed ? "Try again" : "Send request")</button>
     </form>

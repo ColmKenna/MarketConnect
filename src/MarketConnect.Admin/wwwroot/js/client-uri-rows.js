@@ -24,7 +24,19 @@ function addUriRow(containerId, inputName, placeholder) {
 
 function removeUriRow(button) {
     const row = button.closest('.uri-input-row');
-    if (row) {
-        row.remove();
+    if (!row) {
+        return;
     }
+
+    const section = row.closest('fieldset, .form-group');
+    const nextInput = row.nextElementSibling?.querySelector('input');
+    const prevInput = row.previousElementSibling?.querySelector('input');
+    const addButton = section?.querySelector('.uri-add-btn');
+    const focusTarget = nextInput || prevInput || addButton;
+
+    if (focusTarget) {
+        focusTarget.focus();
+    }
+
+    row.remove();
 }

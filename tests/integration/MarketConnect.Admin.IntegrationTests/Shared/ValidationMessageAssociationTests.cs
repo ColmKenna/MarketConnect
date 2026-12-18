@@ -196,7 +196,27 @@ public class ValidationMessageAssociationTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(redisplayedMessage.TextContent),
             "the redisplayed error text must land inside the referenced element");
 
-        Assert.Equal("role-name-error",
-            postDocument.QuerySelector("input[name='Input.Name']")!.GetAttribute("aria-describedby"));
+        IElement invalidInput = postDocument.QuerySelector("input[name='Input.Name']")!;
+        Assert.Equal("role-name-error", invalidInput.GetAttribute("aria-describedby"));
+        Assert.Equal("true", invalidInput.GetAttribute("aria-invalid"));
+    }
+
+    [Fact]
+    public async Task ClientsCreate_RendersUriInputSectionsAsFieldsetsWithLegends()
+    {
+        HttpClient client = CreateFactory().CreateClient();
+
+        HttpResponseMessage response = await client.GetAsync("/Admin/Clients/Create");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement[] uriFieldsets = document.QuerySelectorAll("#uri-configuration-section fieldset.fieldset-plain").ToArray();
+        Assert.Equal(3, uriFieldsets.Length);
+        foreach (IElement fieldset in uriFieldsets)
+        {
+            IElement? legend = fieldset.QuerySelector(":scope > legend.form-label");
+            Assert.NotNull(legend);
+            Assert.False(string.IsNullOrWhiteSpace(legend.TextContent));
+        }
     }
 }

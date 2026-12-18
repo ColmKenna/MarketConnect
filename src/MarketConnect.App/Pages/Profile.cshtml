@@ -140,6 +140,7 @@ else if (Model.Profile is { } profile)
         }
         <form method="post">
             <label><input asp-for="IsPrivate" /> Private profile</label>
+            <span asp-validation-for="IsPrivate" id="IsPrivate-error"></span>
             <button type="submit">@(Model.SaveFailed ? "Try again" : "Save privacy")</button>
         </form>
     }

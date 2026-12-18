@@ -3,13 +3,17 @@
 @{ ViewData["Title"] = "Discover"; }
 <h1>Discover nearby</h1>
 <form method="get" onsubmit="document.getElementById('searching').textContent='Searching nearby…'">
-    <label>Town or locality<input asp-for="AreaName" list="towns" required autocomplete="off" /></label>
+    <label>Town or locality <span class="required" aria-hidden="true">*</span><input asp-for="AreaName" list="towns" required autocomplete="off" /></label>
+    <span asp-validation-for="AreaName" id="AreaName-error"></span>
     <partial name="_Locality" />
     <label>Search titles and descriptions<input asp-for="Keyword" maxlength="100" /></label>
+    <span asp-validation-for="Keyword" id="Keyword-error"></span>
     <label>Listing kind<select asp-for="Kind"><option value="">All</option><option value="Item">Items</option><option value="Produce">Produce</option></select></label>
+    <span asp-validation-for="Kind" id="Kind-error"></span>
     <label>Radius<select asp-for="Radius">
         @foreach (int radius in MarketConnect.App.Pages.DiscoverModel.Radii) { <option value="@radius">@radius km</option> }
     </select></label>
+    <span asp-validation-for="Radius" id="Radius-error"></span>
     <label><input type="checkbox" name="AvailableNow" value="true" checked="@Model.AvailableNow" /> Available now only</label>
     <button class="action">@(Model.Error == null ? "Search" : "Try again")</button>
     <span role="status" id="searching"></span>
