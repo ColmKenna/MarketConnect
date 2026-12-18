@@ -146,6 +146,7 @@
                                 <button
                                     type="button"
                                     class="action-link action-link-danger"
+                                    aria-label="@ActionLabels.For("Revoke", string.IsNullOrWhiteSpace(secret.Description) ? $"secret #{secret.Id} for {Model.Editor.Name}" : $"secret {secret.Description}")"
                                     data-action="open-modal"
                                     data-modal="revoke-secret-modal"
                                     data-secret-id="@secret.Id">

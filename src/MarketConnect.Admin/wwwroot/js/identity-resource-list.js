@@ -21,11 +21,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 blockedCount.textContent = referenceCount;
                 blockedMessage.hidden = false;
                 confirmMessage.hidden = true;
+                modal.setAttribute('aria-describedby', blockedMessage.id);
                 confirmButton.style.display = 'none';
             } else {
                 nameText.textContent = name;
                 confirmMessage.hidden = false;
                 blockedMessage.hidden = true;
+                modal.setAttribute('aria-describedby', confirmMessage.id);
                 confirmButton.style.display = '';
             }
 

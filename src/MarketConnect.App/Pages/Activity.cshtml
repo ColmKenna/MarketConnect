@@ -30,7 +30,7 @@
                     · expires @RequestDisplay.IrishTime(request.ExpiresAt)</p>
                 <form method="post" asp-page="/Requests/Details" asp-page-handler="KeepOpen" asp-route-id="@request.Id">
                     <input type="hidden" name="Version" value="@request.Version" />
-                    <button type="submit">Keep open</button>
+                    <button type="submit" aria-label="@ActionLabels.For("Keep open", $"request for {request.ListingTitle}")">Keep open</button>
                 </form>
             </article>
         }

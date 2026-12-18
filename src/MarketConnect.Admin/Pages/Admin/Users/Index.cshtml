@@ -52,10 +52,12 @@
                         {
                             <form method="post" asp-page-handler="Unlock" asp-route-id="@userItem.Id"
                                   class="inline-action-form">
-                                <button type="submit" class="btn-sm btn-secondary unlock-btn">Unlock</button>
+                                <button type="submit" class="btn-sm btn-secondary unlock-btn"
+                                        aria-label="@ActionLabels.For("Unlock", $"user {userItem.UserName}")">Unlock</button>
                             </form>
                         }
-                        <a asp-page="./Details" asp-route-id="@userItem.Id" class="action-link">Manage &rarr;</a>
+                        <a asp-page="./Details" asp-route-id="@userItem.Id" class="action-link"
+                           aria-label="@ActionLabels.For("Manage", $"user {userItem.UserName}")">Manage <span aria-hidden="true">&rarr;</span></a>
                     </ck-responsive-col>
                 </ck-responsive-row>
             }

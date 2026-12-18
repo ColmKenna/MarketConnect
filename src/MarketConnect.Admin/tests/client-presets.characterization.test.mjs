@@ -109,5 +109,38 @@ test('selectPreset reads available presets from application/json script element'
     assert.equal(dom.window.document.getElementById('grant-client-creds').checked, true);
     assert.equal(dom.window.document.getElementById('uri-configuration-section').style.display, 'none');
     assert.equal(dom.window.document.querySelector('.preset-card').classList.contains('active'), true);
+    assert.equal(dom.window.document.querySelector('.preset-card').getAttribute('aria-pressed'), 'true');
+});
+
+test('selectPreset syncs aria-pressed across preset cards using admin syncPresetSelection', async () => {
+    const adminScript = await readFile(new URL('../wwwroot/js/admin.js', import.meta.url), 'utf8');
+    const presetScript = await readFile(new URL('../wwwroot/js/client-presets.js', import.meta.url), 'utf8');
+    const dom = new JSDOM(`<!doctype html><html><body>
+        <script id="available-presets-data" type="application/json">
+            [
+                {"id":"web","requirePkce":true,"requireClientSecret":true,"grantTypes":["authorization_code"]},
+                {"id":"m2m","requirePkce":false,"requireClientSecret":true,"grantTypes":["client_credentials"]}
+            ]
+        </script>
+        <input id="selected-preset-input" value="web" />
+        <button id="preset-web" class="preset-card active" aria-pressed="true" data-preset="web"></button>
+        <button id="preset-m2m" class="preset-card" aria-pressed="false" data-preset="m2m"></button>
+        <input id="input-require-pkce" type="checkbox" checked />
+        <input id="input-require-secret" type="checkbox" checked />
+        <input id="grant-auth-code" type="checkbox" checked />
+        <input id="grant-client-creds" type="checkbox" />
+        <div id="uri-configuration-section"></div>
+    </body></html>`, {runScripts: 'outside-only'});
+
+    dom.window.eval(adminScript);
+    dom.window.eval(presetScript);
+    dom.window.selectPreset('m2m');
+
+    const webCard = dom.window.document.getElementById('preset-web');
+    const m2mCard = dom.window.document.getElementById('preset-m2m');
+    assert.equal(webCard.classList.contains('active'), false);
+    assert.equal(webCard.getAttribute('aria-pressed'), 'false');
+    assert.equal(m2mCard.classList.contains('active'), true);
+    assert.equal(m2mCard.getAttribute('aria-pressed'), 'true');
 });
 

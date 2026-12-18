@@ -17,13 +17,16 @@ function getAvailablePresets() {
 function selectPreset(presetKey) {
     document.getElementById('selected-preset-input').value = presetKey;
 
-    document.querySelectorAll('.preset-card').forEach(c => {
-        if (c.dataset.preset === presetKey) {
-            c.classList.add('active');
-        } else {
-            c.classList.remove('active');
-        }
-    });
+    const presetCards = document.querySelectorAll('.preset-card');
+    if (typeof syncPresetSelection === 'function') {
+        syncPresetSelection(presetCards, c => c.dataset.preset === presetKey);
+    } else {
+        presetCards.forEach(c => {
+            const selected = c.dataset.preset === presetKey;
+            c.classList.toggle('active', selected);
+            c.setAttribute('aria-pressed', String(selected));
+        });
+    }
 
     const preset = getAvailablePresets().find(p => p.id === presetKey);
     if (!preset) return;

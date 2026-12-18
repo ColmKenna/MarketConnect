@@ -451,3 +451,84 @@ test('identity resource templates populate fields, claims, and model-binding inp
     card.click();
     assert.equal(card.classList.contains('active'), true);
 });
+
+test('scope deletion dialog switches aria-describedby between blocked and confirm messages', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom(`
+        <button id="blocked-btn" data-action="delete-scope" data-delete-name="sales.read" data-reference-count="2"></button>
+        <button id="allowed-btn" data-action="delete-scope" data-delete-name="temp.read" data-reference-count="0"></button>
+        <dialog id="delete-scope-modal" aria-describedby="delete-scope-modal-message">
+            <input id="delete-scope-modal-name-input" />
+            <span id="delete-scope-modal-name-text"></span>
+            <span id="delete-scope-modal-blocked-name-text"></span>
+            <span id="delete-scope-modal-blocked-count"></span>
+            <p id="delete-scope-modal-message"></p>
+            <p id="delete-scope-modal-blocked-message" hidden></p>
+            <button id="delete-scope-modal-confirm"></button>
+        </dialog>
+    `);
+    const dialog = dom.window.document.getElementById('delete-scope-modal');
+    dialog.showModal = () => {};
+
+    await executeDomReadyScript(dom, script);
+
+    dom.window.document.getElementById('blocked-btn').click();
+    assert.equal(dialog.getAttribute('aria-describedby'), 'delete-scope-modal-blocked-message');
+
+    dom.window.document.getElementById('allowed-btn').click();
+    assert.equal(dialog.getAttribute('aria-describedby'), 'delete-scope-modal-message');
+});
+
+test('identity resource dialog switches aria-describedby between blocked and confirm messages', async () => {
+    const script = await readProjectFile('wwwroot/js/identity-resource-list.js');
+    const dom = createDom(`
+        <button id="blocked-btn" data-action="delete-resource" data-delete-name="profile" data-reference-count="3" data-non-editable="false"></button>
+        <button id="allowed-btn" data-action="delete-resource" data-delete-name="custom" data-reference-count="0" data-non-editable="false"></button>
+        <dialog id="delete-resource-modal" aria-describedby="delete-resource-modal-message">
+            <input id="delete-resource-modal-name-input" />
+            <p id="delete-resource-modal-message"></p>
+            <p id="delete-resource-modal-blocked-message" hidden></p>
+            <span id="delete-resource-modal-name-text"></span>
+            <span id="delete-resource-modal-blocked-name-text"></span>
+            <span id="delete-resource-modal-blocked-count"></span>
+            <button id="delete-resource-modal-confirm"></button>
+        </dialog>
+    `);
+    const dialog = dom.window.document.getElementById('delete-resource-modal');
+    dialog.showModal = () => {};
+
+    await executeDomReadyScript(dom, script);
+
+    dom.window.document.getElementById('blocked-btn').click();
+    assert.equal(dialog.getAttribute('aria-describedby'), 'delete-resource-modal-blocked-message');
+
+    dom.window.document.getElementById('allowed-btn').click();
+    assert.equal(dialog.getAttribute('aria-describedby'), 'delete-resource-modal-message');
+});
+
+test('identity resource template cards sync active class and aria-pressed via syncPresetSelection', async () => {
+    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const createScript = await readProjectFile('wwwroot/js/identity-resource-create.js');
+    const dom = createDom(`
+        <button id="card-profile" class="preset-card" aria-pressed="false" data-template="profile"></button>
+        <button id="card-email" class="preset-card" aria-pressed="false" data-template="email"></button>
+    `);
+
+    dom.window.eval(adminScript);
+    dom.window.eval(createScript);
+
+    const profileCard = dom.window.document.getElementById('card-profile');
+    const emailCard = dom.window.document.getElementById('card-email');
+
+    emailCard.click();
+    assert.equal(emailCard.classList.contains('active'), true);
+    assert.equal(emailCard.getAttribute('aria-pressed'), 'true');
+    assert.equal(profileCard.classList.contains('active'), false);
+    assert.equal(profileCard.getAttribute('aria-pressed'), 'false');
+
+    profileCard.click();
+    assert.equal(profileCard.classList.contains('active'), true);
+    assert.equal(profileCard.getAttribute('aria-pressed'), 'true');
+    assert.equal(emailCard.classList.contains('active'), false);
+    assert.equal(emailCard.getAttribute('aria-pressed'), 'false');
+});
