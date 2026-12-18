@@ -13,27 +13,7 @@ else
 {
     @foreach (var item in Model.History)
     {
-        <article>
-            <h2>@item.SubjectKind · @item.SubjectTitle (@item.State)</h2>
-            <p>
-                Subject Member: @item.SubjectOwnerName ·
-                Severity: @item.Severity ·
-                Reports: @item.ReportCount
-            </p>
-            @if (!string.IsNullOrEmpty(item.ResolutionReason))
-            {
-                <p>Resolution: @item.ResolutionReason</p>
-            }
-            @if (!string.IsNullOrEmpty(item.EscalationNote))
-            {
-                <p>Escalation note: @item.EscalationNote</p>
-            }
-            <p>
-                Opened: @item.CreatedAt.ToString("u")
-                @if (item.ResolvedAt is { } resolved) { <span> · Resolved: @resolved.ToString("u") by @item.ResolvedBy</span> }
-                @if (item.RetainUntilUtc is { } retain) { <span> · Retained until: @retain.ToString("u")</span> }
-            </p>
-        </article>
+        <partial name="_CaseHistoryItem" model="item" />
     }
 }
 

@@ -1,0 +1,37 @@
+@model MarketConnect.App.Pages.ProfileModel
+@using MarketConnect.App
+@using MarketConnect.Domain
+@inject Discovery DiscoveryService
+@{
+    var viewer = Model.Viewer;
+    var profileId = Guid.Parse(ViewContext.RouteData.Values["id"]!.ToString()!);
+    var home = Localities.Get(viewer?.LocalityId);
+}
+@if (Model.IsOwner)
+{
+    <a class="action" asp-page="/Verification">Verify identity or address</a>
+    <h2>Default search locality</h2>
+    @if (TempData["LocationError"] is string error) { <p role="alert">@error</p> }
+    @if (TempData["LocationSaved"] is string saved) { <p role="status">@saved</p> }
+    <form method="post" asp-page="/Location">
+        <label>Town or locality<input name="town" value="@home?.Name" list="towns" autocomplete="off" /></label>
+        <partial name="_Locality" />
+        <p>Clear this field to remove your location. Existing pickup areas stay the same.</p>
+        <button>Save location</button>
+    </form>
+}
+else
+{
+    var target = await DiscoveryService.ProfileLocationAsync(profileId, Context.RequestAborted);
+    @if (Localities.Get(viewer?.ResidentialLocalityId) is { } residence && target != null)
+    { <p>Member distance · @target.From(residence)</p> }
+    <partial name="_Prompt" model="viewer" />
+    @if (viewer?.ResidentialLocalityId == null)
+    { <a asp-page="/Verification">Set residential locality for Member distances</a> }
+    @if (viewer != null)
+    {
+        <p><a asp-page="/Report" asp-route-kind="profile" asp-route-id="@profileId"
+              asp-route-back="@(Context.Request.Path + Context.Request.QueryString)">Report this Member</a></p>
+    }
+}
+<p>@(Model.ReviewsUnavailable ? "Reviews unavailable" : Model.Reviews?.Summary.SummaryText ?? "No reviews yet") · No vouches yet</p>

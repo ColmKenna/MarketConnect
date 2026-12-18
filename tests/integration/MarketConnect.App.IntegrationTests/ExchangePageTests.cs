@@ -87,6 +87,59 @@ public sealed partial class ExchangePageTests(RequestSite site)
         return new OpenSeed(dara, niamh, ladder, request);
     }
 
+    [Fact]
+    public async Task OwnerCanReadRemovalReasonAndResubmitLink()
+    {
+        var seed = await SeedOpenAsync();
+        await using var db = site.Database.Open();
+        var listing = await db.Listings.SingleAsync(x => x.Id == seed.Ladder.Id);
+        listing.ModerationStatus = ListingModerationStatus.SoftRemoved;
+        listing.ModerationReason = "Clarify collection details";
+        await db.SaveChangesAsync();
+
+        using var client = site.Client(seed.Dara.Subject);
+        var mine = await client.GetStringAsync("/Listings/Mine");
+        Assert.Contains("Revision needed: Clarify collection details", mine);
+        Assert.Contains("Edit and resubmit", mine);
+        var page = await client.GetStringAsync($"/Listings/Removed/{listing.Id}");
+        Assert.Contains("Clarify collection details", page);
+        Assert.Contains("Edit and resubmit for review", page);
+
+        listing.ModerationStatus = ListingModerationStatus.ModerationRemoved;
+        await db.SaveChangesAsync();
+        var removed = await client.GetStringAsync("/Listings/Mine");
+        Assert.Contains("View removal notice", removed);
+        Assert.DoesNotContain("Edit and resubmit", removed);
+    }
+
+    [Fact]
+    public async Task ResidenceRequiresARecognisedPlaceAndUploadRequiresEvidence()
+    {
+        var seed = await SeedOpenAsync();
+        using var client = site.Client(seed.Dara.Subject, session: true);
+        var page = await client.GetStringAsync("/Verification");
+        var token = AntiforgeryToken().Match(page).Groups[1].Value;
+        foreach (var locality in new[] { "Newtown", Maynooth.Name })
+        {
+            using var form = new FormUrlEncodedContent([
+                new("__RequestVerificationToken", token), new("locality", locality)
+            ]);
+            using var result = await client.PostAsync("/Verification?handler=Residence", form);
+            Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
+            var html = await client.GetStringAsync("/Verification");
+            Assert.Contains(locality == "Newtown" ? "Choose a residential town" : "Residential locality saved", html);
+        }
+
+        using var upload = new MultipartFormDataContent
+        {
+            { new StringContent(token), "__RequestVerificationToken" },
+            { new StringContent("Identity"), "kind" }
+        };
+        using var response = await client.PostAsync("/Verification?handler=Submit", upload);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Contains("Choose one to three files", await client.GetStringAsync("/Verification"));
+    }
+
     private static ListingRequest OpenRequest(Listing listing, SharingProfile seeker, DateTimeOffset now, DateOnly today) =>
         new() { ListingId = listing.Id, SeekerId = seeker.Id, SharerId = listing.OwnerId,
             Purpose = "Clearing gutters on a bungalow", From = today.AddDays(4), WindowDays = 7,

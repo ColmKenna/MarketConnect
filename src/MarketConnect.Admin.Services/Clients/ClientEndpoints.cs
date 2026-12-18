@@ -42,18 +42,24 @@ public sealed record ClientEndpoints
     /// </summary>
     public ClientEndpoints Normalize()
     {
-        var normalizedRedirects = (RedirectUris ?? [])
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var normalizedRedirects = NormalizeUris(RedirectUris);
+        var normalizedPostLogout = NormalizeUris(PostLogoutRedirectUris);
 
-        var normalizedPostLogout = (PostLogoutRedirectUris ?? [])
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var normalizedCors = NormalizeOrigins();
 
+        return this with
+        {
+            RedirectUris = normalizedRedirects,
+            PostLogoutRedirectUris = normalizedPostLogout,
+            AllowedCorsOrigins = normalizedCors,
+            FrontChannelLogoutUri =
+            string.IsNullOrWhiteSpace(FrontChannelLogoutUri) ? null : FrontChannelLogoutUri.Trim(),
+            BackChannelLogoutUri = string.IsNullOrWhiteSpace(BackChannelLogoutUri) ? null : BackChannelLogoutUri.Trim()
+        };
+    }
+
+    private List<string> NormalizeOrigins()
+    {
         var normalizedCors = new List<string>();
         foreach (string origin in (AllowedCorsOrigins ?? []).Where(o => !string.IsNullOrWhiteSpace(o)))
             if (UriValidationHelper.TryNormalizeCorsOrigin(origin, ValidationConstants.MaxClientCorsOriginLength,
@@ -66,15 +72,15 @@ public sealed record ClientEndpoints
                 string trimmed = origin.Trim();
                 if (!normalizedCors.Contains(trimmed, StringComparer.OrdinalIgnoreCase)) normalizedCors.Add(trimmed);
             }
+        return normalizedCors;
+    }
 
-        return this with
-        {
-            RedirectUris = normalizedRedirects,
-            PostLogoutRedirectUris = normalizedPostLogout,
-            AllowedCorsOrigins = normalizedCors,
-            FrontChannelLogoutUri =
-            string.IsNullOrWhiteSpace(FrontChannelLogoutUri) ? null : FrontChannelLogoutUri.Trim(),
-            BackChannelLogoutUri = string.IsNullOrWhiteSpace(BackChannelLogoutUri) ? null : BackChannelLogoutUri.Trim()
-        };
+    private static List<string> NormalizeUris(IEnumerable<string>? uris)
+    {
+        return (uris ?? [])
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Select(u => u.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 }

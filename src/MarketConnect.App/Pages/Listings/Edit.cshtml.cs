@@ -42,19 +42,10 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
         if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
             return RedirectToPage("Removed", new { id = offer.Id });
         if (offer.Expired(Today)) return RedirectToPage("Mine");
-        if (await HoldAsync(offer.Id, ct) is { } hold)
-        {
-            if (!hold.OnLoan) return Held();
-            OnLoanUntil = hold.DueOn;
-        }
+        if (await CheckHoldAsync(offer, false, ct) is { } problem) return problem;
         if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
         {
-            bool awaitingReview = await db.ModerationCases.AnyAsync(x =>
-                x.SubjectKind == ReportSubjectKind.Listing &&
-                x.SubjectId == offer.Id &&
-                (x.State == ModerationCaseState.Open ||
-                 x.State == ModerationCaseState.Escalated ||
-                 x.State == ModerationCaseState.PendingResubmissionReview), ct);
+            bool awaitingReview = await AwaitingReviewAsync(offer.Id, ct);
             if (awaitingReview)
             {
                 TempData["Notice"] = "This listing is already awaiting Moderator review.";
@@ -62,6 +53,12 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             }
             SoftRemovalReason = offer.ModerationReason;
         }
+        PopulateEditor(offer);
+        return Page();
+    }
+
+    private void PopulateEditor(Listing offer)
+    {
         Kind = offer.Kind;
         PublicationId = offer.Id;
         Version = offer.Version;
@@ -71,7 +68,6 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             Quantity = offer.Quantity, Unit = offer.Unit, SpoilBy = offer.SpoilBy,
             PhotoIds = offer.Photos.Select(p => p.Id).ToArray()
         };
-        return Page();
     }
 
     public async Task<IActionResult> OnPostAsync(Guid? id, string? action, List<IFormFile> uploads,
@@ -85,26 +81,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 || !Enum.IsDefined(Kind)) return BadRequest();
             var prior = await db.Listings
                 .SingleOrDefaultAsync(x => x.Id == PublicationId, ct);
-            if (prior != null && prior.OwnerId != owner.Id)
-            {
-                await audit.RecordAsync(owner.Id, prior.OwnerId);
-                return StatusCode(403);
-            }
-            if (prior?.CollectedAt != null || prior?.DeletedAt != null) return NotFound();
-            if (prior != null && prior.ModerationStatus == ListingModerationStatus.ModerationRemoved)
-                return StatusCode(403);
-            if (prior != null && await HoldAsync(prior.Id, ct) is { } hold)
-            {
-                if (!hold.OnLoan) return Held();
-                OnLoanUntil = hold.DueOn;
-                // Exchange history names the listing by its title, so the title stays as agreed until the return.
-                if (Input.Title != prior.Title) return ProblemPage("The title can't change while the item is on loan.");
-            }
-            if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
-                SoftRemovalReason = prior.ModerationReason;
-            if (id.HasValue != (prior != null) || (prior != null &&
-                (prior.Kind != Kind || prior.Version != Version || prior.Expired(Today))))
-                return Changed();
+            if (await CheckPriorAsync(prior, owner.Id, id.HasValue, ct) is { } problem) return problem;
 
             var now = clock.GetUtcNow();
             var (photos, priorPhotos, photoProblem) = await StagePhotosAsync(owner.Id, prior != null, uploads, remove, now, ct);
@@ -114,52 +91,9 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             if (!ModelState.IsValid) return Page();
 
             Guid[] priorPhotoIds = priorPhotos.Select(x => x.Id).ToArray();
-            if (prior == null || prior.ModerationStatus == ListingModerationStatus.SoftRemoved || Input.RequiresPreview(prior, priorPhotoIds))
-            {
-                var content = JsonSerializer.Serialize(new { owner.Id, owner.ProfileName, PublicationId, Version, Kind, Input });
-                if (action != "confirm" || !Reviewed(content))
-                {
-                    if (action == "confirm") ModelState.AddModelError("", "The offer changed. Review it again.");
-                    var draft = new Listing { Id = PublicationId, Kind = Kind, Owner = owner,
-                        OwnerId = owner.Id, Photos = photos, Paused = prior?.Paused ?? false };
-                    Input.Apply(draft);
-                    Preview = new OfferView(draft, Today, null, null, Preview: true)
-                    {
-                        Reputation = await reviews.SummaryForAsync(owner.Id, ct),
-                        HeadingLevel = 3
-                    };
-                    Confirmation = _review.Protect(content);
-                    return Page();
-                }
-            }
+            if (await PreviewAsync(owner, prior, priorPhotoIds, photos, action, ct) is { } preview) return preview;
 
-            if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
-            {
-                if (Input.SpoilBy < Today) return Changed();
-                bool resubmitted = await _moderation.ResubmitSoftRemovedListingAsync(
-                    owner.Id,
-                    prior.Id,
-                    Today,
-                    (target, _) => Input.Apply(target),
-                    photos.Select(x => x.Id).ToArray(),
-                    ct);
-                if (!resubmitted) return Changed();
-                TempData["Notice"] = "Listing resubmitted for Moderator review.";
-                return RedirectToPage("Mine");
-            }
-
-            var offer = prior ?? new Listing { Id = PublicationId, OwnerId = owner.Id, Kind = Kind };
-            if (offer.Expired(Today) || Input.SpoilBy < Today) return Changed();
-            var changes = prior == null ? [] : Input.MaterialChanges(prior, photos.Select(x => x.Id).ToList(), priorPhotoIds);
-            if (prior == null) db.Listings.Add(offer);
-            Input.Apply(offer);
-            offer.Version = Guid.NewGuid();
-            ApplyPhotoChanges(offer.Id, priorPhotos, photos);
-            // Queued on this context, so Seekers hear about the edit only if the save below commits.
-            await RequestWorkflow.QueueChangeAlertsAsync(db, offer.Id, offer.Title, changes, now, ct);
-            await db.SaveChangesAsync(ct);
-            TempData["Notice"] = prior == null ? "Listing published." : "Changes saved.";
-            return RedirectToPage("Mine");
+            return await SaveOfferAsync(owner.Id, prior, photos, priorPhotos, priorPhotoIds, now, ct);
         }
         catch (DbUpdateConcurrencyException) { return Changed(); }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex) || ex is IOException)
@@ -315,5 +249,101 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
     {
         TempData["Notice"] = "This offer was already saved, changed or expired. Check its current status.";
         return RedirectToPage("Mine");
+    }
+
+    private async Task<IActionResult> SaveOfferAsync(Guid ownerId, Listing? prior, List<ListingPhoto> photos,
+        List<ListingPhoto> priorPhotos, Guid[] priorPhotoIds, DateTimeOffset now, CancellationToken ct)
+    {
+        if (prior?.ModerationStatus == ListingModerationStatus.SoftRemoved)
+        {
+            if (Input.SpoilBy < Today) return Changed();
+            bool resubmitted = await _moderation.ResubmitSoftRemovedListingAsync(
+                ownerId,
+                prior.Id,
+                Today,
+                (target, _) => Input.Apply(target),
+                photos.Select(x => x.Id).ToArray(),
+                ct);
+            if (!resubmitted) return Changed();
+            TempData["Notice"] = "Listing resubmitted for Moderator review.";
+            return RedirectToPage("Mine");
+        }
+
+        var offer = prior ?? new Listing { Id = PublicationId, OwnerId = ownerId, Kind = Kind };
+        if (offer.Expired(Today) || Input.SpoilBy < Today) return Changed();
+        var changes = prior == null ? [] : Input.MaterialChanges(prior, photos.Select(x => x.Id).ToList(), priorPhotoIds);
+        if (prior == null) db.Listings.Add(offer);
+        Input.Apply(offer);
+        offer.Version = Guid.NewGuid();
+        ApplyPhotoChanges(offer.Id, priorPhotos, photos);
+        // Queued on this context, so Seekers hear about the edit only if the save below commits.
+        await RequestWorkflow.QueueChangeAlertsAsync(db, offer.Id, offer.Title, changes, now, ct);
+        await db.SaveChangesAsync(ct);
+        TempData["Notice"] = prior == null ? "Listing published." : "Changes saved.";
+        return RedirectToPage("Mine");
+    }
+
+    private async Task<IActionResult?> PreviewAsync(SharingProfile owner, Listing? prior, Guid[] priorPhotoIds,
+        List<ListingPhoto> photos, string? action, CancellationToken ct)
+    {
+        if (prior == null || prior.ModerationStatus == ListingModerationStatus.SoftRemoved || Input.RequiresPreview(prior, priorPhotoIds))
+        {
+            var content = JsonSerializer.Serialize(new { owner.Id, owner.ProfileName, PublicationId, Version, Kind, Input });
+            if (action != "confirm" || !Reviewed(content))
+            {
+                if (action == "confirm") ModelState.AddModelError("", "The offer changed. Review it again.");
+                var draft = new Listing { Id = PublicationId, Kind = Kind, Owner = owner,
+                    OwnerId = owner.Id, Photos = photos, Paused = prior?.Paused ?? false };
+                Input.Apply(draft);
+                Preview = new OfferView(draft, Today, null, null, Preview: true)
+                {
+                    Reputation = await reviews.SummaryForAsync(owner.Id, ct),
+                    HeadingLevel = 3
+                };
+                Confirmation = _review.Protect(content);
+                return Page();
+            }
+        }
+        return null;
+    }
+
+    private async Task<IActionResult?> CheckPriorAsync(Listing? prior, Guid ownerId, bool editing, CancellationToken ct)
+    {
+        if (prior != null && prior.OwnerId != ownerId)
+        {
+            await audit.RecordAsync(ownerId, prior.OwnerId);
+            return StatusCode(403);
+        }
+        if (prior == null) return editing ? Changed() : null;
+        if (prior.CollectedAt != null || prior.DeletedAt != null) return NotFound();
+        if (prior.ModerationStatus == ListingModerationStatus.ModerationRemoved) return StatusCode(403);
+        if (await CheckHoldAsync(prior, true, ct) is { } problem) return problem;
+        if (prior.ModerationStatus == ListingModerationStatus.SoftRemoved)
+            SoftRemovalReason = prior.ModerationReason;
+        if (!editing || prior.Kind != Kind || prior.Version != Version || prior.Expired(Today))
+            return Changed();
+        return null;
+    }
+
+    private Task<bool> AwaitingReviewAsync(Guid id, CancellationToken ct)
+    {
+        return db.ModerationCases.AnyAsync(x =>
+            x.SubjectKind == ReportSubjectKind.Listing &&
+            x.SubjectId == id &&
+            (x.State == ModerationCaseState.Open ||
+             x.State == ModerationCaseState.Escalated ||
+             x.State == ModerationCaseState.PendingResubmissionReview), ct);
+    }
+
+    private async Task<IActionResult?> CheckHoldAsync(Listing offer, bool editing, CancellationToken ct)
+    {
+        if (await HoldAsync(offer.Id, ct) is { } hold)
+        {
+            if (!hold.OnLoan) return Held();
+            OnLoanUntil = hold.DueOn;
+            // Exchange history names the listing by its title until the return.
+            if (editing && Input.Title != offer.Title) return ProblemPage("The title can't change while the item is on loan.");
+        }
+        return null;
     }
 }

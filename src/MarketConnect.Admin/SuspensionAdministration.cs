@@ -38,14 +38,7 @@ public sealed class SuspensionAdministration(UserManager<ApplicationUser> users,
         {
             var actor = users.GetUserId(user);
             bool saved = user.IsInRole(Config.SysAdminRole) && !string.IsNullOrWhiteSpace(actor) &&
-                (decision, caseId, suspensionId) switch
-                {
-                    ("suspend", _, null) => await workflow.SuspendMemberAsync(actor, Issuer, id, caseId, reason, notifier, ct),
-                    ("reinstate", null, Guid current) => await workflow.ReinstateMemberAsync(actor, Issuer, id, current, reason, ct),
-                    ("warn", Guid warning, null) => await workflow.ResolveEscalationAsync(actor, Issuer, id, warning, EscalationDecision.Warn, reason, ct),
-                    ("return", Guid returned, null) => await workflow.ResolveEscalationAsync(actor, Issuer, id, returned, EscalationDecision.Return, reason, ct),
-                    _ => false
-                };
+                await ApplyDecisionAsync(actor, id, caseId, suspensionId, decision, reason, ct);
             outcome = saved ? AuditOutcome.Succeeded : AuditOutcome.Denied;
             return saved;
         }
@@ -56,5 +49,18 @@ public sealed class SuspensionAdministration(UserManager<ApplicationUser> users,
                 outcome == AuditOutcome.Denied ? AuditReasonCode.ValidationFailed : new AuditReasonCode("SuspensionFailed"),
                 TargetId: id.ToString(), Details: "Member suspension decision"));
         }
+    }
+
+    private Task<bool> ApplyDecisionAsync(string actor, Guid id, Guid? caseId, Guid? suspensionId,
+        string? decision, string? reason, CancellationToken ct)
+    {
+        return (decision, caseId, suspensionId) switch
+        {
+            ("suspend", _, null) => workflow.SuspendMemberAsync(actor, Issuer, id, caseId, reason, notifier, ct),
+            ("reinstate", null, Guid current) => workflow.ReinstateMemberAsync(actor, Issuer, id, current, reason, ct),
+            ("warn", Guid warning, null) => workflow.ResolveEscalationAsync(actor, Issuer, id, warning, EscalationDecision.Warn, reason, ct),
+            ("return", Guid returned, null) => workflow.ResolveEscalationAsync(actor, Issuer, id, returned, EscalationDecision.Return, reason, ct),
+            _ => Task.FromResult(false)
+        };
     }
 }

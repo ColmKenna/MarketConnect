@@ -5,8 +5,6 @@
 @{
     ViewData["Title"] = "Verification";
     var p = Model.Owner;
-    var locked = p.ResidenceLocked;
-    var address = Model.History.FirstOrDefault(x => x.Kind == CheckType.Address && x.State == Outcome.Pending);
 }
 <h1>Verification</h1>
 @if (Model.Message != null) { <aside role="status">@Model.Message</aside> }
@@ -14,25 +12,7 @@
 <p>Registered name · @User.FindFirst("name")?.Value</p>
 @if (p.IsVerified) { <p>Contact support to change your verified name.</p> }
 else { <a href="@Model.NameLink">Correct registered name</a> }
-<h2>Residential locality</h2>
-<p>@(Localities.Get(p.ResidentialLocalityId)?.Name ?? "Not set") · Used for Member distances and address checks. Your search and pickup areas stay separate.</p>
-<details open="@(!locked)">
-    <summary>@(locked ? "I've moved" : "Set residential locality")</summary>
-    <form method="post" asp-page-handler="Residence">
-        <input type="hidden" name="move" value="@locked.ToString()" />
-        <input type="hidden" name="pending" value="@address?.Id" />
-        <input type="hidden" name="approval" value="@p.AddressApproved?.UtcTicks" />
-        <label>Residential town and county <span class="required" aria-hidden="true">*</span><input required name="locality" list="towns" autocomplete="address-level2" /></label>
-        <partial name="_Locality" />
-        @if (locked)
-        {
-            <p>This withdraws pending address evidence and marks an approved address as previous. Identity stays unchanged.</p>
-            <label><input type="checkbox" name="confirm" required value="true" /> I have moved, even if within the same town. <span class="required" aria-hidden="true">*</span></label>
-            <a asp-page="/Verification">Cancel</a>
-        }
-        <button>@(locked ? "Confirm move" : "Save residence")</button>
-    </form>
-</details>
+<partial name="_Residence" model="Model" />
 <h2>Optional checks</h2>
 <p>Only authorised reviewers can inspect evidence. We delete it on decision or withdrawal. Keep your full name, document type, dates and relevant address or portrait readable. Redact balances, account numbers and unrelated transactions.</p>
 <p>Choose 1–3 JPEG or PNG images (up to 32 megapixels) or unlocked PDFs (up to 30 pages), up to 10 MB each. If interrupted, check your history before retrying.</p>
@@ -60,30 +40,7 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
     }
     </article>
 }
-<h2>Private history</h2>
-@foreach (var c in Model.History)
-{
-    <article id="case-@c.Id">
-        <strong>@c.Kind · @c.State</strong>
-        <p>Received @c.Received.ToString("u") · @c.Id</p>
-        @if (c.State == Outcome.Pending)
-        {
-            <p>Review target @c.Received.AddHours(48).ToString("u")</p>
-            <details>
-                <summary>Withdraw @c.Kind</summary>
-                <form method="post" asp-page-handler="Withdraw">
-                    <input type="hidden" name="id" value="@c.Id" />
-                    <p>Withdrawing permanently deletes your uploaded @c.Kind.ToString().ToLowerInvariant() evidence. You will need to submit fresh documents to restart verification.</p>
-                    <label><input type="checkbox" name="confirm" required value="true" /> I want to withdraw this @c.Kind.ToString().ToLowerInvariant() check and delete its evidence.</label>
-                    <a asp-page="/Verification">Cancel</a>
-                    <button>Confirm withdrawal</button>
-                </form>
-            </details>
-        }
-        else { <p>@c.Closed?.ToString("u", System.Globalization.CultureInfo.InvariantCulture) @c.Reason @c.Note</p> }
-        @if (c.State == Outcome.Rejected) { <a href="#@c.Kind" aria-label="@ActionLabels.For("Submit fresh evidence", $"for {c.Kind} check ({RequestDisplay.IrishTime(c.Received)})")">Submit fresh evidence</a> }
-    </article>
-}
+<partial name="_VerificationHistory" model="Model" />
 <script>
 for (const input of document.querySelectorAll('input[type=file]')) {
     const errorId = input.dataset.errorTarget;

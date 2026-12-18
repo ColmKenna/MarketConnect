@@ -214,10 +214,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
                 break;
             case ReviewAction.Approve:
                 if (!confirmed) return null;
-                await Close(item, actor, Outcome.Approved);
-                if (item.Kind == CheckType.Identity) p.IdentityApproved = item.Closed;
-                else { p.AddressApproved = item.Closed; p.PreviousAddress = false; }
-                p.IsVerified = true;
+                    await ApproveAsync(item, actor, p);
                 break;
             case ReviewAction.Reject:
                 note = note?.Trim();
@@ -247,6 +244,14 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         action == ReviewAction.Claim
             ? !active || item.Reviewer == actor
             : active && token != null && item.Claim == token && item.Reviewer == actor;
+
+    private async Task ApproveAsync(VerificationCase item, string actor, SharingProfile profile)
+    {
+        await Close(item, actor, Outcome.Approved);
+        if (item.Kind == CheckType.Identity) profile.IdentityApproved = item.Closed;
+        else { profile.AddressApproved = item.Closed; profile.PreviousAddress = false; }
+        profile.IsVerified = true;
+    }
 
     private static bool IsValidRejection([NotNullWhen(true)] string? reason, string? trimmedNote) =>
         reason != null && Reasons.Contains(reason) && !(trimmedNote?.Length > 240) &&

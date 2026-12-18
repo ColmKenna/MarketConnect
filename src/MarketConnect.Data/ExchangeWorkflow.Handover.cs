@@ -25,11 +25,7 @@ public sealed partial class ExchangeWorkflow
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
             var exchange = acting.Exchange;
-            if (!IsAwaitingHandover(exchange, listing))
-                return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
-            if (exchange.FirstConfirmedById == memberId) return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
-            if (exchange.Version != version)
-                return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+            if (CheckConfirmation(exchange, listing, memberId, version) is { } result) return result;
             var returnBy = await db.TermsProposals.Where(p => p.Id == exchange.AgreedProposalId)
                 .Select(p => p.ReturnBy).SingleAsync(ct);
             // M7 requires a return-by date for items. An older agreement without one can't start a loan.
@@ -104,5 +100,15 @@ public sealed partial class ExchangeWorkflow
                 return true;
             });
         }
+    }
+
+    private static ExchangeActionResult? CheckConfirmation(Exchange exchange, Listing listing, Guid memberId, Guid version)
+    {
+        if (!IsAwaitingHandover(exchange, listing))
+            return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
+        if (exchange.FirstConfirmedById == memberId) return ExchangeActionResult.Of(ExchangeActionOutcome.Done);
+        if (exchange.Version != version)
+            return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
+        return null;
     }
 }

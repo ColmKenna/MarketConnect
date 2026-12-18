@@ -1,0 +1,29 @@
+@using MarketConnect.Domain
+@model (MarketConnect.App.Pages.Listings.MineModel Page, Listing Offer, bool Held, DateOnly? OnLoanUntil)
+@{
+    var (page, offer, held, onLoanUntil) = Model;
+}
+@if (MarketConnect.App.Pages.Listings.MineModel.Deletable(offer))
+{
+    <section id="delete-@offer.Id">
+        @if (held)
+        {
+            <button type="button" disabled aria-describedby="delete-reason-@offer.Id" aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</button>
+            <p id="delete-reason-@offer.Id">@MarketConnect.App.Pages.Listings.MineModel.DeleteBlocked(offer.Title, onLoanUntil)</p>
+        }
+        else if (page.ConfirmDelete == offer.Id)
+        {
+            <form method="post" asp-page-handler="Delete">
+                <input type="hidden" name="id" value="@offer.Id" />
+                <input type="hidden" name="version" value="@offer.Version" />
+                <p>Delete “@offer.Title”? It leaves search and your profile, and its open requests close. You can't undo this.</p>
+                <button aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</button>
+                <a asp-page="Mine" aria-label="@ActionLabels.For("Keep listing", offer.Title)">Keep listing</a>
+            </form>
+        }
+        else
+        {
+            <a asp-page="Mine" asp-route-confirmDelete="@offer.Id" asp-fragment="delete-@offer.Id" aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</a>
+        }
+    </section>
+}

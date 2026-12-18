@@ -36,6 +36,46 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
 
     // ---------- GetForEditAsync ----------
 
+    [Fact]
+    public async Task RemoveClaimPersistsOnlyTheRequestedRemoval()
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource
+        {
+            Name = resource, UserClaims = [new() { Type = "department" }, new() { Type = "region" }]
+        });
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IApiResourceEditorService>();
+            var result = await service.RemoveClaimAsync(ScopeName.Create(resource), ClaimType.Create("region"));
+            Assert.True(result.Succeeded);
+        }
+
+        using var check = _factory.Services.CreateScope();
+        var db = check.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+        var claims = await db.ApiResources.Where(x => x.Name == resource)
+            .SelectMany(x => x.UserClaims).Select(x => x.Type).ToListAsync();
+        Assert.Equal("department", Assert.Single(claims));
+    }
+
+    [Theory]
+    [InlineData("ApiScopes.Name", true)]
+    [InlineData("Unrelated.Name", false)]
+    public async Task OnlyKnownUniqueConstraintsBecomeConflicts(string constraint, bool recognized)
+    {
+        string resource = $"api-{Guid.NewGuid():N}";
+        await SeedApiResourceAsync(new ApiResource { Name = resource });
+        using var scope = _factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IApiResourceEditorService>();
+        var db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+        db.SavingChanges += (_, _) => throw new DbUpdateException($"UNIQUE constraint failed: {constraint}");
+        var command = new CreateApiResourceScopeCommand(ScopeName.Create(resource), $"scope-{Guid.NewGuid():N}", "Read");
+        if (recognized)
+            Assert.Equal(AdminMutationStatus.Conflict, (await service.CreateScopeAsync(command)).Status);
+        else
+            await Assert.ThrowsAsync<DbUpdateException>(() => service.CreateScopeAsync(command));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

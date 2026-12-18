@@ -29,13 +29,7 @@ public partial class ClientDetailsService
         };
 
         var mismatches = new List<string>();
-        if (entity.RequirePkce != expectedPkce)
-            mismatches.Add(
-                $"PKCE is {(entity.RequirePkce ? "required" : "optional")}, preset '{preset}' expects {(expectedPkce ? "required" : "optional")}");
-
-        if (entity.RequireClientSecret != expectedSecret)
-            mismatches.Add(
-                $"Client secret is {(entity.RequireClientSecret ? "required" : "not required")}, preset '{preset}' expects {(expectedSecret ? "required" : "not required")}");
+        CompareAuthentication(entity, preset, expectedPkce, expectedSecret, mismatches);
 
         var expectedSorted = expectedGrantTypes.OrderBy(g => g, StringComparer.Ordinal).ToList();
         if (!currentGrantTypes.SequenceEqual(expectedSorted, StringComparer.Ordinal))
@@ -92,5 +86,17 @@ public partial class ClientDetailsService
             GrantTypeDeviceCode => "Device App",
             _ => GrantTypeLabel.Prettify(grantType)
         };
+    }
+
+    private static void CompareAuthentication(Client entity, string preset, bool expectedPkce, bool expectedSecret,
+        List<string> mismatches)
+    {
+        if (entity.RequirePkce != expectedPkce)
+            mismatches.Add(
+                $"PKCE is {(entity.RequirePkce ? "required" : "optional")}, preset '{preset}' expects {(expectedPkce ? "required" : "optional")}");
+
+        if (entity.RequireClientSecret != expectedSecret)
+            mismatches.Add(
+                $"Client secret is {(entity.RequireClientSecret ? "required" : "not required")}, preset '{preset}' expects {(expectedSecret ? "required" : "not required")}");
     }
 }

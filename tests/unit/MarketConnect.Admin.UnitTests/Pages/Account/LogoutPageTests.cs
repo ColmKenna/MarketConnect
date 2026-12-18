@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
@@ -13,6 +14,31 @@ namespace MarketConnect.Admin.Tests.Pages.Account;
 
 public class LogoutPageTests
 {
+    [Fact]
+    public async Task RememberedMemberSeesPromptAndSigningOutRevokesSecurityStamp()
+    {
+        var users = new Mock<UserManager<ApplicationUser>>(
+            new Mock<IUserStore<ApplicationUser>>().Object, null!, null!, null!, null!, null!, null!, null!, null!);
+        var signIn = new Mock<SignInManager<ApplicationUser>>(users.Object, new Mock<IHttpContextAccessor>().Object,
+            new Mock<IUserClaimsPrincipalFactory<ApplicationUser>>().Object, null!, null!, null!, null!);
+        var member = new ApplicationUser();
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", member.Id), new Claim("member_remember", "1")], "test"))
+        };
+        users.Setup(x => x.GetUserAsync(context.User)).ReturnsAsync(member);
+        var page = new LogoutModel(signIn.Object, Mock.Of<IIdentityServerInteractionService>(), Mock.Of<IEventService>())
+        {
+            PageContext = new PageContext { HttpContext = context }
+        };
+
+        Assert.IsType<PageResult>(await page.OnGetAsync("logout"));
+        Assert.True(page.ShowLogoutPrompt);
+        Assert.IsType<PageResult>(await page.OnPostAsync());
+        users.Verify(x => x.UpdateSecurityStampAsync(member), Times.Once);
+        signIn.Verify(x => x.SignOutAsync(), Times.Once);
+    }
+
     [Fact]
     public async Task OnPostAsync_WhenSignOutIFrameUrlExists_ReturnsPageResultWithIFrameUrl()
     {

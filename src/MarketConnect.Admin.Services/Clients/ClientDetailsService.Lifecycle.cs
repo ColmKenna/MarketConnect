@@ -330,16 +330,7 @@ public partial class ClientDetailsService
 
         string trimmedName = clientName?.Trim() ?? string.Empty;
         string? trimmedDescription = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
-        var errors = new ValidationErrorDictionary();
-        if (clientId.Length == 0) errors.AddError("Id", "Client ID is required.");
-        if (trimmedName.Length == 0)
-            errors.AddError("Input.ClientName", "Client Name is required.");
-        else if (trimmedName.Length > ValidationConstants.MaxNameLength)
-            errors.AddError("Input.ClientName",
-                $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
-        if (trimmedDescription is not null && trimmedDescription.Length > ValidationConstants.MaxDescriptionLength)
-            errors.AddError("Input.Description",
-                $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
+        var errors = ValidateBasics(clientId, trimmedName, trimmedDescription);
         if (errors.HasErrors)
             return await DenyBasicsValidationFailureAsync(clientId, trimmedName, errors, cancellationToken);
 
@@ -400,5 +391,20 @@ public partial class ClientDetailsService
         await AuditDeniedAsync(AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
             "Client basics validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure("Input.ClientName", validationError);
+    }
+
+    private static ValidationErrorDictionary ValidateBasics(string clientId, string trimmedName, string? trimmedDescription)
+    {
+        var errors = new ValidationErrorDictionary();
+        if (clientId.Length == 0) errors.AddError("Id", "Client ID is required.");
+        if (trimmedName.Length == 0)
+            errors.AddError("Input.ClientName", "Client Name is required.");
+        else if (trimmedName.Length > ValidationConstants.MaxNameLength)
+            errors.AddError("Input.ClientName",
+                $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
+        if (trimmedDescription is not null && trimmedDescription.Length > ValidationConstants.MaxDescriptionLength)
+            errors.AddError("Input.Description",
+                $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
+        return errors;
     }
 }

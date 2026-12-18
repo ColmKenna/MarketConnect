@@ -1,0 +1,47 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
+}
+<section aria-labelledby="conversation-heading">
+    <h2 id="conversation-heading">Conversation</h2>
+    @if (Model.Conversation.Count == 0) { <p>No messages yet. Messages are only seen by you and @counterparty.Name.</p> }
+    else
+    {
+        <ol>
+            @for (var i = 0; i < Model.Conversation.Count; i++)
+            {
+                var line = Model.Conversation[i];
+                <li id="@(i == Model.Conversation.Count - 1 ? "latest" : null)">
+                    @if (line.Author is { } author)
+                    {
+                        <p><strong>@author</strong> · <time datetime="@line.At.ToString("O")">@RequestDisplay.IrishTime(line.At)</time></p>
+                        <p>@line.Text</p>
+                    }
+                    else
+                    {
+                        <p><em>@line.Text</em> · <time datetime="@line.At.ToString("O")">@RequestDisplay.IrishTime(line.At)</time></p>
+                    }
+                </li>
+            }
+        </ol>
+    }
+    @if (Model.CanAct)
+    {
+        <form method="post" asp-page-handler="Message" asp-route-id="@exchange.Id">
+            @if (Model.FailedAction == ExchangeAction.Message)
+            {
+                if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+                <div asp-validation-summary="ModelOnly" role="alert"></div>
+            }
+            <label asp-for="Body">Message <span class="required" aria-hidden="true">*</span></label>
+            <textarea asp-for="Body" rows="3" required maxlength="@ExchangeRules.MessageMaxLength"></textarea>
+            <span asp-validation-for="Body" id="Body-error"></span>
+            <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Message ? "Try again" : "Send")</button>
+        </form>
+    }
+</section>

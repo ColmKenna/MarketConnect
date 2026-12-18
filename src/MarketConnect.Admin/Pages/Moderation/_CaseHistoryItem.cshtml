@@ -1,0 +1,22 @@
+@model MarketConnect.Data.ModerationHistoryItem
+<article>
+    <h2>@Model.SubjectKind · @Model.SubjectTitle (@Model.State)</h2>
+    <p>
+        Subject Member: @Model.SubjectOwnerName ·
+        Severity: @Model.Severity ·
+        Reports: @Model.ReportCount
+    </p>
+    @if (!string.IsNullOrEmpty(Model.ResolutionReason))
+    {
+        <p>Resolution: @Model.ResolutionReason</p>
+    }
+    @if (!string.IsNullOrEmpty(Model.EscalationNote))
+    {
+        <p>Escalation note: @Model.EscalationNote</p>
+    }
+    <p>
+        Opened: @Model.CreatedAt.ToString("u")
+        @if (Model.ResolvedAt is { } resolved) { <span> · Resolved: @resolved.ToString("u") by @Model.ResolvedBy</span> }
+        @if (Model.RetainUntilUtc is { } retain) { <span> · Retained until: @retain.ToString("u")</span> }
+    </p>
+</article>

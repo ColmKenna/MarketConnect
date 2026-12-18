@@ -44,12 +44,7 @@ public sealed class PhotoModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
-        string? issuer = User.Identity?.IsAuthenticated == true ? User.FindFirst("iss")?.Value : null;
-        string? subject = User.Identity?.IsAuthenticated == true ? User.FindFirst("sub")?.Value : null;
-        bool isMember = User.Identity?.IsAuthenticated == true
-            && MemberAuthentication.IsMember(User)
-            && !string.IsNullOrWhiteSpace(issuer)
-            && !string.IsNullOrWhiteSpace(subject);
+        var (isMember, issuer, subject) = ViewerIdentity();
 
         PhotoRow? row = isMember
             ? await db.ListingPhotos
@@ -98,32 +93,37 @@ public sealed class PhotoModel : PageModel
         if (row.Viewer?.Suspended == true)
             return Redirect(Request.PathBase + "/Suspended");
 
-        var today = discovery.Today;
-        bool isActiveUnpaused = row.HasListing
-            && row.ListingCollectedAt == null
-            && row.ListingDeletedAt == null
-            && row.ListingModerationStatus == ListingModerationStatus.None
-            && !row.ListingSuspensionHidden
-            && !row.ListingOwnerSuspended
-            && (row.ListingSpoilBy == null || row.ListingSpoilBy >= today);
+        bool isActiveUnpaused = IsActive(row);
 
         if (isActiveUnpaused && !row.ListingPaused)
         {
-            var etag = new EntityTagHeaderValue($"\"{id:N}\"");
-            Response.Headers.CacheControl = "private, max-age=60, must-revalidate";
-            Response.Headers.ETag = etag.ToString();
-
-            var ifNoneMatch = Request.GetTypedHeaders().IfNoneMatch;
-            if (ifNoneMatch != null && ifNoneMatch.Any(tag =>
-                    tag.Equals(EntityTagHeaderValue.Any) || etag.Compare(tag, useStrongComparison: false)))
-                return StatusCode(StatusCodes.Status304NotModified);
-
-            return File(row.Jpeg, "image/jpeg");
+            return PublicPhoto(id, row.Jpeg);
         }
 
         if (!isMember)
             return NotFound();
 
+        return await MemberPhotoAsync(row, isActiveUnpaused, ct);
+    }
+
+    private sealed record ViewerRow(Guid Id, bool Suspended);
+
+    private sealed record PhotoRow(
+        Guid OwnerId,
+        DateTimeOffset? Expires,
+        bool HasListing,
+        DateTimeOffset? ListingCollectedAt,
+        DateTimeOffset? ListingDeletedAt,
+        ListingModerationStatus ListingModerationStatus,
+        bool ListingSuspensionHidden,
+        bool ListingOwnerSuspended,
+        bool ListingPaused,
+        DateOnly? ListingSpoilBy,
+        byte[] Jpeg,
+        ViewerRow? Viewer);
+
+    private async Task<IActionResult> MemberPhotoAsync(PhotoRow row, bool isActiveUnpaused, CancellationToken ct)
+    {
         if (freshness != null)
         {
             if (!MemberAuthentication.TryGetSession(User, out var session))
@@ -152,19 +152,40 @@ public sealed class PhotoModel : PageModel
         return visible ? File(row.Jpeg, "image/jpeg") : NotFound();
     }
 
-    private sealed record ViewerRow(Guid Id, bool Suspended);
+    private IActionResult PublicPhoto(Guid id, byte[] jpeg)
+    {
+        var etag = new EntityTagHeaderValue($"\"{id:N}\"");
+        Response.Headers.CacheControl = "private, max-age=60, must-revalidate";
+        Response.Headers.ETag = etag.ToString();
 
-    private sealed record PhotoRow(
-        Guid OwnerId,
-        DateTimeOffset? Expires,
-        bool HasListing,
-        DateTimeOffset? ListingCollectedAt,
-        DateTimeOffset? ListingDeletedAt,
-        ListingModerationStatus ListingModerationStatus,
-        bool ListingSuspensionHidden,
-        bool ListingOwnerSuspended,
-        bool ListingPaused,
-        DateOnly? ListingSpoilBy,
-        byte[] Jpeg,
-        ViewerRow? Viewer);
+        var ifNoneMatch = Request.GetTypedHeaders().IfNoneMatch;
+        if (ifNoneMatch != null && ifNoneMatch.Any(tag =>
+                tag.Equals(EntityTagHeaderValue.Any) || etag.Compare(tag, useStrongComparison: false)))
+            return StatusCode(StatusCodes.Status304NotModified);
+
+        return File(jpeg, "image/jpeg");
+    }
+
+    private bool IsActive(PhotoRow row)
+    {
+        var today = discovery.Today;
+        return row.HasListing
+            && row.ListingCollectedAt == null
+            && row.ListingDeletedAt == null
+            && row.ListingModerationStatus == ListingModerationStatus.None
+            && !row.ListingSuspensionHidden
+            && !row.ListingOwnerSuspended
+            && (row.ListingSpoilBy == null || row.ListingSpoilBy >= today);
+    }
+
+    private (bool IsMember, string? Issuer, string? Subject) ViewerIdentity()
+    {
+        string? issuer = User.Identity?.IsAuthenticated == true ? User.FindFirst("iss")?.Value : null;
+        string? subject = User.Identity?.IsAuthenticated == true ? User.FindFirst("sub")?.Value : null;
+        bool isMember = User.Identity?.IsAuthenticated == true
+            && MemberAuthentication.IsMember(User)
+            && !string.IsNullOrWhiteSpace(issuer)
+            && !string.IsNullOrWhiteSpace(subject);
+        return (isMember, issuer, subject);
+    }
 }

@@ -1,0 +1,62 @@
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Requests
+@model MarketConnect.App.Pages.Requests.DetailsModel
+@{
+    var request = Model.Summary!;
+}
+@if (Model.CanKeepOpen || Model.FailedAction == RequestAction.KeepOpen)
+{
+    <section aria-labelledby="keep-open-heading">
+        <h2 id="keep-open-heading">@RequestDisplay.ExpiresIn(request.ExpiresAt, Model.Now)</h2>
+        <p>Keep it open for another 7 days if you still need it.</p>
+        @if (Model.FailedAction == RequestAction.KeepOpen) { <p role="alert">We couldn't save that. Try again.</p> }
+        <form method="post" asp-page-handler="KeepOpen" asp-route-id="@request.Id">
+            <input type="hidden" asp-for="Version" />
+            <button type="submit">@(Model.SaveFailed ? "Try again" : "Keep open")</button>
+        </form>
+    </section>
+}
+@if (Model.CanAccept || Model.FailedAction == RequestAction.Accept)
+{
+    if (Model.ConfirmAccept)
+    {
+        <section id="accept" aria-labelledby="accept-heading">
+            <h2 id="accept-heading">Accept this request?</h2>
+            <p>You and @request.SeekerName can then agree the terms. @request.ListingTitle is held for this exchange,
+                so no one else can request it until the exchange ends. Other open requests stay open.</p>
+            @if (Model.FailedAction == RequestAction.Accept) { <p role="alert">We couldn't save that. Try again.</p> }
+            <form method="post" asp-page-handler="Accept" asp-route-id="@request.Id">
+                <input type="hidden" asp-for="Version" />
+                <button type="submit">@(Model.SaveFailed ? "Try again" : "Accept request")</button>
+            </form>
+            <p><a asp-page="/Requests/Details" asp-route-id="@request.Id">Cancel</a></p>
+        </section>
+    }
+    else
+    {
+        <p><a asp-page="/Requests/Details" asp-route-id="@request.Id" asp-route-confirmAccept="true"
+              asp-fragment="accept">Accept this request</a></p>
+    }
+}
+@if (Model.CanDecline || Model.FailedAction == RequestAction.Decline)
+{
+    if (Model.ConfirmDecline)
+    {
+        <section id="decline" aria-labelledby="decline-heading">
+            <h2 id="decline-heading">Decline this request?</h2>
+            <p>@request.SeekerName will be told the request was declined. No reason is shared, and the listing
+                stays available to others.</p>
+            @if (Model.FailedAction == RequestAction.Decline) { <p role="alert">We couldn't save that. Try again.</p> }
+            <form method="post" asp-page-handler="Decline" asp-route-id="@request.Id">
+                <input type="hidden" asp-for="Version" />
+                <button type="submit">@(Model.SaveFailed ? "Try again" : "Decline request")</button>
+            </form>
+            <p><a asp-page="/Requests/Details" asp-route-id="@request.Id">Cancel</a></p>
+        </section>
+    }
+    else
+    {
+        <p><a asp-page="/Requests/Details" asp-route-id="@request.Id" asp-route-confirmDecline="true"
+              asp-fragment="decline">Decline this request</a></p>
+    }
+}

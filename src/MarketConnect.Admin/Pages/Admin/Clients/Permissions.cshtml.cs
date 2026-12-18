@@ -51,19 +51,14 @@ public class PermissionsModel(IClientPermissionsService clientPermissionsService
 
         if (!result.Succeeded)
         {
-            foreach ((string key, string[] messages) in result.Errors)
-                foreach (string message in messages)
-                    ModelState.AddModelError(key, message);
+            AddValidationErrors(result);
 
             ClientPermissionsModel? permissions =
                 await _clientPermissionsService.GetClientPermissionsAsync(ClientId.Create(Id), cancellationToken);
             if (permissions is null)
                 return NotFound();
 
-            ClientNameDisplay = permissions.ClientName;
-            IsInteractive = permissions.IsInteractive;
-            AvailableIdentityScopes = permissions.AvailableIdentityScopes;
-            AvailableApiScopes = permissions.AvailableApiScopes;
+            LoadChoices(permissions);
             return Page();
         }
 
@@ -72,11 +67,23 @@ public class PermissionsModel(IClientPermissionsService clientPermissionsService
 
     private void LoadFromModel(ClientPermissionsModel permissions)
     {
+        LoadChoices(permissions);
+
+        Input.AllowedScopes = permissions.AllowedScopes;
+    }
+
+    private void AddValidationErrors(AdminMutationResult result)
+    {
+        foreach ((string key, string[] messages) in result.Errors)
+            foreach (string message in messages)
+                ModelState.AddModelError(key, message);
+    }
+
+    private void LoadChoices(ClientPermissionsModel permissions)
+    {
         ClientNameDisplay = permissions.ClientName;
         IsInteractive = permissions.IsInteractive;
         AvailableIdentityScopes = permissions.AvailableIdentityScopes;
         AvailableApiScopes = permissions.AvailableApiScopes;
-
-        Input.AllowedScopes = permissions.AllowedScopes;
     }
 }

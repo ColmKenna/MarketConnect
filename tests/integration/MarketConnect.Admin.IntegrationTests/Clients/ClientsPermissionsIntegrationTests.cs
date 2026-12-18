@@ -103,6 +103,22 @@ public class ClientsPermissionsIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task RejectedUpdateReloadsChoicesAndPreservesSubmittedScopes()
+    {
+        var page = new MarketConnect.Admin.Pages.Admin.Clients.PermissionsModel(MockService(updateSuccess: false))
+        {
+            Id = "test-client",
+            Input = new() { AllowedScopes = ["openid", "email"] }
+        };
+
+        Assert.IsType<Microsoft.AspNetCore.Mvc.RazorPages.PageResult>(await page.OnPostAsync(CancellationToken.None));
+        Assert.Equal("Update failed.", Assert.Single(page.ModelState["Input.AllowedScopes"]!.Errors).ErrorMessage);
+        Assert.Equal(["openid", "email"], page.Input.AllowedScopes);
+        Assert.Contains("profile", page.AvailableIdentityScopes);
+        Assert.Contains("coop.market.api", page.AvailableApiScopes);
+    }
+
+    [Fact]
     public async Task Get_InteractiveClient_RendersOpenIdCheckedAndDisabled()
     {
         HttpClient httpClient = CreateClient(MockService(SampleInteractivePermissions()));

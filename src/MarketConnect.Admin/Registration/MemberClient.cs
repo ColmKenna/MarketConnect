@@ -191,9 +191,7 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
         }
 
         ApplicationUser? user = await UserManager.FindByIdAsync(subjectId);
-        context.IsActive = user is { EmailConfirmed: true, RegistrationConsentUtc: not null, Email: not null, SessionVersion: { } current }
-            && !(user.LockoutEnd > clock.GetUtcNow())
-            && string.Equals(boundVersion, current.ToString("N"), StringComparison.Ordinal);
+        context.IsActive = MatchesSession(user, boundVersion);
     }
 
     public override async Task GetProfileDataAsync(ProfileDataRequestContext context, CancellationToken cancellationToken)
@@ -206,11 +204,7 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
 
         var user = await UserManager.FindByIdAsync(context.Subject.GetSubjectId());
         string? boundVersion = context.Subject.FindFirst(MemberClient.SessionVersionClaim)?.Value;
-        if (string.IsNullOrEmpty(boundVersion)
-            || user is not { EmailConfirmed: true, RegistrationConsentUtc: not null, Email: not null, SessionVersion: { } current }
-            || user.LockoutEnd > clock.GetUtcNow()
-            || !string.Equals(boundVersion, current.ToString("N"), StringComparison.Ordinal))
-            return;
+        if (string.IsNullOrEmpty(boundVersion) || user?.Email == null || !MatchesSession(user, boundVersion)) return;
 
         context.AddRequestedClaims(new Claim[]
         {
@@ -219,5 +213,12 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
             new(MemberClient.SessionVersionClaim, boundVersion),
             new("name", user.FullName ?? ""), new("email", user.Email), new("email_verified", "true")
         });
+    }
+
+    private bool MatchesSession(ApplicationUser? user, string boundVersion)
+    {
+        return user is { EmailConfirmed: true, RegistrationConsentUtc: not null, Email: not null, SessionVersion: { } current }
+            && !(user.LockoutEnd > clock.GetUtcNow())
+            && string.Equals(boundVersion, current.ToString("N"), StringComparison.Ordinal);
     }
 }

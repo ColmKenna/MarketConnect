@@ -22,22 +22,7 @@ public partial class ClientCreateService
     {
         var errors = new ValidationErrorDictionary();
 
-        string? clientId = input.ClientId?.Trim();
-        if (string.IsNullOrWhiteSpace(clientId))
-            errors.AddError("ClientId", "Client ID is required.");
-        else if (clientId.Length > ValidationConstants.MaxClientIdLength)
-            errors.AddError("ClientId", $"Client ID cannot exceed {ValidationConstants.MaxClientIdLength} characters.");
-
-        string? clientName = input.ClientName?.Trim();
-        if (string.IsNullOrWhiteSpace(clientName))
-            errors.AddError("ClientName", "Client Name is required.");
-        else if (clientName.Length > ValidationConstants.MaxNameLength)
-            errors.AddError("ClientName", $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
-
-        string? description = input.Description?.Trim();
-        if (description is not null && description.Length > ValidationConstants.MaxDescriptionLength)
-            errors.AddError("Description",
-                $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
+        var (clientId, clientName, description) = ValidateBasics(input, errors);
 
         List<string> redirectUris = TrimDistinct(input.RedirectUris);
         string? invalidRedirectUri = redirectUris.FirstOrDefault(uri =>
@@ -120,5 +105,27 @@ public partial class ClientCreateService
                                     || message.Contains("Clients.ClientId", StringComparison.OrdinalIgnoreCase);
 
         return isClientIdConstraint && UniqueConstraintViolationDetector.IsUniqueConstraintViolation(exception);
+    }
+
+    private static (string? Id, string? Name, string? Description) ValidateBasics(
+        ClientCreateInputModel input, ValidationErrorDictionary errors)
+    {
+        string? clientId = input.ClientId?.Trim();
+        if (string.IsNullOrWhiteSpace(clientId))
+            errors.AddError("ClientId", "Client ID is required.");
+        else if (clientId.Length > ValidationConstants.MaxClientIdLength)
+            errors.AddError("ClientId", $"Client ID cannot exceed {ValidationConstants.MaxClientIdLength} characters.");
+
+        string? clientName = input.ClientName?.Trim();
+        if (string.IsNullOrWhiteSpace(clientName))
+            errors.AddError("ClientName", "Client Name is required.");
+        else if (clientName.Length > ValidationConstants.MaxNameLength)
+            errors.AddError("ClientName", $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
+
+        string? description = input.Description?.Trim();
+        if (description is not null && description.Length > ValidationConstants.MaxDescriptionLength)
+            errors.AddError("Description",
+                $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
+        return (clientId, clientName, description);
     }
 }

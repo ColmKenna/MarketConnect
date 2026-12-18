@@ -1,0 +1,39 @@
+@model EditorModel
+@*
+    Deliberately not the <page-header> TagHelper. This is the one header whose title is a
+    group rather than a string — the resource name sits beside a live enabled/disabled
+    badge in .title-with-badge. Giving the component a title slot for a single call site
+    would cost more than the duplication does.
+*@
+<div class="editor-header">
+    <div>
+        <div class="title-with-badge">
+            <h1 class="hero-title">@(Model.Editor.IsNew ? "New API resource" : Model.Editor.Name)</h1>
+            @if (!Model.Editor.IsNew)
+            {
+                <span
+                    class="status-badge @(Model.Editor.Enabled ? "enabled" : "disabled")">@(Model.Editor.Enabled ? "Enabled" : "Disabled")</span>
+            }
+        </div>
+        <p class="page-sub">@(Model.Editor.IsNew ? "Register a new secured web API." : "Manage basics, secrets, scopes, and claims for this API resource.")</p>
+    </div>
+    <partial name="_BackLink" />
+</div>
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.GeneratedSecret))
+{
+    <div class="alert alert-success" role="alert" id="generated-secret-banner">
+        <div class="alert-success-title">New secret generated — copy it now, it will not be shown again.</div>
+        <div class="alert-success-row">
+            <code id="generated-secret-value">@Model.GeneratedSecret</code>
+            <button type="button" class="btn-secondary" id="copy-secret-btn" data-copy-target="generated-secret-value">
+                Copy
+            </button>
+        </div>
+    </div>
+}

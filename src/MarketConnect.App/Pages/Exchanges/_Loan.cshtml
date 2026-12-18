@@ -1,0 +1,29 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+}
+@if (Model.OnLoan && exchange is { DueOn: { } dueOn })
+{
+    <section id="loan" aria-labelledby="loan-heading">
+        <h2 id="loan-heading">On loan</h2>
+        <p role="status"><strong>@(Model.Overdue ? "Overdue" : dueOn == Model.Today ? "Due today" : "On loan")</strong>
+            · due back by @RequestDisplay.Date(dueOn)</p>
+        @if (exchange.LoanStartedAt is { } started) { <p>Loan started @RequestDisplay.IrishTime(started)</p> }
+        @if (exchange.ReturnReportedAt is { } reported)
+        {
+            <p><strong>Return reported</strong> · @Model.NameOf(exchange.SeekerId) said the item was given back
+                · @RequestDisplay.IrishTime(reported)</p>
+        }
+        @if (Model.LoanActionFailed)
+        {
+            if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+            <div asp-validation-summary="ModelOnly" role="alert"></div>
+        }
+        <partial name="_LoanActions" model="Model" />
+        <p>This loan can't be cancelled. It ends when @Model.NameOf(exchange.SharerId) confirms the return.</p>
+    </section>
+}

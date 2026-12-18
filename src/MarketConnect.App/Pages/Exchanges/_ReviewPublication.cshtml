@@ -1,0 +1,25 @@
+@using MarketConnect.App
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.ReviewModel
+@{
+    var review = Model.Review!;
+    var authorName = ExchangeDisplay.Party(review.AuthorName);
+}
+@if (review.Own?.PublishedAt is { } publishedAt)
+{
+    <p role="status">Published on <time datetime="@publishedAt.ToString("O")">@RequestDisplay.IrishTime(publishedAt)</time>.
+        @if (review.Own.EditedAt is { } editedAt)
+        {
+            <span>Edited <time datetime="@editedAt.ToString("O")">@RequestDisplay.IrishTime(editedAt)</time>.</span>
+        }
+        You can still edit your review at any time.</p>
+}
+else
+{
+    <p>Your review will be published under your name (@authorName) when both of you submit, or after
+        <time datetime="@review.Deadline.ToString("O")">@RequestDisplay.IrishTime(review.Deadline)</time>.</p>
+    @if (review.Own != null)
+    {
+        <p role="status">Only you can see this review while it is waiting to be published. You can edit it at any time.</p>
+    }
+}

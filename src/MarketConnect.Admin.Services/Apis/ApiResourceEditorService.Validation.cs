@@ -22,18 +22,16 @@ public partial class ApiResourceEditorService
             errors.AddError(field, $"{displayName} name contains invalid characters.");
     }
 
+    private static readonly string[] ResourceConstraints =
+    [
+        "IX_ApiResources_Name", "IX_ApiScopes_Name", "IX_ApiResourceScopes_ApiResourceId_Scope",
+        "ApiResources.Name", "ApiScopes.Name", "ApiResourceScopes.ApiResourceId, ApiResourceScopes.Scope"
+    ];
+
     private static bool IsUniqueConstraintViolation(DbUpdateException exception)
     {
         string message = exception.InnerException?.Message ?? exception.Message;
-        bool isKnownConstraint = message.Contains("IX_ApiResources_Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("IX_ApiScopes_Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("IX_ApiResourceScopes_ApiResourceId_Scope",
-                                     StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiResources.Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiScopes.Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiResourceScopes.ApiResourceId, ApiResourceScopes.Scope",
-                                     StringComparison.OrdinalIgnoreCase);
-
-        return isKnownConstraint && UniqueConstraintViolationDetector.IsUniqueConstraintViolation(exception);
+        return ResourceConstraints.Any(name => message.Contains(name, StringComparison.OrdinalIgnoreCase))
+            && UniqueConstraintViolationDetector.IsUniqueConstraintViolation(exception);
     }
 }

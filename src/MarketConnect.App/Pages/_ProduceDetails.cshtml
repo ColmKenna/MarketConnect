@@ -1,0 +1,9 @@
+@model (MarketConnect.Domain.Listing Offer, DateOnly Today)
+@{
+    var (offer, today) = Model;
+}
+@if (offer.SpoilBy is { } date)
+{
+    <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
+    @if (date == today) { <strong>Expires today</strong> }</p>
+}

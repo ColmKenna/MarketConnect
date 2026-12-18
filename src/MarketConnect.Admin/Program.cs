@@ -26,57 +26,10 @@ builder.AddServiceDefaults();
 
 builder.AddSqlServerDbContext<ApplicationDbContext>("IdentityDb");
 
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddScoped<RegistrationService>();
-builder.Services.AddScoped<MemberAccess>();
-builder.Services.AddScoped<ReviewerAdministration>();
-builder.Services.AddScoped<ModeratorAdministration>();
-builder.Services.AddScoped<SuspensionAdministration>();
-builder.Services.AddScoped<MarketConnect.Data.RequestWorkflow>();
-builder.Services.AddScoped<MarketConnect.Data.ExchangeWorkflow>();
-builder.Services.AddScoped<MarketConnect.Data.RequestSuspensionNotifier>();
-builder.Services.AddScoped<MarketConnect.Data.ExchangeSuspensionNotifier>();
-builder.Services.AddScoped<MarketConnect.Data.ICounterpartySuspensionNotifier, MarketConnect.Data.CompositeSuspensionNotifier>();
-builder.Services.AddDbContext<MarketConnect.Data.MarketConnectDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("MarketConnectDb")));
-builder.Services.AddScoped<MarketConnect.Data.VerificationWorkflow>();
-builder.Services.AddScoped<MarketConnect.Data.ModerationWorkflow>();
-builder.Services.AddSingleton<SharingSchemaGate>();
-builder.Services.AddScoped<RegistrationMailDelivery>();
-builder.Services.AddSingleton<IRegistrationMailSender, LocalRegistrationMailSender>();
-if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Registration:Enabled"))
-    builder.Services.AddHostedService<RegistrationMailWorker>();
+AddMemberServices(builder);
 builder.Services.AddHttpContextAccessor();
 
-IDataProtectionBuilder dataProtection = builder.Services
-    .AddDataProtection()
-    .SetApplicationName("IdentityServerProject")
-    .PersistKeysToDbContext<ApplicationDbContext>();
-
-if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
-{
-    string? certificatePath = builder.Configuration["DataProtection:CertificatePath"];
-    string? certificatePassword = builder.Configuration["DataProtection:CertificatePassword"];
-    if (string.IsNullOrWhiteSpace(certificatePath) || string.IsNullOrWhiteSpace(certificatePassword))
-        throw new InvalidOperationException(
-            "DataProtection:CertificatePath and DataProtection:CertificatePassword are required outside Development.");
-
-    string resolvedCertificatePath = Path.IsPathRooted(certificatePath)
-        ? certificatePath
-        : Path.Combine(builder.Environment.ContentRootPath, certificatePath);
-    try
-    {
-        X509Certificate2 certificate = Pkcs12CertificateLoader.LoadFromFile(
-            resolvedCertificatePath,
-            certificatePassword);
-        dataProtection.ProtectKeysWithCertificate(certificate);
-    }
-    catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
-    {
-        throw new InvalidOperationException(
-            "The configured Data Protection certificate could not be loaded.", ex);
-    }
-}
+ConfigureDataProtection(builder);
 
 builder.Services.AddOptions<AdminConsoleOptions>()
     .Bind(builder.Configuration.GetSection("AdminConsole"))
@@ -117,36 +70,7 @@ builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.Cooki
 
             if (context.Principal?.Identity?.IsAuthenticated != true) return;
 
-            string? subjectId = context.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                ?? context.Principal.FindFirst("sub")?.Value;
-            if (string.IsNullOrEmpty(subjectId))
-            {
-                context.RejectPrincipal();
-                await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
-                return;
-            }
-
-            var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
-            var timeProvider = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
-            var current = await db.Users.AsNoTracking()
-                .Where(u => u.Id == subjectId)
-                .Select(u => new { u.LockoutEnd, u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion })
-                .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
-            if (current is null
-                || (current.LockoutEnd.HasValue && current.LockoutEnd.Value > timeProvider.GetUtcNow()))
-            {
-                context.RejectPrincipal();
-                await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
-                return;
-            }
-
-            if (!memberSession) return;
-
-            string? claimedVersion = context.Principal.FindFirst(MemberClient.SessionVersionClaim)?.Value;
-            if (!Guid.TryParse(claimedVersion, out Guid parsedVersion)
-                || parsedVersion == Guid.Empty
-                || current is not { EmailConfirmed: true, RegistrationConsentUtc: not null }
-                || current.SessionVersion != parsedVersion)
+            if (!await IsCurrentSessionAsync(context.Principal, memberSession, context.HttpContext))
             {
                 context.RejectPrincipal();
                 await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
@@ -183,10 +107,7 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.SlidingExpiration = true;
 });
 
-var razorClientUri = AbsoluteHttpUri.Create(builder.Configuration["Clients:RazorClientUri"]
-                                            ?? "https://localhost"); // Fallback for design-time tools
-var blazorClientUri = AbsoluteHttpUri.Create(builder.Configuration["Clients:BlazorClientUri"]
-                                             ?? "https://localhost"); // Fallback for design-time tools
+var (razorClientUri, blazorClientUri) = ClientUris(builder.Configuration);
 
 IIdentityServerBuilder isBuilder = builder.Services
     .AddIdentityServer(options =>
@@ -227,22 +148,7 @@ IIdentityServerBuilder isBuilder = builder.Services
         // consumer's call, not a default worth propagating.
     });
 
-if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
-    isBuilder.AddDeveloperSigningCredential(false);
-else
-{
-    string? certPath = builder.Configuration["IdentityServer:SigningCertificatePath"];
-    string? certPassword = builder.Configuration["IdentityServer:SigningCertificatePassword"];
-    if (string.IsNullOrWhiteSpace(certPath) || string.IsNullOrWhiteSpace(certPassword))
-        throw new InvalidOperationException(
-            "IdentityServer:SigningCertificatePath and IdentityServer:SigningCertificatePassword are required outside Development.");
-
-    string resolvedCertPath = Path.IsPathRooted(certPath)
-        ? certPath
-        : Path.Combine(builder.Environment.ContentRootPath, certPath);
-    X509Certificate2 cert = Pkcs12CertificateLoader.LoadFromFile(resolvedCertPath, certPassword);
-    isBuilder.AddSigningCredential(cert);
-}
+ConfigureSigning(builder, isBuilder);
 
 // Registered after AddAspNetIdentity, whose SecurityStampValidatorCallback.UpdatePrincipal carries the
 // IdentityServer session claims (idp, amr, auth_time and the rest) onto the refreshed principal. That
@@ -308,28 +214,7 @@ if (args.Contains("--bootstrap-admin"))
     return;
 }
 
-await using (AsyncServiceScope migrationScope = app.Services.CreateAsyncScope())
-{
-    // Runs first and only in Development, so a fresh clone reaches a running host with a
-    // single `dotnet run --project AppHost` rather than a manual migration-bundle step. The
-    // readiness check right after this would otherwise fail closed on that same empty schema.
-    await DevelopmentSeeder.ApplyDevelopmentMigrationsAsync(
-        app.Environment,
-        migrationScope.ServiceProvider.GetRequiredService<ApplicationDbContext>(),
-        migrationScope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(),
-        migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>());
-}
-
-await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
-{
-    // Deployment applies reviewed migration bundles. The web process only verifies
-    // readiness and must do so before any environment-specific seed operation. In
-    // Development the migrations just above make this a no-op; it still runs there so
-    // Development exercises the same gate Production relies on.
-    await scope.ServiceProvider
-        .GetRequiredService<IDatabaseSchemaReadinessValidator>()
-        .EnsureReadyAsync();
-}
+await InitializeDatabasesAsync(app);
 
 await DevelopmentSeeder.SeedIfDevelopmentAsync(app.Environment, async () =>
 {
@@ -418,5 +303,138 @@ app.MapMemberSessionCheck();
 app.MapDefaultEndpoints();
 
 app.Run();
+
+static async Task<bool> IsCurrentSessionAsync(ClaimsPrincipal principal, bool memberSession, HttpContext http)
+{
+    string? subjectId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? principal.FindFirst("sub")?.Value;
+    if (string.IsNullOrEmpty(subjectId)) return false;
+
+    var db = http.RequestServices.GetRequiredService<ApplicationDbContext>();
+    var timeProvider = http.RequestServices.GetRequiredService<TimeProvider>();
+    var current = await db.Users.AsNoTracking()
+        .Where(u => u.Id == subjectId)
+        .Select(u => new { u.LockoutEnd, u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion })
+        .SingleOrDefaultAsync(http.RequestAborted);
+    if (current is null
+        || (current.LockoutEnd.HasValue && current.LockoutEnd.Value > timeProvider.GetUtcNow()))
+        return false;
+
+    if (!memberSession) return true;
+    return Guid.TryParse(principal.FindFirst(MemberClient.SessionVersionClaim)?.Value, out var version)
+        && version != Guid.Empty && current.EmailConfirmed && current.RegistrationConsentUtc != null
+        && current.SessionVersion == version;
+}
+
+static async Task InitializeDatabasesAsync(WebApplication app)
+{
+    await using (AsyncServiceScope migrationScope = app.Services.CreateAsyncScope())
+    {
+        // Runs first and only in Development, so a fresh clone reaches a running host with a
+        // single `dotnet run --project AppHost` rather than a manual migration-bundle step. The
+        // readiness check right after this would otherwise fail closed on that same empty schema.
+        await DevelopmentSeeder.ApplyDevelopmentMigrationsAsync(
+            app.Environment,
+            migrationScope.ServiceProvider.GetRequiredService<ApplicationDbContext>(),
+            migrationScope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(),
+            migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>());
+    }
+
+    await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
+    {
+        // Deployment applies reviewed migration bundles. The web process only verifies
+        // readiness and must do so before any environment-specific seed operation. In
+        // Development the migrations just above make this a no-op; it still runs there so
+        // Development exercises the same gate Production relies on.
+        await scope.ServiceProvider
+            .GetRequiredService<IDatabaseSchemaReadinessValidator>()
+            .EnsureReadyAsync();
+    }
+}
+
+static void ConfigureSigning(WebApplicationBuilder builder, IIdentityServerBuilder isBuilder)
+{
+    if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+        isBuilder.AddDeveloperSigningCredential(false);
+    else
+    {
+        string? certPath = builder.Configuration["IdentityServer:SigningCertificatePath"];
+        string? certPassword = builder.Configuration["IdentityServer:SigningCertificatePassword"];
+        if (string.IsNullOrWhiteSpace(certPath) || string.IsNullOrWhiteSpace(certPassword))
+            throw new InvalidOperationException(
+                "IdentityServer:SigningCertificatePath and IdentityServer:SigningCertificatePassword are required outside Development.");
+
+        string resolvedCertPath = Path.IsPathRooted(certPath)
+            ? certPath
+            : Path.Combine(builder.Environment.ContentRootPath, certPath);
+        X509Certificate2 cert = Pkcs12CertificateLoader.LoadFromFile(resolvedCertPath, certPassword);
+        isBuilder.AddSigningCredential(cert);
+    }
+}
+
+static void ConfigureDataProtection(WebApplicationBuilder builder)
+{
+    IDataProtectionBuilder dataProtection = builder.Services
+        .AddDataProtection()
+        .SetApplicationName("IdentityServerProject")
+        .PersistKeysToDbContext<ApplicationDbContext>();
+
+    if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
+    {
+        string? certificatePath = builder.Configuration["DataProtection:CertificatePath"];
+        string? certificatePassword = builder.Configuration["DataProtection:CertificatePassword"];
+        if (string.IsNullOrWhiteSpace(certificatePath) || string.IsNullOrWhiteSpace(certificatePassword))
+            throw new InvalidOperationException(
+                "DataProtection:CertificatePath and DataProtection:CertificatePassword are required outside Development.");
+
+        string resolvedCertificatePath = Path.IsPathRooted(certificatePath)
+            ? certificatePath
+            : Path.Combine(builder.Environment.ContentRootPath, certificatePath);
+        try
+        {
+            X509Certificate2 certificate = Pkcs12CertificateLoader.LoadFromFile(
+                resolvedCertificatePath,
+                certificatePassword);
+            dataProtection.ProtectKeysWithCertificate(certificate);
+        }
+        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                "The configured Data Protection certificate could not be loaded.", ex);
+        }
+    }
+}
+
+static (AbsoluteHttpUri Razor, AbsoluteHttpUri Blazor) ClientUris(IConfiguration configuration)
+{
+    var razorClientUri = AbsoluteHttpUri.Create(configuration["Clients:RazorClientUri"]
+                                                ?? "https://localhost"); // Fallback for design-time tools
+    var blazorClientUri = AbsoluteHttpUri.Create(configuration["Clients:BlazorClientUri"]
+                                                 ?? "https://localhost"); // Fallback for design-time tools
+    return (razorClientUri, blazorClientUri);
+}
+
+static void AddMemberServices(WebApplicationBuilder builder)
+{
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddScoped<RegistrationService>();
+    builder.Services.AddScoped<MemberAccess>();
+    builder.Services.AddScoped<ReviewerAdministration>();
+    builder.Services.AddScoped<ModeratorAdministration>();
+    builder.Services.AddScoped<SuspensionAdministration>();
+    builder.Services.AddScoped<MarketConnect.Data.RequestWorkflow>();
+    builder.Services.AddScoped<MarketConnect.Data.ExchangeWorkflow>();
+    builder.Services.AddScoped<MarketConnect.Data.RequestSuspensionNotifier>();
+    builder.Services.AddScoped<MarketConnect.Data.ExchangeSuspensionNotifier>();
+    builder.Services.AddScoped<MarketConnect.Data.ICounterpartySuspensionNotifier, MarketConnect.Data.CompositeSuspensionNotifier>();
+    builder.Services.AddDbContext<MarketConnect.Data.MarketConnectDbContext>(options =>
+        options.UseSqlServer(builder.Configuration.GetConnectionString("MarketConnectDb")));
+    builder.Services.AddScoped<MarketConnect.Data.VerificationWorkflow>();
+    builder.Services.AddScoped<MarketConnect.Data.ModerationWorkflow>();
+    builder.Services.AddSingleton<SharingSchemaGate>();
+    builder.Services.AddScoped<RegistrationMailDelivery>();
+    builder.Services.AddSingleton<IRegistrationMailSender, LocalRegistrationMailSender>();
+    if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Registration:Enabled"))
+        builder.Services.AddHostedService<RegistrationMailWorker>();
+}
 
 public partial class Program;

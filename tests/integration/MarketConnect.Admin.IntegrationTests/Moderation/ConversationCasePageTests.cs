@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
+using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Data;
 using MarketConnect.Domain;
@@ -90,6 +91,84 @@ public sealed partial class ConversationCasePageTests(AdminWebFactory factory, M
 
     private static Task<int> AuditCountAsync(MarketConnectDbContext db, Guid caseId, string action) =>
         db.ModerationAudits.AsNoTracking().CountAsync(a => a.CaseId == caseId && a.Action == action);
+
+    [Fact]
+    public async Task ModeratorCanBrowseHistoryAndStaleResubmissionConflicts()
+    {
+        await using var db = database.Open();
+        var (caseId, _) = await ReportedConversationAsync(db, moderator: true);
+        using var host = CreateHost(db);
+        using var client = StaffClient(host);
+        var workflow = new ModerationWorkflow(db, TimeProvider.System);
+        var claim = await workflow.ClaimCaseAsync(Staff, Issuer, caseId);
+        Assert.NotNull(claim);
+        Assert.True(await workflow.DismissCaseAsync(Staff, Issuer, caseId, claim.ClaimToken, "Report reviewed"));
+        Assert.Contains("Resolution: Report reviewed", await client.GetStringAsync("/Moderation/History"));
+        Assert.Contains("Newer cases", await client.GetStringAsync("/Moderation/History?pageNumber=2"));
+        await ReportedConversationAsync(db, moderator: true);
+        var queue = await client.GetStringAsync("/Moderation");
+        using var form = new FormUrlEncodedContent([
+            new("__RequestVerificationToken", AntiforgeryToken().Match(queue).Groups[1].Value),
+            new("approve", "true"), new("token", Guid.NewGuid().ToString())
+        ]);
+        using var response = await client.PostAsync($"/Moderation/Case/{caseId}?handler=ReviewResubmission", form);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task OnlyGrantedStaffCanSeeQueueAndStaleDecisionsConflict()
+    {
+        await using var db = database.Open();
+        using var host = CreateHost(db);
+        using var client = StaffClient(host);
+        using var scope = host.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var staff = new ApplicationUser { Id = Staff, UserName = "reviewer", Email = "reviewer@example.test" };
+        Assert.True((await users.CreateAsync(staff)).Succeeded);
+        var permissions = scope.ServiceProvider.GetRequiredService<ReviewerAdministration>();
+        var admin = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, "sysadmin"), new Claim(ClaimTypes.Role, Config.SysAdminRole)
+        ], "test"));
+        Assert.False(await permissions.ChangeAsync(new ClaimsPrincipal(), staff.UserName, true));
+        Assert.False(await permissions.ChangeAsync(admin, "missing", true));
+        Assert.True(await permissions.ChangeAsync(admin, " reviewer ", true));
+        var member = new SharingProfile { Issuer = Issuer, Subject = Guid.NewGuid().ToString(), ProfileName = "Applicant" };
+        db.Profiles.Add(member);
+        await db.SaveChangesAsync();
+        var workflow = new VerificationWorkflow(db, TimeProvider.System);
+        Assert.Null(await workflow.Submit(member.Id, CheckType.Identity, null, [[1]], () => Task.FromResult(true)));
+        var queue = await client.GetStringAsync("/Verification");
+        Assert.Contains("Review Identity", queue);
+        using var form = new FormUrlEncodedContent([
+            new("__RequestVerificationToken", AntiforgeryToken().Match(queue).Groups[1].Value),
+            new("id", Guid.NewGuid().ToString()), new("action", "Exit"), new("token", Guid.NewGuid().ToString())
+        ]);
+        using var response = await client.PostAsync("/Verification?handler=Finish", form);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True(await permissions.ChangeAsync(admin, staff.UserName, false));
+        using var denied = await client.GetAsync("/Verification");
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task DismissWithoutReasonKeepsTheClaimAndDisplaysTheError()
+    {
+        await using var db = database.Open();
+        var (caseId, _) = await ReportedConversationAsync(db, moderator: true);
+        using var host = CreateHost(db);
+        using var client = StaffClient(host);
+        var path = await ClaimAsync(client, caseId);
+        var page = await client.GetStringAsync(path);
+        using var form = new FormUrlEncodedContent([
+            new("__RequestVerificationToken", AntiforgeryToken().Match(page).Groups[1].Value),
+            new("token", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(client.BaseAddress!, path).Query)["token"].ToString())
+        ]);
+        using var response = await client.PostAsync($"/Moderation/Case/{caseId}?handler=Dismiss", form);
+        response.EnsureSuccessStatusCode();
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Provide a dismissal reason.", html);
+        Assert.Contains("Release claim", html);
+    }
 
     [Fact]
     public async Task CaseShowsReportWithoutContentBeforeOpening()

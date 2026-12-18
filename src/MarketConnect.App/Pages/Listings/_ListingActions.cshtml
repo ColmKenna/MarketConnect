@@ -1,0 +1,47 @@
+@using MarketConnect.Domain
+@model (MarketConnect.App.Pages.Listings.MineModel Page, Listing Offer, bool Held, DateOnly? OnLoanUntil)
+@{
+    var (page, offer, held, onLoanUntil) = Model;
+}
+@if (offer.CollectedAt is { } collected)
+{
+    <p>Listing closed · @MarketConnect.App.RequestDisplay.IrishTime(collected)</p>
+}
+else if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
+{
+    @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Removed: @offer.ModerationReason</p> }
+    <a asp-page="Removed" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("View removal notice", $"for {offer.Title}")">View removal notice</a>
+}
+else if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
+{
+    @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Revision needed: @offer.ModerationReason</p> }
+    @if (page.PendingResubmissionIds.Contains(offer.Id))
+    {
+        <p>Resubmitted — awaiting Moderator review</p>
+    }
+    else if (!offer.Expired(page.Today) && !held)
+    {
+        <a asp-page="Edit" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("Edit and resubmit", offer.Title)">Edit and resubmit</a>
+    }
+}
+else if (offer.Expired(page.Today))
+{
+    <p>@offer.Description</p>
+    <a asp-page="Edit" asp-route-kind="Produce" aria-label="@ActionLabels.For("Create a new listing", $"to replace {offer.Title}")">Create a new listing</a>
+}
+else
+{
+    var availabilityLabel = offer.Paused ? "Make available" : "Mark unavailable";
+    <form method="post">
+        <input type="hidden" name="id" value="@offer.Id" />
+        <input type="hidden" name="version" value="@offer.Version" />
+        @if (!held || onLoanUntil != null)
+        {
+            <a asp-page="Edit" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("Edit", offer.Title)">Edit</a>
+        }
+        @if (onLoanUntil == null)
+        {
+            <button aria-label="@ActionLabels.For(availabilityLabel, offer.Title)">@availabilityLabel</button>
+        }
+    </form>
+}

@@ -11,9 +11,10 @@
 {
     var status = offer.Status(Model.Today);
     var held = Model.Holds.TryGetValue(offer.Id, out var onLoanUntil);
+    string Availability() => held && status == "Available" ? onLoanUntil != null ? "On loan" : "Held" : status;
     <article>
         <h2>@offer.Title</h2>
-        <p>@offer.Kind · @(held && status == "Available" ? onLoanUntil != null ? "On loan" : "Held" : status) · @MarketConnect.App.Localities.Get(offer.PickupId)?.Name</p>
+        <p>@offer.Kind · @(Availability()) · @MarketConnect.App.Localities.Get(offer.PickupId)?.Name</p>
         @if (onLoanUntil is { } due)
         {
             <p><strong>On loan · back by @MarketConnect.App.RequestDisplay.Date(due)</strong> · <a asp-page="/Exchanges/Index" aria-label="@ActionLabels.For("Exchanges", $"for {offer.Title}")">Exchanges</a></p>
@@ -27,76 +28,11 @@
             var openRequestsLabel = $"{open} open request{(open == 1 ? "" : "s")}";
             <p><a asp-page="/Requests/Index" aria-label="@ActionLabels.For(openRequestsLabel, $"for {offer.Title}")">@openRequestsLabel</a></p>
         }
-        @if (offer.CollectedAt == null && offer.SpoilBy is { } date)
+        @if (offer.CollectedAt == null)
         {
-            <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
-            @if (date == Model.Today) { <strong>Expires today</strong> }</p>
+            <partial name="_ProduceDetails" model="(offer, Model.Today)" />
         }
-        @if (offer.CollectedAt is { } collected)
-        {
-            <p>Listing closed · @MarketConnect.App.RequestDisplay.IrishTime(collected)</p>
-        }
-        else if (offer.ModerationStatus == ListingModerationStatus.ModerationRemoved)
-        {
-            @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Removed: @offer.ModerationReason</p> }
-            <a asp-page="Removed" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("View removal notice", $"for {offer.Title}")">View removal notice</a>
-        }
-        else if (offer.ModerationStatus == ListingModerationStatus.SoftRemoved)
-        {
-            @if (!string.IsNullOrEmpty(offer.ModerationReason)) { <p>Revision needed: @offer.ModerationReason</p> }
-            @if (Model.PendingResubmissionIds.Contains(offer.Id))
-            {
-                <p>Resubmitted — awaiting Moderator review</p>
-            }
-            else if (!offer.Expired(Model.Today) && !held)
-            {
-                <a asp-page="Edit" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("Edit and resubmit", offer.Title)">Edit and resubmit</a>
-            }
-        }
-        else if (offer.Expired(Model.Today))
-        {
-            <p>@offer.Description</p>
-            <a asp-page="Edit" asp-route-kind="Produce" aria-label="@ActionLabels.For("Create a new listing", $"to replace {offer.Title}")">Create a new listing</a>
-        }
-        else
-        {
-            var availabilityLabel = offer.Paused ? "Make available" : "Mark unavailable";
-            <form method="post">
-                <input type="hidden" name="id" value="@offer.Id" />
-                <input type="hidden" name="version" value="@offer.Version" />
-                @if (!held || onLoanUntil != null)
-                {
-                    <a asp-page="Edit" asp-route-id="@offer.Id" aria-label="@ActionLabels.For("Edit", offer.Title)">Edit</a>
-                }
-                @if (onLoanUntil == null)
-                {
-                    <button aria-label="@ActionLabels.For(availabilityLabel, offer.Title)">@availabilityLabel</button>
-                }
-            </form>
-        }
-        @if (MarketConnect.App.Pages.Listings.MineModel.Deletable(offer))
-        {
-            <section id="delete-@offer.Id">
-                @if (held)
-                {
-                    <button type="button" disabled aria-describedby="delete-reason-@offer.Id" aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</button>
-                    <p id="delete-reason-@offer.Id">@MarketConnect.App.Pages.Listings.MineModel.DeleteBlocked(offer.Title, onLoanUntil)</p>
-                }
-                else if (Model.ConfirmDelete == offer.Id)
-                {
-                    <form method="post" asp-page-handler="Delete">
-                        <input type="hidden" name="id" value="@offer.Id" />
-                        <input type="hidden" name="version" value="@offer.Version" />
-                        <p>Delete “@offer.Title”? It leaves search and your profile, and its open requests close. You can't undo this.</p>
-                        <button aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</button>
-                        <a asp-page="Mine" aria-label="@ActionLabels.For("Keep listing", offer.Title)">Keep listing</a>
-                    </form>
-                }
-                else
-                {
-                    <a asp-page="Mine" asp-route-confirmDelete="@offer.Id" asp-fragment="delete-@offer.Id" aria-label="@ActionLabels.For("Delete listing", offer.Title)">Delete listing</a>
-                }
-            </section>
-        }
+        <partial name="_ListingActions" model="(Model, offer, held, onLoanUntil)" />
+        <partial name="_DeleteListing" model="(Model, offer, held, onLoanUntil)" />
     </article>
 }

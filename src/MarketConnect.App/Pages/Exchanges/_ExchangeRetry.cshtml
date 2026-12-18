@@ -1,0 +1,84 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+<h1>Exchange</h1>
+<p role="alert">We couldn't save that. Try again.</p>
+@if (Model.FailedAction is { } action)
+{
+    var handler = action is ExchangeAction.Accept or ExchangeAction.Decline ? "Respond" : action.ToString();
+    <form method="post" asp-page-handler="@handler" asp-route-id="@ViewContext.RouteData.Values["id"]">
+        @switch (action)
+        {
+            case ExchangeAction.Handover:
+                <input type="hidden" asp-for="Version" />
+                <p>Retry confirming collection or handover against the terms you saw.</p>
+                break;
+            case ExchangeAction.Extend:
+                <input type="hidden" asp-for="Version" />
+                <label asp-for="NewDueOn">New due date <span class="required" aria-hidden="true">*</span></label>
+                <input type="date" asp-for="NewDueOn" required />
+                <span asp-validation-for="NewDueOn" id="NewDueOn-error"></span>
+                break;
+            case ExchangeAction.ConfirmReturn:
+                <input type="hidden" asp-for="Version" />
+                <p>Retry confirming the return against the loan you saw.</p>
+                break;
+            case ExchangeAction.ReportReturn:
+                <p>Retry telling the Sharer you've given the item back.</p>
+                break;
+            case ExchangeAction.Message:
+                <label asp-for="Body">Message <span class="required" aria-hidden="true">*</span></label>
+                <textarea asp-for="Body" rows="4" required></textarea>
+                <span asp-validation-for="Body" id="Body-error"></span>
+                break;
+            case ExchangeAction.Propose:
+                <input type="hidden" asp-for="Version" />
+                <label asp-for="HandoverOn">Handover on <span class="required" aria-hidden="true">*</span></label>
+                <input type="date" asp-for="HandoverOn" required />
+                <span asp-validation-for="HandoverOn" id="HandoverOn-error"></span>
+                @if (Model.ReturnBy != null)
+                {
+                    <label asp-for="ReturnBy">Return by <span class="required" aria-hidden="true">*</span></label>
+                    <input type="date" asp-for="ReturnBy" required />
+                    <span asp-validation-for="ReturnBy" id="ReturnBy-error"></span>
+                }
+                @if (Model.Quantity != null)
+                {
+                    <label asp-for="Quantity">Quantity</label>
+                    <input type="number" step="0.001" asp-for="Quantity" />
+                    <span asp-validation-for="Quantity" id="Quantity-error"></span>
+                }
+                <label asp-for="InReturn">In return (optional)</label>
+                <input asp-for="InReturn" />
+                <span asp-validation-for="InReturn" id="InReturn-error"></span>
+                break;
+            case ExchangeAction.End:
+                <input type="hidden" asp-for="Version" />
+                <fieldset>
+                    <legend>Reason for ending the exchange</legend>
+                    @foreach (var reason in Enum.GetValues<ExchangeEndReason>())
+                    {
+                        <label><input type="radio" asp-for="EndReason" id="EndReason_@reason" value="@reason" />
+                            @MarketConnect.Data.ExchangeWorkflow.ReasonText(reason)</label>
+                    }
+                    <span asp-validation-for="EndReason" id="EndReason-error"></span>
+                </fieldset>
+                <label asp-for="EndDetail">Details (optional)</label>
+                <textarea asp-for="EndDetail"></textarea>
+                <span asp-validation-for="EndDetail" id="EndDetail-error"></span>
+                break;
+            default:
+                <input type="hidden" asp-for="ProposalId" />
+                @if (handler == "Respond")
+                {
+                    <input type="hidden" name="accept" value="@(action == ExchangeAction.Accept ? "true" : "false")" />
+                }
+                <p>@action proposal</p>
+                break;
+        }
+        <button type="submit">Try again</button>
+    </form>
+}
+<a asp-page="/Exchanges/Details" asp-route-id="@ViewContext.RouteData.Values["id"]">Reload the exchange</a>

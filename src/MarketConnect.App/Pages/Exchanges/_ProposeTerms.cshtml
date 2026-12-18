@@ -1,0 +1,50 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+    var pending = Model.Pending;
+    // Agreed dates may already be in the past, and a change may keep them, so only first proposals set a minimum.
+    var minDate = Model.Agreed is null ? Model.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+}
+@if (Model.ShowProposalForm)
+{
+    <form id="propose" method="post" asp-page-handler="Propose" asp-route-id="@exchange.Id">
+        <h3>@(Model.Agreed is null ? "Propose terms" : "Propose a change")</h3>
+        @if (Model.FailedAction == ExchangeAction.Propose)
+        {
+            if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+            <div asp-validation-summary="ModelOnly" role="alert"></div>
+        }
+        <input type="hidden" asp-for="Version" />
+        <label asp-for="HandoverOn">Handover on <span class="required" aria-hidden="true">*</span></label>
+        <input asp-for="HandoverOn" type="date" required min="@minDate" />
+        <span asp-validation-for="HandoverOn" id="HandoverOn-error"></span>
+        @if (exchange.Kind == OfferKind.Item)
+        {
+            <label asp-for="ReturnBy">Return by <span class="required" aria-hidden="true">*</span></label>
+            <input asp-for="ReturnBy" type="date" required min="@minDate" />
+            <span asp-validation-for="ReturnBy" id="ReturnBy-error"></span>
+        }
+        else
+        {
+            <label asp-for="Quantity">Quantity@(exchange.ListingUnit is { } unit ? $" ({unit})" : "")@if (exchange.ListingQuantity != null){<text> </text><span class="required" aria-hidden="true">*</span>}</label>
+            var increment = ExchangeRules.WholeUnits(exchange.ListingUnit) ? "1" : "0.001";
+            <input asp-for="Quantity" type="number" step="@increment" min="@increment" max="@((exchange.ListingQuantity ?? ExchangeRules.MaxQuantity).ToString("0.###", CultureInfo.InvariantCulture))"
+                   required="@(exchange.ListingQuantity != null)" />
+            <span asp-validation-for="Quantity" id="Quantity-error"></span>
+        }
+        <label asp-for="InReturn">In return (optional)</label>
+        <input asp-for="InReturn" maxlength="@ExchangeRules.InReturnMaxLength" />
+        <span asp-validation-for="InReturn" id="InReturn-error"></span>
+        <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Propose ? "Try again" : Model.Agreed is null ? "Propose terms" : "Propose change")</button>
+        <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="terms">Cancel</a></p>
+    </form>
+}
+else if (Model.CanPropose)
+{
+    <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-route-proposeOpen="true"
+          asp-fragment="propose">@(Model.Agreed is null ? pending is null ? "Propose terms" : "Propose different terms" : "Propose a change")</a></p>
+}

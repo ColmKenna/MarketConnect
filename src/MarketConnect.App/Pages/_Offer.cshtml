@@ -5,7 +5,6 @@
     var pickup = Localities.Get(offer.PickupId);
     var home = Localities.Get(Model.Viewer?.ResidentialLocalityId);
     var ownerHome = Localities.Get(offer.Owner.ResidentialLocalityId);
-    var shownPhotos = offer.Photos.Take(Model.Detail ? offer.Photos.Count : 1).ToList();
     Func<object?, Microsoft.AspNetCore.Html.IHtmlContent> heading = @<text>@if (Model.Detail || Model.Preview || offer.Paused) { @offer.Title } else { <a asp-page="/Listings/Details" asp-route-id="@offer.Id" asp-route-origin="@Model.Origin?.Id" asp-route-back="@(Context.Request.Path + Context.Request.QueryString)">@offer.Title</a> }</text>;
 }
 <article>
@@ -23,20 +22,10 @@
             <h2>@heading(null)</h2>
             break;
     }
-    @if (offer.Photos.Count == 0) { <p class="placeholder">No photograph</p> }
-    @for (var i = 0; i < shownPhotos.Count; i++)
-    {
-        var photo = shownPhotos[i];
-        var alt = offer.Photos.Count > 1 ? $"Photo {i + 1} of {offer.Photos.Count} for {offer.Title}" : offer.Title;
-        <img src="@Url.Page("/Listings/Photo", new { id = photo.Id })" alt="@alt" loading="lazy" />
-    }
+    <partial name="_OfferPhotos" model="Model" />
     <p>@(Model.Detail || offer.Description.Length <= 140 ? offer.Description : offer.Description[..140] + "…")</p>
     <p>Pickup · @pickup?.Name @if (Model.Origin != null) { <strong>@pickup?.From(Model.Origin)</strong> }</p>
-    @if (offer.SpoilBy is { } date)
-    {
-        <p>@offer.Quantity?.ToString("0.###") @offer.Unit · Spoil by @date.ToString("d MMM yyyy")
-        @if (date == Model.Today) { <strong>Expires today</strong> }</p>
-    }
+    <partial name="_ProduceDetails" model="(offer, Model.Today)" />
     <p>Shared by
     <partial name="_MemberSummary"
              model="new MemberSummaryView(offer.OwnerId, offer.Owner.ProfileName, offer.Owner.Trust, ownerHome, home, Model.Viewer != null) { Reputation = Model.Reputation }" /></p>

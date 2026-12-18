@@ -24,8 +24,7 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
     public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {
         if (!ModelState.IsValid) return Page();
-        if (ReturnUrl == null || !Url.IsLocalUrl(ReturnUrl)
-            || (await interaction.GetAuthorizationContextAsync(ReturnUrl, ct))?.Client.ClientId != MemberClient.Id)
+        if (!await IsMemberReturnUrlAsync(ReturnUrl, ct))
             return Redirect(configuration["Clients:MemberUri"] ?? "https://localhost:5010");
 
         PasswordCheck check = await access.CheckSignInAsync(Email, Password, ct);
@@ -51,12 +50,18 @@ public sealed class MemberLoginModel(IIdentityServerInteractionService interacti
                     new Claim("member_remember", RememberMe ? "yes" : "no"),
                     new Claim(MemberClient.SessionVersionClaim, sessionVersion.ToString("N"))
                 ]);
-                return LocalRedirect(ReturnUrl);
+                return LocalRedirect(ReturnUrl!);
             }
         }
 
         NeedsConfirmation = check.Result == PasswordResult.NeedsConfirmation;
         if (!NeedsConfirmation) ModelState.AddModelError("", "Invalid email or password.");
         return Page();
+    }
+
+    private async Task<bool> IsMemberReturnUrlAsync(string? url, CancellationToken ct)
+    {
+        return url != null && Url.IsLocalUrl(url)
+            && (await interaction.GetAuthorizationContextAsync(url, ct))?.Client.ClientId == MemberClient.Id;
     }
 }

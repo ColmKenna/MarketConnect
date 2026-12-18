@@ -549,6 +549,16 @@ public sealed partial class ModerationWorkflow(
         }
     }
 
+    private Task<bool> HasActiveListingCaseAsync(Guid listingId, CancellationToken ct)
+    {
+        return db.ModerationCases.AnyAsync(x =>
+            x.SubjectKind == ReportSubjectKind.Listing &&
+            x.SubjectId == listingId &&
+            (x.State == ModerationCaseState.Open ||
+             x.State == ModerationCaseState.Escalated ||
+             x.State == ModerationCaseState.PendingResubmissionReview), ct);
+    }
+
     public Task<bool> ResubmitSoftRemovedListingAsync(
         Guid ownerProfileId,
         Guid listingId,
@@ -566,13 +576,7 @@ public sealed partial class ModerationWorkflow(
             if (listing == null || listing.ModerationStatus != ListingModerationStatus.SoftRemoved || listing.Expired(today))
                 return false;
 
-            bool activeCaseExists = await db.ModerationCases.AnyAsync(x =>
-                x.SubjectKind == ReportSubjectKind.Listing &&
-                x.SubjectId == listingId &&
-                (x.State == ModerationCaseState.Open ||
-                 x.State == ModerationCaseState.Escalated ||
-                 x.State == ModerationCaseState.PendingResubmissionReview), ct);
-            if (activeCaseExists) return false;
+            if (await HasActiveListingCaseAsync(listingId, ct)) return false;
 
             var candidates = await db.ListingPhotos.AsNoTracking()
                 .Where(p => p.OwnerId == ownerProfileId &&

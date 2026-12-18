@@ -1,0 +1,55 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+    var counterparty = ExchangeDisplay.Counterparty(exchange, Model.MemberId);
+}
+@if (Model.CanEnd)
+{
+    var verb = Model.Cancelling ? "Cancel exchange" : "Abandon negotiation";
+    <section id="end" aria-labelledby="end-heading">
+        @if (Model.ConfirmEnd)
+        {
+            <h2 id="end-heading">@(Model.Cancelling ? "Cancel this exchange?" : "Abandon this negotiation?")</h2>
+            <p>@counterparty.Name will be told@(Model.Cancelling ? ", with your reason" : ""). @exchange.ListingTitle is released
+                from the hold, so it can be requested and accepted again. This can't be undone.</p>
+            <form method="post" asp-page-handler="End" asp-route-id="@exchange.Id">
+                @if (Model.FailedAction == ExchangeAction.End)
+                {
+                    if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
+                    <div asp-validation-summary="ModelOnly" role="alert"></div>
+                }
+                <input type="hidden" asp-for="Version" />
+                <fieldset>
+                    @if (Model.Cancelling)
+                    {
+                        <legend>Reason <span class="required" aria-hidden="true">*</span></legend>
+                    }
+                    else
+                    {
+                        <legend>Reason (optional)</legend>
+                    }
+                    @foreach (var reason in Enum.GetValues<ExchangeEndReason>())
+                    {
+                        <label><input type="radio" asp-for="EndReason" id="EndReason_@reason" value="@reason"
+                                      required="@Model.Cancelling" /> @MarketConnect.Data.ExchangeWorkflow.ReasonText(reason)</label>
+                    }
+                    <span asp-validation-for="EndReason" id="EndReason-error"></span>
+                </fieldset>
+                <label asp-for="EndDetail">Anything @counterparty.Name should know (optional)</label>
+                <textarea asp-for="EndDetail" rows="3" maxlength="@ExchangeRules.EndDetailMaxLength"></textarea>
+                <span asp-validation-for="EndDetail" id="EndDetail-error"></span>
+                <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.End ? "Try again" : verb)</button>
+            </form>
+            <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id">Keep the exchange</a></p>
+        }
+        else
+        {
+            <h2 id="end-heading">End this exchange</h2>
+            <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-route-confirmEnd="true" asp-fragment="end">@verb</a></p>
+        }
+    </section>
+}

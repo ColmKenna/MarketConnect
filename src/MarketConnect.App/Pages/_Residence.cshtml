@@ -1,0 +1,27 @@
+@using MarketConnect.App
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.VerificationModel
+@{
+    var p = Model.Owner;
+    var locked = p.ResidenceLocked;
+    var address = Model.History.FirstOrDefault(x => x.Kind == CheckType.Address && x.State == Outcome.Pending);
+}
+<h2>Residential locality</h2>
+<p>@(Localities.Get(p.ResidentialLocalityId)?.Name ?? "Not set") · Used for Member distances and address checks. Your search and pickup areas stay separate.</p>
+<details open="@(!locked)">
+    <summary>@(locked ? "I've moved" : "Set residential locality")</summary>
+    <form method="post" asp-page-handler="Residence">
+        <input type="hidden" name="move" value="@locked.ToString()" />
+        <input type="hidden" name="pending" value="@address?.Id" />
+        <input type="hidden" name="approval" value="@p.AddressApproved?.UtcTicks" />
+        <label>Residential town and county <span class="required" aria-hidden="true">*</span><input required name="locality" list="towns" autocomplete="address-level2" /></label>
+        <partial name="_Locality" />
+        @if (locked)
+        {
+            <p>This withdraws pending address evidence and marks an approved address as previous. Identity stays unchanged.</p>
+            <label><input type="checkbox" name="confirm" required value="true" /> I have moved, even if within the same town. <span class="required" aria-hidden="true">*</span></label>
+            <a asp-page="/Verification">Cancel</a>
+        }
+        <button>@(locked ? "Confirm move" : "Save residence")</button>
+    </form>
+</details>

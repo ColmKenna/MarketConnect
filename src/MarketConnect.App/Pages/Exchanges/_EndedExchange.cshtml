@@ -1,0 +1,21 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+}
+<section aria-labelledby="ended-heading">
+    <h2 id="ended-heading">This exchange has ended</h2>
+    @if (exchange is { EndedAt: { } endedAt, EndedById: { } endedBy })
+    {
+        <p>@DetailsModel.EndedText(exchange, Model.NameOf(endedBy)) · @RequestDisplay.IrishTime(endedAt)</p>
+        @if (exchange.EndDetail is { } detail) { <blockquote>@detail</blockquote> }
+    }
+    else if (exchange.EndedAt is { } closedAt)
+    {
+        <p>@DetailsModel.ClosedText · @RequestDisplay.IrishTime(closedAt)</p>
+    }
+    <p>The conversation and terms are kept for reference. No review can be left for an exchange that didn't happen.</p>
+</section>

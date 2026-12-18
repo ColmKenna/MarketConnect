@@ -1,0 +1,62 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+    var dueOn = exchange.DueOn!.Value;
+}
+@if (Model.HandoverEnabled && Model.IsSharer)
+{
+    var borrower = Model.NameOf(exchange.SeekerId);
+    @if (Model.ConfirmReturn)
+    {
+        <form method="post" asp-page-handler="ConfirmReturn" asp-route-id="@exchange.Id">
+            <input type="hidden" name="Version" value="@exchange.Version" />
+            <p id="return-warning">Confirm that @exchange.ListingTitle came back in acceptable condition? This closes
+                the loan, makes the listing available again and opens reviews. If it isn't in acceptable condition,
+                leave the loan open and talk to @borrower.</p>
+            <button type="submit" aria-describedby="return-warning">Confirm return</button>
+            <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="return-action">Go back</a>
+        </form>
+    }
+    else
+    {
+        <p><a id="return-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
+              asp-route-confirmReturn="true" asp-fragment="loan">Confirm return</a></p>
+    }
+    var earliest = dueOn.AddDays(1) > Model.Today ? dueOn.AddDays(1) : Model.Today;
+    <form method="post" asp-page-handler="Extend" asp-route-id="@exchange.Id">
+        <input type="hidden" name="Version" value="@exchange.Version" />
+        <label asp-for="NewDueOn">New due date <span class="required" aria-hidden="true">*</span></label>
+        <input asp-for="NewDueOn" type="date" required
+               min="@earliest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)"
+               max="@Model.Today.AddDays(ExchangeRules.HandoverLatestDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+        <span asp-validation-for="NewDueOn" id="NewDueOn-error"></span>
+        <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Extend ? "Try again" : "Extend loan")</button>
+    </form>
+}
+else if (Model.HandoverEnabled)
+{
+    var owner = Model.NameOf(exchange.SharerId);
+    @if (exchange.ReturnReportedAt != null)
+    {
+        <p>Waiting for @owner to confirm the return.</p>
+    }
+    else if (Model.ReportReturn)
+    {
+        <form method="post" asp-page-handler="ReportReturn" asp-route-id="@exchange.Id">
+            <p id="report-warning">Tell @owner you've given @exchange.ListingTitle back? Only @owner can close the
+                loan, and overdue rules still apply until they confirm the return.</p>
+            <button type="submit" aria-describedby="report-warning">Confirm</button>
+            <a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="report-action">Go back</a>
+        </form>
+    }
+    else
+    {
+        <p><a id="report-action" asp-page="/Exchanges/Details" asp-route-id="@exchange.Id"
+              asp-route-reportReturn="true" asp-fragment="loan">I've given it back</a></p>
+    }
+    <p>To change the due date, ask @owner in the conversation.</p>
+}

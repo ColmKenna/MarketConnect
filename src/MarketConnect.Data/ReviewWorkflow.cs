@@ -344,15 +344,20 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         foreach (var row in grouped)
         {
             List<AspectAverage> aspects = [];
-            if (row.CommCount > 0 && row.CommAvg is { } ca) aspects.Add(new("Communication", ca, row.CommCount));
-            if (row.PunctCount > 0 && row.PunctAvg is { } pa) aspects.Add(new("Punctuality", pa, row.PunctCount));
-            if (row.RespectCount > 0 && row.RespectAvg is { } ra) aspects.Add(new("Friendliness and respect", ra, row.RespectCount));
-            if (row.AccCount > 0 && row.AccAvg is { } aa) aspects.Add(new("Accuracy of listing description", aa, row.AccCount));
-            if (row.QualCount > 0 && row.QualAvg is { } qa) aspects.Add(new("Quality and condition of produce", qa, row.QualCount));
-            if (row.ConditionCount > 0 && row.ConditionAvg is { } ia) aspects.Add(new("Condition of items lent", ia, row.ConditionCount));
+            AddAspect(aspects, "Communication", row.CommCount, row.CommAvg);
+            AddAspect(aspects, "Punctuality", row.PunctCount, row.PunctAvg);
+            AddAspect(aspects, "Friendliness and respect", row.RespectCount, row.RespectAvg);
+            AddAspect(aspects, "Accuracy of listing description", row.AccCount, row.AccAvg);
+            AddAspect(aspects, "Quality and condition of produce", row.QualCount, row.QualAvg);
+            AddAspect(aspects, "Condition of items lent", row.ConditionCount, row.ConditionAvg);
             result[row.RecipientId] = new ReputationSummary(row.ReviewCount, row.OverallAvg, aspects);
         }
         return result;
+    }
+
+    private static void AddAspect(List<AspectAverage> aspects, string name, int count, double? average)
+    {
+        if (count > 0 && average is { } value) aspects.Add(new(name, value, count));
     }
 
     // Published-only paged reviews for a member's profile. Resolves author display name dynamically so erased profiles show Former member.

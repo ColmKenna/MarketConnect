@@ -1,0 +1,78 @@
+@using System.Globalization
+@using MarketConnect.Domain
+@model MarketConnect.Admin.Pages.Moderation.CaseModel
+@{
+    var item = Model.Detail!;
+}
+@if (item.State == ModerationCaseState.PendingResubmissionReview)
+{
+    <section>
+        <h2>Review revised listing</h2>
+        <form method="post" asp-page-handler="ReviewResubmission">
+            <input type="hidden" name="token" value="@item.ClaimToken" />
+            <button type="submit" name="approve" value="true">Approve and restore listing</button>
+            <div>
+                <label>Permanent removal reason (required if rejecting)
+                    <textarea name="reason" maxlength="500" rows="3">@Model.DraftFor("ReviewResubmission")</textarea>
+                </label>
+            </div>
+            <button type="submit" name="approve" value="false">Reject and permanently remove</button>
+        </form>
+    </section>
+}
+else
+{
+    @if (item.SubjectKind == ReportSubjectKind.Listing)
+    {
+        <section>
+            <h2>Uphold listing report</h2>
+            <form method="post" asp-page-handler="UpholdListing">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <fieldset>
+                    <legend>Removal type</legend>
+                    <label><input type="radio" name="removalMode" value="permanent" checked /> Permanent removal (cannot be republished)</label>
+                    <label><input type="radio" name="removalMode" value="soft" /> Soft removal (Sharer may edit and resubmit for review)</label>
+                </fieldset>
+                <label>Removal reason (sent to Sharer)
+                    <textarea name="reason" maxlength="500" rows="3" required>@Model.DraftFor("UpholdListing")</textarea>
+                </label>
+                <button type="submit">Remove listing</button>
+            </form>
+        </section>
+    }
+    else
+    {
+        <section>
+            <h2>Uphold Member report — Formal warning</h2>
+            <form method="post" asp-page-handler="Warn">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <label>Warning reason (sent to Member)
+                    <textarea name="reason" maxlength="500" rows="3" required>@Model.DraftFor("Warn")</textarea>
+                </label>
+                <button type="submit">Record formal warning</button>
+            </form>
+        </section>
+
+        <section>
+            <h2>Escalate to Administrator for suspension</h2>
+            <form method="post" asp-page-handler="Escalate">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <label>Escalation note for Administrator
+                    <textarea name="escalationNote" maxlength="500" rows="3" required>@Model.DraftFor("Escalate")</textarea>
+                </label>
+                <button type="submit">Escalate for suspension</button>
+            </form>
+        </section>
+    }
+
+    <section>
+        <h2>Dismiss report</h2>
+        <form method="post" asp-page-handler="Dismiss">
+            <input type="hidden" name="token" value="@item.ClaimToken" />
+            <label>Dismissal reason (recorded in case history)
+                <textarea name="reason" maxlength="500" rows="2" required>@Model.DraftFor("Dismiss")</textarea>
+            </label>
+            <button type="submit">Dismiss report</button>
+        </form>
+    </section>
+}

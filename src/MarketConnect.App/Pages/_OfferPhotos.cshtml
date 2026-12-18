@@ -1,0 +1,13 @@
+@using MarketConnect.App
+@model OfferView
+@{
+    var offer = Model.Offer;
+    var shownPhotos = offer.Photos.Take(Model.Detail ? offer.Photos.Count : 1).ToList();
+}
+@if (offer.Photos.Count == 0) { <p class="placeholder">No photograph</p> }
+@for (var i = 0; i < shownPhotos.Count; i++)
+{
+    var photo = shownPhotos[i];
+    var alt = offer.Photos.Count > 1 ? $"Photo {i + 1} of {offer.Photos.Count} for {offer.Title}" : offer.Title;
+    <img src="@Url.Page("/Listings/Photo", new { id = photo.Id })" alt="@alt" loading="lazy" />
+}

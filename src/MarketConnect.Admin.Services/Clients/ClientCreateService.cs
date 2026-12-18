@@ -194,47 +194,7 @@ public partial class ClientCreateService(
         if (clientIdIsInUse)
             return await DenyClientIdInUseAsync(clientId, clientName, cancellationToken);
 
-        var client = new Client
-        {
-            ClientId = clientId,
-            ClientName = clientName,
-            Description = validated.Description,
-            Enabled = true,
-            RequirePkce = input.RequirePkce,
-            RequireClientSecret = input.RequireClientSecret,
-            AccessTokenLifetime = 3600,
-            IdentityTokenLifetime = 300,
-            AllowedGrantTypes = [],
-            RedirectUris = [],
-            PostLogoutRedirectUris = [],
-            AllowedCorsOrigins = [],
-            AllowedScopes = [],
-            ClientSecrets = [],
-            Properties = []
-        };
-
-        if (!string.IsNullOrWhiteSpace(input.SelectedPreset))
-            client.Properties.Add(new ClientProperty
-            {
-                Key = PresetPropertyKey,
-                Value = input.SelectedPreset
-            });
-
-        List<string> grantTypes = validated.GrantTypes;
-        if (grantTypes.Count == 0)
-            grantTypes = input.SelectedPreset == "m2m"
-                ? ["client_credentials"]
-                : ["authorization_code"];
-
-        foreach (string grantType in grantTypes)
-            client.AllowedGrantTypes.Add(new ClientGrantType { GrantType = grantType });
-
-        foreach (string uri in validated.RedirectUris) client.RedirectUris.Add(new ClientRedirectUri { RedirectUri = uri });
-
-        foreach (string uri in validated.PostLogoutRedirectUris)
-            client.PostLogoutRedirectUris.Add(new ClientPostLogoutRedirectUri { PostLogoutRedirectUri = uri });
-
-        foreach (string origin in validated.CorsOrigins) client.AllowedCorsOrigins.Add(new ClientCorsOrigin { Origin = origin });
+        var client = BuildClient(input, validated);
 
         List<string> scopes = validated.Scopes;
         if (scopes.Count == 0 && input.SelectedPreset != "m2m")
@@ -381,5 +341,51 @@ public partial class ClientCreateService(
         return ClientCreateResult.Failed(
             "AllowedScopes",
             "The required 'openid' identity resource is not configured.");
+    }
+
+    private static Client BuildClient(ClientCreateInputModel input, ValidatedClientInput validated)
+    {
+        var client = new Client
+        {
+            ClientId = validated.ClientId!,
+            ClientName = validated.ClientName!,
+            Description = validated.Description,
+            Enabled = true,
+            RequirePkce = input.RequirePkce,
+            RequireClientSecret = input.RequireClientSecret,
+            AccessTokenLifetime = 3600,
+            IdentityTokenLifetime = 300,
+            AllowedGrantTypes = [],
+            RedirectUris = [],
+            PostLogoutRedirectUris = [],
+            AllowedCorsOrigins = [],
+            AllowedScopes = [],
+            ClientSecrets = [],
+            Properties = []
+        };
+
+        if (!string.IsNullOrWhiteSpace(input.SelectedPreset))
+            client.Properties.Add(new ClientProperty
+            {
+                Key = PresetPropertyKey,
+                Value = input.SelectedPreset
+            });
+
+        List<string> grantTypes = validated.GrantTypes;
+        if (grantTypes.Count == 0)
+            grantTypes = input.SelectedPreset == "m2m"
+                ? ["client_credentials"]
+                : ["authorization_code"];
+
+        foreach (string grantType in grantTypes)
+            client.AllowedGrantTypes.Add(new ClientGrantType { GrantType = grantType });
+
+        foreach (string uri in validated.RedirectUris) client.RedirectUris.Add(new ClientRedirectUri { RedirectUri = uri });
+
+        foreach (string uri in validated.PostLogoutRedirectUris)
+            client.PostLogoutRedirectUris.Add(new ClientPostLogoutRedirectUri { PostLogoutRedirectUri = uri });
+
+        foreach (string origin in validated.CorsOrigins) client.AllowedCorsOrigins.Add(new ClientCorsOrigin { Origin = origin });
+        return client;
     }
 }

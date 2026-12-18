@@ -1,0 +1,73 @@
+@using System.Globalization
+@using MarketConnect.Domain
+@model MarketConnect.Admin.Pages.Moderation.CaseModel
+@{
+    var item = Model.Detail!;
+}
+@if (item.SubjectKind == ReportSubjectKind.Conversation)
+{
+    <section id="conversation" aria-labelledby="conversation-heading">
+        <h2 id="conversation-heading">Reported conversation</h2>
+        @if (item.Conversation is not { } transcript)
+        {
+            <p>The messages and terms are private to the two Members. Opening them records your name, this case and
+                the time in the moderation audit, and each later view is recorded too. The Members aren't told.</p>
+            <form method="post" asp-page-handler="OpenConversation">
+                <input type="hidden" name="token" value="@item.ClaimToken" />
+                <button type="submit">Open conversation for investigation</button>
+            </form>
+        }
+        else
+        {
+            <p>Listing: “@transcript.ListingTitle” · Sharer: @transcript.SharerName · Seeker: @transcript.SeekerName ·
+                Exchange state: @transcript.State</p>
+            <h3>Messages (@transcript.Messages.Count)</h3>
+            @if (transcript.Messages.Count == 0)
+            {
+                <p>No messages.</p>
+            }
+            else
+            {
+                <ol>
+                    @foreach (var message in transcript.Messages)
+                    {
+                        <li><p><strong>@message.Author</strong> · @message.SentAt.ToString("u")</p><p>@message.Body</p></li>
+                    }
+                </ol>
+            }
+            <h3>Terms history (@transcript.Proposals.Count)</h3>
+            @if (transcript.Proposals.Count == 0)
+            {
+                <p>No terms proposed.</p>
+            }
+            else
+            {
+                <ol>
+                    @foreach (var proposal in transcript.Proposals)
+                    {
+                        <li>
+                            <p><strong>@proposal.ProposedBy</strong> proposed @(proposal.IsChange ? "a change" : "terms") ·
+                                @proposal.ProposedAt.ToString("u") · @proposal.State@(proposal.RespondedAt is { } responded ? $" {responded:u}" : "")</p>
+                            <p>Handover @proposal.HandoverOn.ToString("d MMM yyyy", CultureInfo.InvariantCulture)@(proposal.ReturnBy is { } returnBy ? $", return by {returnBy.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}" : "")@(proposal.Quantity is { } quantity ? $", quantity {quantity.ToString("0.###", CultureInfo.InvariantCulture)}" : "") ·
+                                In return: @(proposal.InReturn ?? "nothing")</p>
+                        </li>
+                    }
+                </ol>
+            }
+        }
+        <h3>Conversation access</h3>
+        @if (item.ConversationAccess.Count == 0)
+        {
+            <p>No Moderator has opened this conversation.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var access in item.ConversationAccess)
+                {
+                    <li>@Model.StaffNames.GetValueOrDefault(access.Actor, access.Actor) @(access.Opened ? "opened" : "viewed") the conversation · @access.At.ToString("u")</li>
+                }
+            </ul>
+        }
+    </section>
+}

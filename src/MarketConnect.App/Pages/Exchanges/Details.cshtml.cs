@@ -122,13 +122,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {
             logger.LogError(ex, "Could not save an exchange action {Action}", action);
-            try { if (member != null) await LoadAsync(member.Id, id, ct); }
-            catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
-            FailedAction = action;
-            SaveFailed = true;
-            ConfirmEnd = action == ExchangeAction.End;
-            Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            return Page();
+            return await SaveFailureAsync(member, id, action, ct);
         }
 
         switch (result.Outcome)
@@ -142,27 +136,7 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
                 ConfirmEnd = action == ExchangeAction.End;
                 return Page();
         }
-        TempData["Notice"] = (result.Outcome, action) switch
-        {
-            (ExchangeActionOutcome.Done, ExchangeAction.Message) => null,
-            (ExchangeActionOutcome.Done, ExchangeAction.Propose) => "Terms proposed.",
-            (ExchangeActionOutcome.Done, ExchangeAction.Accept) => "Terms agreed.",
-            (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
-            (ExchangeActionOutcome.Done, ExchangeAction.Withdraw) => "Proposal withdrawn.",
-            (ExchangeActionOutcome.Done, ExchangeAction.Handover) => "Confirmation recorded.",
-            (ExchangeActionOutcome.Done, ExchangeAction.Extend) => "Loan extended.",
-            (ExchangeActionOutcome.Done, ExchangeAction.ReportReturn) => "Return reported.",
-            (ExchangeActionOutcome.Done, ExchangeAction.ConfirmReturn) => "Return confirmed. The loan is closed.",
-            (ExchangeActionOutcome.Done, _) => "Exchange ended.",
-            (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
-            (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
-            (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
-            (ExchangeActionOutcome.OnLoan, _) => "The item is on loan, so the exchange can't be cancelled. It ends when the Sharer confirms the return.",
-            (_, ExchangeAction.Handover) => "The exchange changed. Check the current agreement before confirming.",
-            (_, ExchangeAction.Extend or ExchangeAction.ConfirmReturn) => "The loan changed. Check it before trying again.",
-            (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
-            _ => "The terms changed. Check the latest terms before proposing."
-        };
+        TempData["Notice"] = Notice(result.Outcome, action);
         return RedirectToPage("/Exchanges/Details", null, new { id }, action switch
         {
             ExchangeAction.Handover => "handover",
@@ -212,6 +186,35 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
     private IReadOnlyList<ConversationLine> Lines(ExchangeSummary exchange, ExchangeHistory history)
     {
         List<ConversationLine> lines = [.. history.Messages.Select(m => new ConversationLine(m.SentAt, NameOf(m.AuthorId), m.Body))];
+        AddProposalLines(lines, exchange, history);
+        if (exchange.LoanStartedAt is { } started)
+            lines.Add(new(started, null, "Both parties confirmed the handover. The loan started."));
+        if (exchange.ReturnReportedAt is { } reported)
+            lines.Add(new(reported, null, $"{NameOf(exchange.SeekerId)} reported giving the item back."));
+        AddClosingLine(lines, exchange);
+        return [.. lines.OrderBy(l => l.At)];
+    }
+
+    // A closed exchange says no more than this to either party: no reason, suspension or moderation is mentioned.
+    public const string ClosedText = "The exchange is no longer active";
+
+    // "Niamh cancelled the exchange: Plans changed", or that a party ended the negotiation.
+    public static string EndedText(ExchangeSummary exchange, string by) => exchange.State == ExchangeState.Cancelled
+        ? $"{by} cancelled the exchange: {ExchangeWorkflow.ReasonText(exchange.EndReason!.Value)}"
+        : $"{by} ended the negotiation{(exchange.EndReason is { } reason ? $": {ExchangeWorkflow.ReasonText(reason)}" : "")}";
+
+    private void AddClosingLine(List<ConversationLine> lines, ExchangeSummary exchange)
+    {
+        if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Item, EndedAt: { } returned })
+            lines.Add(new(returned, null, $"{NameOf(exchange.SharerId)} confirmed the return. The loan is closed."));
+        else if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+            lines.Add(new(completed, null, "Both parties confirmed collection."));
+        else if (exchange.EndedAt is { } ended)
+            lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));
+    }
+
+    private void AddProposalLines(List<ConversationLine> lines, ExchangeSummary exchange, ExchangeHistory history)
+    {
         foreach (var p in history.Proposals)
         {
             var proposer = NameOf(p.ProposedById);
@@ -231,24 +234,39 @@ public sealed class DetailsModel(SharingProfiles profiles, ExchangeWorkflow exch
             };
             if (said != null) lines.Add(new(at, null, said));
         }
-        if (exchange.LoanStartedAt is { } started)
-            lines.Add(new(started, null, "Both parties confirmed the handover. The loan started."));
-        if (exchange.ReturnReportedAt is { } reported)
-            lines.Add(new(reported, null, $"{NameOf(exchange.SeekerId)} reported giving the item back."));
-        if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Item, EndedAt: { } returned })
-            lines.Add(new(returned, null, $"{NameOf(exchange.SharerId)} confirmed the return. The loan is closed."));
-        else if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
-            lines.Add(new(completed, null, "Both parties confirmed collection."));
-        else if (exchange.EndedAt is { } ended)
-            lines.Add(new(ended, null, exchange.EndedById is { } by ? EndedText(exchange, NameOf(by)) : ClosedText));
-        return [.. lines.OrderBy(l => l.At)];
     }
 
-    // A closed exchange says no more than this to either party: no reason, suspension or moderation is mentioned.
-    public const string ClosedText = "The exchange is no longer active";
+    private async Task<IActionResult> SaveFailureAsync(SharingProfile? member, Guid id, ExchangeAction action, CancellationToken ct)
+    {
+        try { if (member != null) await LoadAsync(member.Id, id, ct); }
+        catch (Exception reload) when (ProfilePrivacy.IsStorageFailure(reload)) { Exchange = null; }
+        FailedAction = action;
+        SaveFailed = true;
+        ConfirmEnd = action == ExchangeAction.End;
+        Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return Page();
+    }
 
-    // "Niamh cancelled the exchange: Plans changed", or that a party ended the negotiation.
-    public static string EndedText(ExchangeSummary exchange, string by) => exchange.State == ExchangeState.Cancelled
-        ? $"{by} cancelled the exchange: {ExchangeWorkflow.ReasonText(exchange.EndReason!.Value)}"
-        : $"{by} ended the negotiation{(exchange.EndReason is { } reason ? $": {ExchangeWorkflow.ReasonText(reason)}" : "")}";
+    private static string? Notice(ExchangeActionOutcome outcome, ExchangeAction action) =>
+        (outcome, action) switch
+        {
+            (ExchangeActionOutcome.Done, ExchangeAction.Message) => null,
+            (ExchangeActionOutcome.Done, ExchangeAction.Propose) => "Terms proposed.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Accept) => "Terms agreed.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Decline) => "Proposal declined.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Withdraw) => "Proposal withdrawn.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Handover) => "Confirmation recorded.",
+            (ExchangeActionOutcome.Done, ExchangeAction.Extend) => "Loan extended.",
+            (ExchangeActionOutcome.Done, ExchangeAction.ReportReturn) => "Return reported.",
+            (ExchangeActionOutcome.Done, ExchangeAction.ConfirmReturn) => "Return confirmed. The loan is closed.",
+            (ExchangeActionOutcome.Done, _) => "Exchange ended.",
+            (ExchangeActionOutcome.Ended, _) => "This exchange has ended.",
+            (ExchangeActionOutcome.NoLongerActive, _) => "This exchange is no longer active.",
+            (ExchangeActionOutcome.Replaced, _) => "This proposal was replaced. Check the latest terms.",
+            (ExchangeActionOutcome.OnLoan, _) => "The item is on loan, so the exchange can't be cancelled. It ends when the Sharer confirms the return.",
+            (_, ExchangeAction.Handover) => "The exchange changed. Check the current agreement before confirming.",
+            (_, ExchangeAction.Extend or ExchangeAction.ConfirmReturn) => "The loan changed. Check it before trying again.",
+            (_, ExchangeAction.End) => "The exchange changed. Check it before ending it.",
+            _ => "The terms changed. Check the latest terms before proposing."
+        };
 }

@@ -1,0 +1,36 @@
+@using System.Globalization
+@using MarketConnect.App
+@using MarketConnect.App.Pages.Exchanges
+@using MarketConnect.Domain
+@model MarketConnect.App.Pages.Exchanges.DetailsModel
+@{
+    var exchange = Model.Exchange!;
+}
+@if (exchange is { State: ExchangeState.Completed, Kind: OfferKind.Item, EndedAt: { } returned })
+{
+    <section id="loan" aria-labelledby="returned-heading">
+        <h2 id="returned-heading">Returned</h2>
+        <p>@Model.NameOf(exchange.SharerId) confirmed the return · @RequestDisplay.IrishTime(returned)</p>
+        <p>The loan is closed, and the listing can be requested again.</p>
+        @if (Model.HandoverEnabled)
+        {
+            <p><a asp-page="/Exchanges/Review" asp-route-id="@exchange.Id">Review exchange</a></p>
+        }
+    </section>
+}
+else if (exchange is { State: ExchangeState.Completed, EndedAt: { } completed })
+{
+    <section id="handover" aria-labelledby="completed-heading">
+        <h2 id="completed-heading">Collection complete</h2>
+        <p>Both of you confirmed collection · @RequestDisplay.IrishTime(completed)</p>
+        <p>The listing is closed. This exchange cannot be cancelled. There is nothing to return.</p>
+        @if (Model.HandoverEnabled)
+        {
+            <p><a asp-page="/Exchanges/Review" asp-route-id="@exchange.Id">Review exchange</a></p>
+        }
+    </section>
+}
+else if (!Model.CanAct)
+{
+    <partial name="_EndedExchange" model="Model" />
+}
