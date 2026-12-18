@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Claims;
 using MarketConnect.App.Pages;
 using MarketConnect.App.Pages.Listings;
@@ -642,5 +643,167 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
         await edit.OnPostAsync(page.PublicationId, "save", [], [photo], default);
         Assert.False(edit.ModelState.IsValid);
         Assert.Equal(page.PublicationId, (await db.ListingPhotos.SingleAsync(p => p.Id == photo)).ListingId);
+    }
+
+    private sealed class SqlRecorder : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    private sealed class AdoptDraftBeforeListingSave(Func<Task> adoptAction) : SaveChangesInterceptor
+    {
+        private bool _ran;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_ran && eventData.Context!.ChangeTracker.Entries<Listing>().Any(e => e.State == EntityState.Modified))
+            {
+                _ran = true;
+                await adoptAction();
+            }
+
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task Should_NotSelectOrOverwritePhotoJpegBytes_When_EditingPreviewingAndSavingListing()
+    {
+        string subject = Guid.NewGuid().ToString("N");
+        byte[] jpeg1 = [10, 20, 30, 40];
+        byte[] jpeg2 = [50, 60, 70, 80];
+        byte[] jpegDraft = [90, 91, 92, 93];
+        byte[] jpegRaced = [94, 95, 96, 97];
+        Guid listingId, otherListingId, photo1Id, photo2Id, draftId, racedDraftId;
+
+        await using (var seed = database.Open())
+        {
+            var owner = (await new SharingProfiles(seed).EnsureAsync(Member(subject), default))!;
+            var listing = Apples(owner);
+            var otherListing = Apples(owner);
+            var photo1 = new ListingPhoto { OwnerId = owner.Id, Listing = listing, Position = 0, Jpeg = jpeg1 };
+            var photo2 = new ListingPhoto { OwnerId = owner.Id, Listing = listing, Position = 1, Jpeg = jpeg2 };
+            var draft = new ListingPhoto { OwnerId = owner.Id, Expires = clock.GetUtcNow().AddHours(2), Jpeg = jpegDraft };
+            var racedDraft = new ListingPhoto { OwnerId = owner.Id, Expires = clock.GetUtcNow().AddHours(2), Jpeg = jpegRaced };
+            seed.Listings.AddRange(listing, otherListing);
+            seed.ListingPhotos.AddRange(photo1, photo2, draft, racedDraft);
+            await seed.SaveChangesAsync();
+            listingId = listing.Id;
+            otherListingId = otherListing.Id;
+            photo1Id = photo1.Id;
+            photo2Id = photo2.Id;
+            draftId = draft.Id;
+            racedDraftId = racedDraft.Id;
+        }
+
+        // 1. Direct save (quantity only — no preview) must never SELECT or UPDATE [Jpeg].
+        var directRecorder = new SqlRecorder();
+        await using (var directDb = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(directRecorder).Options))
+        {
+            var page = Editor(directDb, subject);
+            await page.OnGetAsync(listingId, OfferKind.Produce, default);
+            directRecorder.Commands.Clear();
+            page.Input.Quantity = 3;
+
+            var result = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(listingId, "save", [], [], default));
+            Assert.Equal("Mine", result.PageName);
+            Assert.NotEmpty(directRecorder.Commands);
+            Assert.DoesNotContain(directRecorder.Commands, sql => sql.Contains("[Jpeg]", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // 2. Preview + confirm with photo removal, reorder, and draft adoption must never SELECT or UPDATE [Jpeg].
+        var editRecorder = new SqlRecorder();
+        await using (var editDb = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(editRecorder).Options))
+        {
+            var page = Editor(editDb, subject);
+            await page.OnGetAsync(listingId, OfferKind.Produce, default);
+            editRecorder.Commands.Clear();
+            page.Input.PhotoIds = [draftId, photo2Id];
+
+            Assert.IsType<PageResult>(await page.OnPostAsync(listingId, "save", [], [], default));
+            Assert.NotNull(page.Preview);
+            Assert.NotEmpty(editRecorder.Commands);
+            Assert.DoesNotContain(editRecorder.Commands, sql => sql.Contains("[Jpeg]", StringComparison.OrdinalIgnoreCase));
+
+            editRecorder.Commands.Clear();
+            var saved = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(listingId, "confirm", [], [], default));
+            Assert.Equal("Mine", saved.PageName);
+            Assert.Equal("Changes saved.", page.TempData["Notice"]);
+            Assert.NotEmpty(editRecorder.Commands);
+            Assert.DoesNotContain(editRecorder.Commands, sql => sql.Contains("[Jpeg]", StringComparison.OrdinalIgnoreCase));
+        }
+
+        await using (var check = database.Open())
+        {
+            Assert.False(await check.ListingPhotos.AnyAsync(p => p.Id == photo1Id));
+            var stored = await check.ListingPhotos.AsNoTracking()
+                .Where(p => p.ListingId == listingId)
+                .OrderBy(p => p.Position)
+                .ToListAsync();
+            Assert.Equal([draftId, photo2Id], stored.Select(p => p.Id));
+            Assert.Equal([0, 1], stored.Select(p => p.Position));
+            Assert.All(stored, p => Assert.Null(p.Expires));
+            Assert.Equal(jpegDraft, stored[0].Jpeg);
+            Assert.Equal(jpeg2, stored[1].Jpeg);
+        }
+
+        // 3. Concurrent adoption of a draft photo still fails the ListingId concurrency token check.
+        var raceInterceptor = new AdoptDraftBeforeListingSave(async () =>
+        {
+            await using var otherDb = database.Open();
+            var raced = await otherDb.ListingPhotos.SingleAsync(p => p.Id == racedDraftId);
+            raced.ListingId = otherListingId;
+            raced.Expires = null;
+            await otherDb.SaveChangesAsync();
+        });
+        await using (var racedDb = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(raceInterceptor).Options))
+        {
+            var page = Editor(racedDb, subject);
+            await page.OnGetAsync(listingId, OfferKind.Produce, default);
+            page.Input.PhotoIds = [draftId, photo2Id, racedDraftId];
+            Assert.IsType<PageResult>(await page.OnPostAsync(listingId, "save", [], [], default));
+            Assert.NotNull(page.Preview);
+
+            var racedResult = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(listingId, "confirm", [], [], default));
+            Assert.Equal("Mine", racedResult.PageName);
+            Assert.Equal("This offer was already saved, changed or expired. Check its current status.", page.TempData["Notice"]);
+        }
+
+        await using (var check = database.Open())
+        {
+            var raced = await check.ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == racedDraftId);
+            Assert.Equal(otherListingId, raced.ListingId);
+            Assert.Equal(jpegRaced, raced.Jpeg);
+        }
     }
 }

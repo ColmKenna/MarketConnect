@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Claims;
 using MarketConnect.App.Pages;
 using MarketConnect.App.Pages.Listings;
@@ -1265,6 +1266,138 @@ public sealed class ModerationTests(ProfileDatabase database) : IClassFixture<Pr
         Assert.DoesNotContain((await flow.GetQueueAsync(mod, issuer))!, q => q.CaseId == escCase.CaseId.Value);
         // Reporters are NOT alerted prematurely before SysAdmin finalises the escalation
         Assert.False(await db.Set<ActivityEntry>().AnyAsync(a => a.Target == ActivityTarget.ReportOutcome && a.TargetId == escCase.CaseId.Value));
+    }
+
+    [Fact]
+    public async Task Should_NotSelectOrOverwritePhotoJpegBytes_When_ResubmittingSoftRemovedListing()
+    {
+        string subject = $"resubmit-meta-{Guid.NewGuid():N}";
+        byte[] jpeg1 = [11, 22, 33, 44];
+        byte[] jpeg2 = [55, 66, 77, 88];
+        byte[] jpegDraft = [99, 100, 101, 102];
+        Guid listingId, photo1Id, photo2Id, draftId;
+
+        await using (var seed = database.Open())
+        {
+            var owner = new SharingProfile
+            {
+                Id = Guid.NewGuid(),
+                Issuer = issuer,
+                Subject = subject,
+                ProfileName = "Dara",
+                LocalityId = Maynooth.Id
+            };
+            var listing = new Listing
+            {
+                Id = Guid.NewGuid(),
+                Owner = owner,
+                OwnerId = owner.Id,
+                Kind = OfferKind.Item,
+                Title = "Cordless Drill",
+                Description = "Call me for details",
+                PickupId = Maynooth.Id,
+                ModerationStatus = ListingModerationStatus.SoftRemoved,
+                ModerationReason = "Remove contact invitation"
+            };
+            var photo1 = new ListingPhoto { OwnerId = owner.Id, Listing = listing, Position = 0, Jpeg = jpeg1 };
+            var photo2 = new ListingPhoto { OwnerId = owner.Id, Listing = listing, Position = 1, Jpeg = jpeg2 };
+            var draft = new ListingPhoto { OwnerId = owner.Id, Expires = clock.GetUtcNow().AddHours(2), Jpeg = jpegDraft };
+            seed.Profiles.Add(owner);
+            seed.Listings.Add(listing);
+            seed.ListingPhotos.AddRange(photo1, photo2, draft);
+            await seed.SaveChangesAsync();
+            listingId = listing.Id;
+            photo1Id = photo1.Id;
+            photo2Id = photo2.Id;
+            draftId = draft.Id;
+        }
+
+        var recorder = new SqlRecorder();
+        await using (var db = new MarketConnectDbContext(
+            new DbContextOptionsBuilder<MarketConnectDbContext>(database.Options()).AddInterceptors(recorder).Options))
+        {
+            var http = new DefaultHttpContext { User = MemberPrincipal(issuer, subject) };
+            var page = new EditModel(
+                db,
+                new SharingProfiles(db),
+                new Discovery(db, clock),
+                new ProfileDenialWriter(database.Options(), clock, NullLogger<ProfileDenialWriter>.Instance),
+                new EphemeralDataProtectionProvider(),
+                clock,
+                new ReviewWorkflow(db, clock, NullLogger<ReviewWorkflow>.Instance),
+                new ModerationWorkflow(db, clock))
+            {
+                PageContext = new PageContext { HttpContext = http },
+                TempData = new TempDataDictionary(http, new StubTempData())
+            };
+
+            Assert.IsType<PageResult>(await page.OnGetAsync(listingId, OfferKind.Item, default));
+            recorder.Commands.Clear();
+
+            page.Input.Description = "Battery included, good condition";
+            page.Input.PhotoIds = [draftId, photo2Id];
+
+            Assert.IsType<PageResult>(await page.OnPostAsync(listingId, "save", [], [], default));
+            Assert.NotNull(page.Preview);
+            Assert.NotEmpty(recorder.Commands);
+            Assert.DoesNotContain(recorder.Commands, sql => sql.Contains("[Jpeg]", StringComparison.OrdinalIgnoreCase));
+
+            recorder.Commands.Clear();
+            var result = Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(listingId, "confirm", [], [], default));
+            Assert.Equal("Mine", result.PageName);
+            Assert.Equal("Listing resubmitted for Moderator review.", page.TempData["Notice"]);
+            Assert.NotEmpty(recorder.Commands);
+            Assert.DoesNotContain(recorder.Commands, sql => sql.Contains("[Jpeg]", StringComparison.OrdinalIgnoreCase));
+        }
+
+        await using (var check = database.Open())
+        {
+            Assert.False(await check.ListingPhotos.AnyAsync(p => p.Id == photo1Id));
+            var stored = await check.ListingPhotos.AsNoTracking()
+                .Where(p => p.ListingId == listingId)
+                .OrderBy(p => p.Position)
+                .ToListAsync();
+            Assert.Equal([draftId, photo2Id], stored.Select(p => p.Id));
+            Assert.Equal([0, 1], stored.Select(p => p.Position));
+            Assert.All(stored, p => Assert.Null(p.Expires));
+            Assert.Equal(jpegDraft, stored[0].Jpeg);
+            Assert.Equal(jpeg2, stored[1].Jpeg);
+
+            var listing = await check.Listings.AsNoTracking().SingleAsync(l => l.Id == listingId);
+            Assert.Equal("Battery included, good condition", listing.Description);
+            Assert.Equal(ListingModerationStatus.SoftRemoved, listing.ModerationStatus);
+            Assert.Equal(1, await check.ModerationCases.CountAsync(c =>
+                c.SubjectId == listingId && c.State == ModerationCaseState.PendingResubmissionReview));
+        }
+    }
+
+    private sealed class SqlRecorder : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     private sealed class StubTempData : ITempDataProvider

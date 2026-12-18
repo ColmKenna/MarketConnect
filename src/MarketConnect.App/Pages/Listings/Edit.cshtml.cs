@@ -83,7 +83,7 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             if (owner == null) return Forbid();
             if (PublicationId == Guid.Empty || (id != null && id != PublicationId)
                 || !Enum.IsDefined(Kind)) return BadRequest();
-            var prior = await db.Listings.Include(x => x.Photos)
+            var prior = await db.Listings
                 .SingleOrDefaultAsync(x => x.Id == PublicationId, ct);
             if (prior != null && prior.OwnerId != owner.Id)
             {
@@ -107,13 +107,14 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                 return Changed();
 
             var now = clock.GetUtcNow();
-            var (photos, photoProblem) = await StagePhotosAsync(owner.Id, uploads, remove, now, ct);
+            var (photos, priorPhotos, photoProblem) = await StagePhotosAsync(owner.Id, prior != null, uploads, remove, now, ct);
             if (photoProblem != null) return photoProblem;
             if (action == "revise") return Page();
             foreach (var error in Input.Errors(Kind, Today)) ModelState.AddModelError("", error);
             if (!ModelState.IsValid) return Page();
 
-            if (prior == null || prior.ModerationStatus == ListingModerationStatus.SoftRemoved || Input.RequiresPreview(prior))
+            Guid[] priorPhotoIds = priorPhotos.Select(x => x.Id).ToArray();
+            if (prior == null || prior.ModerationStatus == ListingModerationStatus.SoftRemoved || Input.RequiresPreview(prior, priorPhotoIds))
             {
                 var content = JsonSerializer.Serialize(new { owner.Id, owner.ProfileName, PublicationId, Version, Kind, Input });
                 if (action != "confirm" || !Reviewed(content))
@@ -148,17 +149,11 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
 
             var offer = prior ?? new Listing { Id = PublicationId, OwnerId = owner.Id, Kind = Kind };
             if (offer.Expired(Today) || Input.SpoilBy < Today) return Changed();
-            var changes = prior == null ? [] : Input.MaterialChanges(prior, photos.Select(x => x.Id).ToList());
+            var changes = prior == null ? [] : Input.MaterialChanges(prior, photos.Select(x => x.Id).ToList(), priorPhotoIds);
             if (prior == null) db.Listings.Add(offer);
             Input.Apply(offer);
             offer.Version = Guid.NewGuid();
-            db.ListingPhotos.RemoveRange(offer.Photos.Except(photos).ToList());
-            for (int i = 0; i < photos.Count; i++)
-            {
-                photos[i].ListingId = offer.Id;
-                photos[i].Position = i;
-                photos[i].Expires = null;
-            }
+            ApplyPhotoChanges(offer.Id, priorPhotos, photos);
             // Queued on this context, so Seekers hear about the edit only if the save below commits.
             await RequestWorkflow.QueueChangeAlertsAsync(db, offer.Id, offer.Title, changes, now, ct);
             await db.SaveChangesAsync(ct);
@@ -175,28 +170,40 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
 
     // Kept photographs stay in the owner's order and new uploads follow them. Uploads are saved as temporary
     // photographs before the page can be redisplayed, so the form refers to every photograph by id.
-    private async Task<(List<ListingPhoto> Photos, IActionResult? Problem)> StagePhotosAsync(Guid ownerId,
-        List<IFormFile> uploads, Guid[] remove, DateTimeOffset now, CancellationToken ct)
+    private async Task<(List<ListingPhoto> Photos, List<ListingPhoto> PriorPhotos, IActionResult? Problem)> StagePhotosAsync(
+        Guid ownerId, bool hasPrior, List<IFormFile> uploads, Guid[] remove, DateTimeOffset now, CancellationToken ct)
     {
         var ids = Input.PhotoIds.Except(remove).ToArray();
         if (ids.Length + uploads.Count > PhotoProcessor.Limit)
-            return ([], ProblemPage("Use up to five photographs."));
-        var photos = await db.ListingPhotos.Where(p => ids.Contains(p.Id) && p.OwnerId == ownerId &&
-            ((p.ListingId == null && p.Expires > now) || p.ListingId == PublicationId)).ToListAsync(ct);
+            return ([], [], ProblemPage("Use up to five photographs."));
+        var candidates = !hasPrior && ids.Length == 0
+            ? []
+            : await db.ListingPhotos.AsNoTracking()
+                .Where(p => p.OwnerId == ownerId &&
+                    (p.ListingId == PublicationId || (ids.Contains(p.Id) && p.ListingId == null && p.Expires > now)))
+                .Select(p => new PhotoMetadata(p.Id, p.ListingId, p.Position, p.Expires))
+                .ToListAsync(ct);
+        var priorPhotos = candidates.Where(p => p.ListingId == PublicationId)
+            .OrderBy(p => p.Position)
+            .Select(ToMetadataPhoto)
+            .ToList();
+        var photos = candidates.Where(p => ids.Contains(p.Id))
+            .OrderBy(p => Array.IndexOf(ids, p.Id))
+            .Select(ToMetadataPhoto)
+            .ToList();
         if (photos.Count != ids.Length)
         {
             Input.PhotoIds = photos.Select(x => x.Id).ToArray();
-            return ([], ProblemPage("A photograph is no longer available. Add it again and review your changes."));
+            return ([], priorPhotos, ProblemPage("A photograph is no longer available. Add it again and review your changes."));
         }
-        photos = photos.OrderBy(x => Array.IndexOf(ids, x.Id)).ToList();
         var additions = new List<ListingPhoto>();
         foreach (var upload in uploads)
         {
             if (upload.Length is <= 0 or > PhotoProcessor.MaxBytes)
-                return ([], ProblemPage("Each photograph must be between 1 byte and 6 MB."));
+                return ([], priorPhotos, ProblemPage("Each photograph must be between 1 byte and 6 MB."));
             using var stream = upload.OpenReadStream();
             var bytes = PhotoProcessor.Clean(stream);
-            if (bytes == null) return ([], ProblemPage("Could not read the photograph. Try a different JPEG or PNG."));
+            if (bytes == null) return ([], priorPhotos, ProblemPage("Could not read the photograph. Try a different JPEG or PNG."));
             additions.Add(new ListingPhoto { OwnerId = ownerId, Jpeg = bytes, Expires = now.AddHours(2) });
         }
         if (additions.Count != 0)
@@ -206,10 +213,77 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
             photos.AddRange(additions);
         }
         Input.PhotoIds = photos.Select(x => x.Id).ToArray();
-        return (photos, null);
+        return (photos, priorPhotos, null);
+    }
+
+    private void ApplyPhotoChanges(Guid listingId, IReadOnlyList<ListingPhoto> priorPhotos, IReadOnlyList<ListingPhoto> keptPhotos)
+    {
+        HashSet<Guid> keptIds = keptPhotos.Select(x => x.Id).ToHashSet();
+        foreach (var removed in priorPhotos.Where(p => !keptIds.Contains(p.Id)))
+        {
+            var tracked = db.ListingPhotos.Local.FirstOrDefault(p => p.Id == removed.Id);
+            if (tracked != null)
+            {
+                db.ListingPhotos.Remove(tracked);
+            }
+            else
+            {
+                var stub = new ListingPhoto
+                {
+                    Id = removed.Id,
+                    ListingId = removed.ListingId,
+                    Position = removed.Position,
+                    Expires = removed.Expires,
+                    Jpeg = Array.Empty<byte>()
+                };
+                db.ListingPhotos.Attach(stub);
+                db.ListingPhotos.Remove(stub);
+            }
+        }
+
+        for (int i = 0; i < keptPhotos.Count; i++)
+        {
+            var photo = keptPhotos[i];
+            var tracked = db.ListingPhotos.Local.FirstOrDefault(p => p.Id == photo.Id);
+            if (tracked != null)
+            {
+                tracked.ListingId = listingId;
+                tracked.Position = i;
+                tracked.Expires = null;
+            }
+            else
+            {
+                var stub = new ListingPhoto
+                {
+                    Id = photo.Id,
+                    ListingId = photo.ListingId,
+                    Position = photo.Position,
+                    Expires = photo.Expires,
+                    Jpeg = Array.Empty<byte>()
+                };
+                var entry = db.ListingPhotos.Attach(stub);
+                stub.ListingId = listingId;
+                stub.Position = i;
+                stub.Expires = null;
+                entry.Property(x => x.ListingId).IsModified = true;
+                entry.Property(x => x.Position).IsModified = true;
+                entry.Property(x => x.Expires).IsModified = true;
+            }
+        }
     }
 
     private sealed record Hold(bool OnLoan, DateOnly? DueOn);
+
+    private sealed record PhotoMetadata(Guid Id, Guid? ListingId, int Position, DateTimeOffset? Expires);
+
+    private static ListingPhoto ToMetadataPhoto(PhotoMetadata photo) => new()
+    {
+        Id = photo.Id,
+        ListingId = photo.ListingId,
+        Position = photo.Position,
+        Expires = photo.Expires,
+        Jpeg = Array.Empty<byte>()
+    };
 
     // Before handover a hold locks the whole listing. During a loan the description, photographs and pickup area
     // can change.

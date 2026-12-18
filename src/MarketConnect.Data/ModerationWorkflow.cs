@@ -561,7 +561,7 @@ public sealed partial class ModerationWorkflow(
             SharingProfile? owner = await db.Profiles.SingleOrDefaultAsync(x => x.Id == ownerProfileId, ct);
             if (owner == null || owner.Suspended) return false;
 
-            Listing? listing = await db.Listings.Include(x => x.Photos)
+            Listing? listing = await db.Listings
                 .SingleOrDefaultAsync(x => x.Id == listingId && x.OwnerId == ownerProfileId, ct);
             if (listing == null || listing.ModerationStatus != ListingModerationStatus.SoftRemoved || listing.Expired(today))
                 return false;
@@ -574,12 +574,29 @@ public sealed partial class ModerationWorkflow(
                  x.State == ModerationCaseState.PendingResubmissionReview), ct);
             if (activeCaseExists) return false;
 
-            List<ListingPhoto> photos = await db.ListingPhotos
-                .Where(p => keepPhotoIds.Contains(p.Id) && p.OwnerId == ownerProfileId &&
-                            ((p.ListingId == null && p.Expires > Now) || p.ListingId == listingId))
+            var candidates = await db.ListingPhotos.AsNoTracking()
+                .Where(p => p.OwnerId == ownerProfileId &&
+                            (p.ListingId == listingId ||
+                             (keepPhotoIds.Contains(p.Id) && p.ListingId == null && p.Expires > Now)))
+                .Select(p => new PhotoMetadata(p.Id, p.ListingId, p.Position, p.Expires))
                 .ToListAsync(ct);
-            if (photos.Count != keepPhotoIds.Count) return false;
-            photos = photos.OrderBy(p => keepPhotoIds.ToList().IndexOf(p.Id)).ToList();
+
+            HashSet<Guid> keepSet = keepPhotoIds.ToHashSet();
+            var existingPhotos = candidates.Where(p => p.ListingId == listingId).ToList();
+            var keptCandidates = candidates.Where(p => keepSet.Contains(p.Id)).ToList();
+            if (keptCandidates.Count != keepPhotoIds.Count) return false;
+            List<Guid> order = keepPhotoIds.ToList();
+            keptCandidates = keptCandidates.OrderBy(p => order.IndexOf(p.Id)).ToList();
+            List<ListingPhoto> photos = keptCandidates
+                .Select(p => new ListingPhoto
+                {
+                    Id = p.Id,
+                    ListingId = p.ListingId,
+                    Position = p.Position,
+                    Expires = p.Expires,
+                    Jpeg = Array.Empty<byte>()
+                })
+                .ToList();
 
             applyEdits(listing, photos);
             if (listing.Expired(today))
@@ -591,12 +608,56 @@ public sealed partial class ModerationWorkflow(
 
             listing.ModerationStatus = ListingModerationStatus.SoftRemoved;
             listing.Version = Guid.NewGuid();
-            db.ListingPhotos.RemoveRange(listing.Photos.Except(photos).ToList());
-            for (int i = 0; i < photos.Count; i++)
+            foreach (var removed in existingPhotos.Where(p => !keepSet.Contains(p.Id)))
             {
-                photos[i].ListingId = listing.Id;
-                photos[i].Position = i;
-                photos[i].Expires = null;
+                ListingPhoto? tracked = db.ListingPhotos.Local.FirstOrDefault(p => p.Id == removed.Id);
+                if (tracked != null)
+                {
+                    db.ListingPhotos.Remove(tracked);
+                }
+                else
+                {
+                    ListingPhoto stub = new()
+                    {
+                        Id = removed.Id,
+                        ListingId = removed.ListingId,
+                        Position = removed.Position,
+                        Expires = removed.Expires,
+                        Jpeg = Array.Empty<byte>()
+                    };
+                    db.ListingPhotos.Attach(stub);
+                    db.ListingPhotos.Remove(stub);
+                }
+            }
+
+            for (int i = 0; i < keptCandidates.Count; i++)
+            {
+                var kept = keptCandidates[i];
+                ListingPhoto? tracked = db.ListingPhotos.Local.FirstOrDefault(p => p.Id == kept.Id);
+                if (tracked != null)
+                {
+                    tracked.ListingId = listing.Id;
+                    tracked.Position = i;
+                    tracked.Expires = null;
+                }
+                else
+                {
+                    ListingPhoto stub = new()
+                    {
+                        Id = kept.Id,
+                        ListingId = kept.ListingId,
+                        Position = kept.Position,
+                        Expires = kept.Expires,
+                        Jpeg = Array.Empty<byte>()
+                    };
+                    var entry = db.ListingPhotos.Attach(stub);
+                    stub.ListingId = listing.Id;
+                    stub.Position = i;
+                    stub.Expires = null;
+                    entry.Property(x => x.ListingId).IsModified = true;
+                    entry.Property(x => x.Position).IsModified = true;
+                    entry.Property(x => x.Expires).IsModified = true;
+                }
             }
 
             ModerationCase resubmissionCase = new()
@@ -921,6 +982,8 @@ public sealed partial class ModerationWorkflow(
                 .Where(x => profileIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, x => x.ProfileName, ct);
     }
+
+    private sealed record PhotoMetadata(Guid Id, Guid? ListingId, int Position, DateTimeOffset? Expires);
 
     private static string ResolveSubjectTitle(
         ModerationCase item,
