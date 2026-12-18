@@ -51,7 +51,8 @@ public class IdentityResourceEditorService(
         bool showInDiscoveryDocument,
         List<string> userClaims,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.IdentityResource,
             AuditAction.Create,
             name ?? string.Empty,
             displayName ?? name ?? string.Empty,
@@ -126,21 +127,24 @@ public class IdentityResourceEditorService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Create, name, displayName ?? name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.IdentityResource, AuditAction.Create, name,
+                displayName ?? name, ex, cancellationToken);
             throw;
         }
     }
 
     private async Task<AdminMutationResult> DenyMissingNameAsync(string name, string? displayName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.ValidationFailed, name, displayName ?? name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Create,
+            AuditReasonCode.ValidationFailed, name, displayName ?? name,
             "Resource name is required.", cancellationToken);
         return AdminMutationResult.ValidationFailure(string.Empty, "Resource name is required.");
     }
 
     private async Task<AdminMutationResult> DenyInvalidNameAsync(string name, string? displayName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.ValidationFailed, name, displayName ?? name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Create,
+            AuditReasonCode.ValidationFailed, name, displayName ?? name,
             "Resource name contains invalid characters. Spaces are not allowed.", cancellationToken);
         return AdminMutationResult.ValidationFailure(string.Empty,
             "Resource name contains invalid characters. Spaces are not allowed.");
@@ -148,7 +152,8 @@ public class IdentityResourceEditorService(
 
     private async Task<AdminMutationResult> DenyProtectedNameAsync(string name, string? displayName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.ProtectedResource, name, displayName ?? name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Create,
+            AuditReasonCode.ProtectedResource, name, displayName ?? name,
             $"'{name.Trim()}' is a protected identity resource name and cannot be created here.",
             cancellationToken);
         return AdminMutationResult.DeniedResult(string.Empty,
@@ -157,7 +162,8 @@ public class IdentityResourceEditorService(
 
     private async Task<AdminMutationResult> DenyNameCollisionAsync(string name, string? displayName, string message, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.NameCollision, name, displayName ?? name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Create,
+            AuditReasonCode.NameCollision, name, displayName ?? name,
             message, cancellationToken);
         return AdminMutationResult.ConflictResult(string.Empty, message);
     }
@@ -171,7 +177,8 @@ public class IdentityResourceEditorService(
         bool emphasize,
         bool showInDiscoveryDocument,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.IdentityResource,
             AuditAction.Update,
             name ?? string.Empty,
             displayName ?? name ?? string.Empty,
@@ -222,14 +229,16 @@ public class IdentityResourceEditorService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Update, name, displayName ?? name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.IdentityResource, AuditAction.Update, name,
+                displayName ?? name, ex, cancellationToken);
             throw;
         }
     }
 
     private async Task<IdentityResourceEditResult> DenyUpdateBasicsNotFoundAsync(string name, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Update, AuditReasonCode.NotFound, name, name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Update,
+            AuditReasonCode.NotFound, name, name,
             $"Identity Resource '{name}' was not found.", cancellationToken);
         return IdentityResourceEditResult.NotFound;
     }
@@ -238,14 +247,16 @@ public class IdentityResourceEditorService(
         string name, string? displayName, IdentityResource entity, CancellationToken cancellationToken)
     {
         string message = BuiltInIdentityResourcePolicy.ProtectedMessage(entity.Name);
-        await AuditDeniedAsync(AuditAction.Update, AuditReasonCode.ProtectedResource, name, displayName ?? name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.Update,
+            AuditReasonCode.ProtectedResource, name, displayName ?? name,
             message, cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
 
     public Task<IdentityResourceEditResult> AddClaimAsync(ScopeName name, ClaimType claimType,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.IdentityResource,
             AuditAction.AddClaim,
             name.Value,
             name.Value,
@@ -285,7 +296,8 @@ public class IdentityResourceEditorService(
             }
             catch (Exception ex)
             {
-                await AuditFailedAsync(AuditAction.AddClaim, name, name, ex, cancellationToken);
+                await _auditWriter.AuditFailedAsync(AuditCategory.IdentityResource, AuditAction.AddClaim, name, name,
+                    ex, cancellationToken);
                 throw;
             }
 
@@ -296,14 +308,16 @@ public class IdentityResourceEditorService(
     {
         string message =
             $"The '{OpenIdClaimType}' claim is protected and cannot be added. It is a scope, not a user claim.";
-        await AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.ProtectedResource, name, name, message,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.AddClaim,
+            AuditReasonCode.ProtectedResource, name, name, message,
             cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
 
     private async Task<IdentityResourceEditResult> DenyAddClaimNotFoundAsync(string name, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.NotFound, name, name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.AddClaim,
+            AuditReasonCode.NotFound, name, name,
             $"Identity Resource '{name}' was not found.", cancellationToken);
         return IdentityResourceEditResult.NotFound;
     }
@@ -311,14 +325,16 @@ public class IdentityResourceEditorService(
     private async Task<IdentityResourceEditResult> DenyAddClaimProtectedAsync(string name, IdentityResource entity, CancellationToken cancellationToken)
     {
         string message = BuiltInIdentityResourcePolicy.ProtectedMessage(entity.Name);
-        await AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.ProtectedResource, name, name, message,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.AddClaim,
+            AuditReasonCode.ProtectedResource, name, name, message,
             cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
 
     public Task<IdentityResourceEditResult> RemoveClaimAsync(ScopeName name, ClaimType claimType,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.IdentityResource,
             AuditAction.RemoveClaim,
             name.Value,
             name.Value,
@@ -363,7 +379,8 @@ public class IdentityResourceEditorService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.RemoveClaim, name, name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim, name, name,
+                ex, cancellationToken);
             throw;
         }
     }
@@ -371,14 +388,16 @@ public class IdentityResourceEditorService(
     private async Task<IdentityResourceEditResult> DenyRemoveClaimOpenIdProtectedAsync(string name, CancellationToken cancellationToken)
     {
         string message = $"The '{OpenIdClaimType}' claim is protected and cannot be removed.";
-        await AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.ProtectedResource, name, name, message,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim,
+            AuditReasonCode.ProtectedResource, name, name, message,
             cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
 
     private async Task<IdentityResourceEditResult> DenyRemoveClaimNotFoundAsync(string name, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.NotFound, name, name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim,
+            AuditReasonCode.NotFound, name, name,
             $"Identity Resource '{name}' was not found.", cancellationToken);
         return IdentityResourceEditResult.NotFound;
     }
@@ -387,7 +406,8 @@ public class IdentityResourceEditorService(
         string name, IdentityResource entity, ClaimType claimType, CancellationToken cancellationToken)
     {
         string message = BuiltInIdentityResourcePolicy.InvariantClaimMessage(entity.Name, claimType);
-        await AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.ProtectedResource, name, name, message,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim,
+            AuditReasonCode.ProtectedResource, name, name, message,
             cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
@@ -395,14 +415,16 @@ public class IdentityResourceEditorService(
     private async Task<IdentityResourceEditResult> DenyRemoveClaimProtectedAsync(string name, IdentityResource entity, CancellationToken cancellationToken)
     {
         string message = BuiltInIdentityResourcePolicy.ProtectedMessage(entity.Name);
-        await AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.ProtectedResource, name, name, message,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim,
+            AuditReasonCode.ProtectedResource, name, name, message,
             cancellationToken);
         return IdentityResourceEditResult.Protected(message);
     }
 
     private async Task<IdentityResourceEditResult> DenyClaimNotFoundAsync(string name, ClaimType claimType, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.NotFound, name, name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.IdentityResource, AuditAction.RemoveClaim,
+            AuditReasonCode.NotFound, name, name,
             $"Claim '{claimType}' was not found on Identity Resource '{name}'.", cancellationToken);
         return IdentityResourceEditResult.NotFound;
     }
@@ -434,42 +456,5 @@ public class IdentityResourceEditorService(
             UserClaims = entity.UserClaims.Select(c => c.Type).OrderBy(c => c).ToList(),
             IsProtected = BuiltInIdentityResourcePolicy.IsProtected(entity)
         };
-    }
-
-    private Task AuditDeniedAsync(AuditAction action, AuditReasonCode reasonCode, string targetId, string targetName,
-        string details, CancellationToken cancellationToken)
-        => _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.IdentityResource, action, AuditOutcome.Denied, reasonCode,
-            targetId, targetName, Details: details), cancellationToken);
-
-    private async Task<T> ExecuteAuditedAsync<T>(
-        AuditAction action,
-        string targetId,
-        string targetName,
-        Func<Task<T>> operation,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception ex)
-        {
-            await AuditFailedAsync(action, targetId, targetName, ex, cancellationToken);
-            throw;
-        }
-    }
-
-    private async Task AuditFailedAsync(AuditAction action, string targetId, string targetName, Exception ex,
-        CancellationToken cancellationToken)
-    {
-        const string marker = "MarketConnect.Admin.Audit.IdentityResource.Failed";
-        if (ex.Data.Contains(marker))
-            return;
-
-        ex.Data[marker] = true;
-        await _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.IdentityResource, action, AuditOutcome.Failed, AuditReasonCode.PersistenceFailure,
-            targetId, targetName, Details: $"Unexpected error ({ex.GetType().Name})"), cancellationToken);
     }
 }

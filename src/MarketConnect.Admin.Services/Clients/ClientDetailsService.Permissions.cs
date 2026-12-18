@@ -55,7 +55,8 @@ public partial class ClientDetailsService
 
     public Task<AdminMutationResult> UpdateClientPermissionsAsync(ClientId clientId, ScopeSet allowedScopes,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
             AuditAction.UpdatePermissions,
             clientId.Value,
             clientId.Value,
@@ -144,7 +145,8 @@ public partial class ClientDetailsService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.UpdatePermissions, clientId, clientId, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.UpdatePermissions, clientId, clientId,
+                ex, cancellationToken);
             throw;
         }
 
@@ -159,14 +161,16 @@ public partial class ClientDetailsService
 
     private async Task<AdminMutationResult> DenyPermissionsClientIdRequiredAsync(string clientId, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdatePermissions, AuditReasonCode.ValidationFailed, clientId, clientId,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdatePermissions,
+            AuditReasonCode.ValidationFailed, clientId, clientId,
             "Client permissions validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure("Id", "Client ID is required.");
     }
 
     private async Task<AdminMutationResult> DenyPermissionsScopeTooLongAsync(string clientId, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdatePermissions, AuditReasonCode.ValidationFailed, clientId, clientId,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdatePermissions,
+            AuditReasonCode.ValidationFailed, clientId, clientId,
             "Client permissions validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure(
             "Input.AllowedScopes",
@@ -179,8 +183,8 @@ public partial class ClientDetailsService
         AuditReasonCode reason = outcome.Status == AdminMutationStatus.NotFound
             ? AuditReasonCode.NotFound
             : AuditReasonCode.ValidationFailed;
-        await AuditDeniedAsync(AuditAction.UpdatePermissions, reason, clientId, targetName,
-            outcome.ErrorMessage ?? "Client permissions validation failed.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdatePermissions, reason, clientId,
+            targetName, outcome.ErrorMessage ?? "Client permissions validation failed.", cancellationToken);
         return outcome;
     }
 }

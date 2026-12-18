@@ -130,7 +130,8 @@ public class GrantListService(
     }
 
     public Task<RevokeGrantResult> RevokeGrantAsync(GrantKey key, CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Grant,
             AuditAction.Revoke,
             key.Value ?? string.Empty,
             key.Value ?? string.Empty,
@@ -166,13 +167,15 @@ public class GrantListService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Revoke, keyStr, keyStr, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Grant, AuditAction.Revoke, keyStr, keyStr, ex,
+                cancellationToken);
             throw;
         }
     }
 
     public Task<int> RevokeGrantsBySubjectAsync(UserId subjectId, CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Grant,
             AuditAction.BulkRevoke,
             subjectId.Value ?? string.Empty,
             subjectId.Value ?? string.Empty,
@@ -202,44 +205,10 @@ public class GrantListService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.BulkRevoke, subjectIdStr, subjectIdStr, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Grant, AuditAction.BulkRevoke, subjectIdStr, subjectIdStr,
+                ex, cancellationToken);
             throw;
         }
-    }
-
-    private async Task<T> ExecuteAuditedAsync<T>(
-        AuditAction action,
-        string targetId,
-        string targetName,
-        Func<Task<T>> operation,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception ex)
-        {
-            await AuditFailedAsync(action, targetId, targetName, ex, cancellationToken);
-            throw;
-        }
-    }
-
-    private async Task AuditFailedAsync(
-        AuditAction action,
-        string targetId,
-        string targetName,
-        Exception ex,
-        CancellationToken cancellationToken)
-    {
-        const string marker = "MarketConnect.Admin.Audit.Grant.Failed";
-        if (ex.Data.Contains(marker))
-            return;
-
-        ex.Data[marker] = true;
-        await _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.Grant, action, AuditOutcome.Failed, AuditReasonCode.PersistenceFailure,
-            targetId, targetName, Details: $"Unexpected error ({ex.GetType().Name})"), cancellationToken);
     }
 
     private sealed record GrantListRow(

@@ -56,7 +56,8 @@ public partial class ClientDetailsService
 
     public Task<AdminMutationResult> UpdateClientAuthenticationAsync(ClientId clientId,
         ClientAuthenticationInputModel input, CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
             AuditAction.UpdateAuthentication,
             clientId.Value,
             clientId.Value,
@@ -108,7 +109,8 @@ public partial class ClientDetailsService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.UpdateAuthentication, clientId, clientId, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.UpdateAuthentication, clientId,
+                clientId, ex, cancellationToken);
             throw;
         }
 
@@ -249,7 +251,8 @@ public partial class ClientDetailsService
     private async Task<AdminMutationResult> DenyAuthenticationValidationFailureAsync(
         string clientId, ValidationErrorDictionary errors, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdateAuthentication, AuditReasonCode.ValidationFailed, clientId, clientId,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdateAuthentication,
+            AuditReasonCode.ValidationFailed, clientId, clientId,
             "Client authentication validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure(errors);
     }
@@ -260,8 +263,8 @@ public partial class ClientDetailsService
         AuditReasonCode reason = outcome.Status == AdminMutationStatus.NotFound
             ? AuditReasonCode.NotFound
             : AuditReasonCode.ValidationFailed;
-        await AuditDeniedAsync(AuditAction.UpdateAuthentication, reason, clientId, targetName,
-            outcome.ErrorMessage ?? "Client authentication validation failed.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdateAuthentication, reason, clientId,
+            targetName, outcome.ErrorMessage ?? "Client authentication validation failed.", cancellationToken);
         return outcome;
     }
 }
