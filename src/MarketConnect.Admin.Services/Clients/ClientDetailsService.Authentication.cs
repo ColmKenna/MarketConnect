@@ -141,27 +141,32 @@ public partial class ClientDetailsService
             input = new ClientAuthenticationInputModel();
         }
 
-        List<string> grantTypes = TrimDistinct(input.GrantTypes);
+        List<string> grantTypes = UriValidationHelper.TrimDistinct(input.GrantTypes);
         if (grantTypes.Count == 0)
             errors.AddError("Input.GrantTypes", "At least one grant type must be selected.");
         else if (grantTypes.Any(grantType => grantType.Length > ValidationConstants.MaxGrantTypeLength))
             errors.AddError("Input.GrantTypes",
                 $"Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters.");
 
-        List<string> redirectUris = TrimDistinct(input.RedirectUris);
+        List<string> redirectUris = UriValidationHelper.TrimDistinct(input.RedirectUris);
         if (redirectUris.Any(uri =>
                 !UriValidationHelper.IsValidHttpOrHttpsUri(uri, ValidationConstants.MaxClientRedirectUriLength)))
             errors.AddError("Input.RedirectUris",
                 "Each Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.");
 
-        List<string> postLogoutUris = TrimDistinct(input.PostLogoutRedirectUris);
+        List<string> postLogoutUris = UriValidationHelper.TrimDistinct(input.PostLogoutRedirectUris);
         if (postLogoutUris.Any(uri =>
                 !UriValidationHelper.IsValidHttpOrHttpsUri(uri,
                     ValidationConstants.MaxClientPostLogoutRedirectUriLength)))
             errors.AddError("Input.PostLogoutRedirectUris",
                 "Each Post-Logout Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.");
 
-        List<string> corsOrigins = NormalizeCorsOrigins(input.CorsOrigins, errors);
+        List<string> corsOrigins = UriValidationHelper.NormalizeCorsOrigins(
+            input.CorsOrigins,
+            ValidationConstants.MaxClientCorsOriginLength,
+            errors,
+            "Input.CorsOrigins",
+            static _ => "Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port.");
 
         if (!string.IsNullOrWhiteSpace(input.FrontChannelLogoutUri) &&
             !UriValidationHelper.IsValidHttpOrHttpsUri(input.FrontChannelLogoutUri,
@@ -176,38 +181,6 @@ public partial class ClientDetailsService
                 "Back-channel logout URI must be an absolute HTTP or HTTPS URL within the configured length limit.");
 
         return new AuthenticationSettings(errors, input, grantTypes, redirectUris, postLogoutUris, corsOrigins);
-    }
-
-    private static List<string> TrimDistinct(IEnumerable<string>? values) =>
-        values?
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList() ?? [];
-
-    // Origins are compared case-insensitively after normalization; the first invalid origin stops the check.
-    private static List<string> NormalizeCorsOrigins(IEnumerable<string>? origins, ValidationErrorDictionary errors)
-    {
-        var normalizedOrigins = new List<string>();
-        IEnumerable<string> trimmedOrigins = origins?
-            .Where(origin => !string.IsNullOrWhiteSpace(origin))
-            .Select(origin => origin.Trim()) ?? [];
-
-        foreach (string origin in trimmedOrigins)
-        {
-            if (!UriValidationHelper.TryNormalizeCorsOrigin(origin, ValidationConstants.MaxClientCorsOriginLength,
-                    out string normalizedOrigin))
-            {
-                errors.AddError("Input.CorsOrigins",
-                    "Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port.");
-                break;
-            }
-
-            if (!normalizedOrigins.Contains(normalizedOrigin, StringComparer.OrdinalIgnoreCase))
-                normalizedOrigins.Add(normalizedOrigin);
-        }
-
-        return normalizedOrigins;
     }
 
     // The configuration validator checks the client as it would be after the change, before the entity is touched.

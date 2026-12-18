@@ -42,8 +42,8 @@ public sealed record ClientEndpoints
     /// </summary>
     public ClientEndpoints Normalize()
     {
-        var normalizedRedirects = NormalizeUris(RedirectUris);
-        var normalizedPostLogout = NormalizeUris(PostLogoutRedirectUris);
+        var normalizedRedirects = UriValidationHelper.TrimDistinct(RedirectUris);
+        var normalizedPostLogout = UriValidationHelper.TrimDistinct(PostLogoutRedirectUris);
 
         var normalizedCors = NormalizeOrigins();
 
@@ -73,14 +73,5 @@ public sealed record ClientEndpoints
                 if (!normalizedCors.Contains(trimmed, StringComparer.OrdinalIgnoreCase)) normalizedCors.Add(trimmed);
             }
         return normalizedCors;
-    }
-
-    private static List<string> NormalizeUris(IEnumerable<string>? uris)
-    {
-        return (uris ?? [])
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
     }
 }

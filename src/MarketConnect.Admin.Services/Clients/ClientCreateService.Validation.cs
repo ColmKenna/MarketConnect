@@ -24,23 +24,28 @@ public partial class ClientCreateService
 
         var (clientId, clientName, description) = ValidateBasics(input, errors);
 
-        List<string> redirectUris = TrimDistinct(input.RedirectUris);
+        List<string> redirectUris = UriValidationHelper.TrimDistinct(input.RedirectUris);
         string? invalidRedirectUri = redirectUris.FirstOrDefault(uri =>
             !UriValidationHelper.IsValidHttpOrHttpsUri(uri, ValidationConstants.MaxClientRedirectUriLength));
         if (invalidRedirectUri is not null)
             errors.AddError("RedirectUris",
                 $"Redirect URI '{invalidRedirectUri}' must be an absolute HTTP or HTTPS URL.");
 
-        List<string> postLogoutUris = TrimDistinct(input.PostLogoutRedirectUris);
+        List<string> postLogoutUris = UriValidationHelper.TrimDistinct(input.PostLogoutRedirectUris);
         string? invalidPostLogoutUri = postLogoutUris.FirstOrDefault(uri =>
             !UriValidationHelper.IsValidHttpOrHttpsUri(uri, ValidationConstants.MaxClientPostLogoutRedirectUriLength));
         if (invalidPostLogoutUri is not null)
             errors.AddError("PostLogoutRedirectUris",
                 $"Post-logout redirect URI '{invalidPostLogoutUri}' must be an absolute HTTP or HTTPS URL.");
 
-        List<string> corsOrigins = NormalizeCorsOrigins(input.CorsOrigins, errors);
+        List<string> corsOrigins = UriValidationHelper.NormalizeCorsOrigins(
+            input.CorsOrigins,
+            ValidationConstants.MaxClientCorsOriginLength,
+            errors,
+            "CorsOrigins",
+            origin => $"CORS origin '{origin}' must contain only an HTTP or HTTPS scheme, host, and optional port.");
 
-        List<string> grantTypes = TrimDistinct(input.GrantTypes);
+        List<string> grantTypes = UriValidationHelper.TrimDistinct(input.GrantTypes);
         if (grantTypes.Any(grantType => grantType.Length > ValidationConstants.MaxGrantTypeLength))
             errors.AddError("GrantTypes",
                 $"Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters.");
@@ -50,7 +55,7 @@ public partial class ClientCreateService
         var validSystemScopes =
             new HashSet<string>(await GetAvailableScopesAsync(cancellationToken), StringComparer.Ordinal);
 
-        List<string> scopes = TrimDistinct(input.AllowedScopes);
+        List<string> scopes = UriValidationHelper.TrimDistinct(input.AllowedScopes);
         if (scopes.Any(scope => scope.Length > ValidationConstants.MaxScopeNameLength))
             errors.AddError("AllowedScopes",
                 $"Scopes cannot exceed {ValidationConstants.MaxScopeNameLength} characters.");
@@ -64,38 +69,6 @@ public partial class ClientCreateService
 
         return new ValidatedClientInput(errors, clientId, clientName, description, redirectUris, postLogoutUris,
             corsOrigins, grantTypes, scopes, validSystemScopes);
-    }
-
-    private static List<string> TrimDistinct(IEnumerable<string>? values) =>
-        values?
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList() ?? [];
-
-    // Origins are compared case-insensitively after normalization; the first invalid origin stops the check.
-    private static List<string> NormalizeCorsOrigins(IEnumerable<string>? origins, ValidationErrorDictionary errors)
-    {
-        var normalizedOrigins = new List<string>();
-        IEnumerable<string> trimmedOrigins = origins?
-            .Where(origin => !string.IsNullOrWhiteSpace(origin))
-            .Select(origin => origin.Trim()) ?? [];
-
-        foreach (string origin in trimmedOrigins)
-        {
-            if (!UriValidationHelper.TryNormalizeCorsOrigin(origin, ValidationConstants.MaxClientCorsOriginLength,
-                    out string normalizedOrigin))
-            {
-                errors.AddError("CorsOrigins",
-                    $"CORS origin '{origin}' must contain only an HTTP or HTTPS scheme, host, and optional port.");
-                break;
-            }
-
-            if (!normalizedOrigins.Contains(normalizedOrigin, StringComparer.OrdinalIgnoreCase))
-                normalizedOrigins.Add(normalizedOrigin);
-        }
-
-        return normalizedOrigins;
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception)
