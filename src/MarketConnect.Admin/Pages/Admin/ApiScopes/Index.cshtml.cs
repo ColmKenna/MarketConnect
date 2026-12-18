@@ -39,6 +39,9 @@ public class IndexModel : PageModel
         if (string.IsNullOrWhiteSpace(name))
             return NotFound();
 
+        Pagination pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
+        PageNumber = pagination.PageNumber;
+
         ApiScopeDeleteResult result = await _apiScopeListService.DeleteApiScopeAsync(name, cancellationToken);
 
         switch (result)
@@ -47,6 +50,12 @@ public class IndexModel : PageModel
                 return NotFound();
             case ApiScopeDeleteResult.Blocked:
                 DeleteErrorMessage = $"'{name}' is still assigned to one or more clients and cannot be deleted.";
+                break;
+            case ApiScopeDeleteResult.Deleted when PageNumber > 1:
+                ListResult<ApiScopeListItem>? remaining =
+                    await _apiScopeListService.GetApiScopesAsync(new ListQuery(Filter, pagination), cancellationToken);
+                if (remaining is not null && PageNumber > remaining.TotalPages)
+                    PageNumber = remaining.TotalPages;
                 break;
         }
 

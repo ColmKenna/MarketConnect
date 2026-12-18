@@ -66,6 +66,8 @@
                         <ck-responsive-col class="actions-cell">
                             <form method="post" asp-page-handler="Delete" asp-route-id="@item.Id"
                                   class="inline-form">
+                                <input type="hidden" name="PageNumber" value="@Model.Roles.PageNumber" />
+                                <input type="hidden" name="Filter" value="@Model.Filter" />
                                 <button type="submit" class="btn-sm btn-secondary text-danger"
                                         aria-label="@ActionLabels.For("Delete", $"role {item.Name}")"
                                         disabled="@item.IsProtected"

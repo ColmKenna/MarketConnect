@@ -52,6 +52,8 @@
                         {
                             <form method="post" asp-page-handler="Unlock" asp-route-id="@userItem.Id"
                                   class="inline-action-form">
+                                <input type="hidden" name="PageNumber" value="@Model.Users.PageNumber" />
+                                <input type="hidden" name="Filter" value="@Model.Filter" />
                                 <button type="submit" class="btn-sm btn-secondary unlock-btn"
                                         aria-label="@ActionLabels.For("Unlock", $"user {userItem.UserName}")">Unlock</button>
                             </form>

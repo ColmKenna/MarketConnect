@@ -97,4 +97,112 @@ public class IdentityResourcesIndexPageModelTests
 
         Assert.IsType<NotFoundResult>(result);
     }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_LastItemOnPageTwo_ClampsPageNumberToTotalPages()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var mockService = new Mock<IIdentityResourceListService>();
+        mockService
+            .Setup(s => s.DeleteIdentityResourceAsync("custom.claim", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IdentityResourceDeleteResult.Deleted);
+        mockService
+            .Setup(s => s.GetIdentityResourcesAsync(new ListQuery("custom", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<IdentityResourceListItem>
+            {
+                Items = Array.Empty<IdentityResourceListItem>(),
+                TotalCount = 10,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            Filter = "custom",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("custom.claim", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("custom", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_ItemsRemainOnPageTwo_KeepsPageNumber()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var mockService = new Mock<IIdentityResourceListService>();
+        mockService
+            .Setup(s => s.DeleteIdentityResourceAsync("custom.claim", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IdentityResourceDeleteResult.Deleted);
+        mockService
+            .Setup(s => s.GetIdentityResourcesAsync(new ListQuery("custom", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<IdentityResourceListItem>
+            {
+                Items = Array.Empty<IdentityResourceListItem>(),
+                TotalCount = 11,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            Filter = "custom",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("custom.claim", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("custom", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_BlockedOnPageTwo_PreservesPageNumberWithoutRequerying()
+    {
+        var mockService = new Mock<IIdentityResourceListService>();
+        mockService
+            .Setup(s => s.DeleteIdentityResourceAsync("openid", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IdentityResourceDeleteResult.Blocked);
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            Filter = "open",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("openid", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("open", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+        mockService.Verify(s => s.GetIdentityResourcesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_PageNumberBelowOne_NormalizesToFirstPage()
+    {
+        var mockService = new Mock<IIdentityResourceListService>();
+        mockService
+            .Setup(s => s.DeleteIdentityResourceAsync("custom.claim", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IdentityResourceDeleteResult.Deleted);
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            Filter = "custom",
+            PageNumber = 0
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("custom.claim", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("custom", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+        mockService.Verify(s => s.GetIdentityResourcesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }

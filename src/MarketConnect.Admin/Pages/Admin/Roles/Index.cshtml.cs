@@ -39,11 +39,22 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostDeleteAsync(string id, CancellationToken cancellationToken)
     {
+        Pagination pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
+        PageNumber = pagination.PageNumber;
+
         AdminMutationResult result = await _roleService.DeleteRoleAsync(RoleId.Create(id), cancellationToken);
         if (!result.Succeeded)
         {
             ErrorMessage = result.ErrorMessage;
             return RedirectToPage(new { Filter, PageNumber });
+        }
+
+        if (PageNumber > 1)
+        {
+            ListResult<RoleListItem>? remaining =
+                await _roleService.GetRolesAsync(new ListQuery(Filter, pagination), cancellationToken);
+            if (remaining is not null && PageNumber > remaining.TotalPages)
+                PageNumber = remaining.TotalPages;
         }
 
         StatusMessage = "Role successfully deleted.";

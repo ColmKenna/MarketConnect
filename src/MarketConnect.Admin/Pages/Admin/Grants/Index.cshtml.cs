@@ -56,9 +56,21 @@ public class IndexModel : PageModel
         if (key.IsEmpty)
             return NotFound();
 
+        Pagination pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
+        PageNumber = pagination.PageNumber;
+
         RevokeGrantResult result = await _grantListService.RevokeGrantAsync(key, cancellationToken);
         if (result == RevokeGrantResult.NotFound)
             return NotFound();
+
+        if (PageNumber > 1)
+        {
+            var filter = GrantFilter.Create(SubjectId, ClientId, TypeFilter);
+            ListResult<GrantListItem>? remaining =
+                await _grantListService.GetGrantsAsync(filter, pagination, cancellationToken);
+            if (remaining is not null && PageNumber > remaining.TotalPages)
+                PageNumber = remaining.TotalPages;
+        }
 
         SuccessMessage = "Grant revoked successfully.";
         return RedirectToPage(new

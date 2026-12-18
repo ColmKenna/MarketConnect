@@ -115,4 +115,97 @@ public class GrantsIndexPageModelTests
 
         Assert.IsType<NotFoundResult>(result);
     }
+
+    [Fact]
+    public async Task OnPostRevokeAsync_LastItemOnPageTwo_ClampsPageNumberToTotalPages()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var expectedFilter = new GrantFilter(UserId.Create("user-456"), ClientId.Create("client-app"), "refresh_token");
+        var mockService = new Mock<IGrantListService>();
+        mockService
+            .Setup(s => s.RevokeGrantAsync(GrantKey.Create("grant-123"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RevokeGrantResult.Revoked);
+        mockService
+            .Setup(s => s.GetGrantsAsync(expectedFilter, page2, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<GrantListItem>
+            {
+                Items = Array.Empty<GrantListItem>(),
+                TotalCount = 10,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            PageNumber = 2,
+            SubjectId = "user-456",
+            ClientId = "client-app",
+            TypeFilter = "refresh_token"
+        };
+
+        IActionResult result = await model.OnPostRevokeAsync(GrantKey.Create("grant-123"), CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal(1, redirect.RouteValues!["PageNumber"]);
+        Assert.Equal("user-456", redirect.RouteValues["SubjectId"]);
+        Assert.Equal("client-app", redirect.RouteValues["ClientId"]);
+        Assert.Equal("refresh_token", redirect.RouteValues["TypeFilter"]);
+    }
+
+    [Fact]
+    public async Task OnPostRevokeAsync_ItemsRemainOnPageTwo_KeepsPageNumber()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var expectedFilter = new GrantFilter(UserId.Create("user-456"), ClientId.Create("client-app"), "refresh_token");
+        var mockService = new Mock<IGrantListService>();
+        mockService
+            .Setup(s => s.RevokeGrantAsync(GrantKey.Create("grant-123"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RevokeGrantResult.Revoked);
+        mockService
+            .Setup(s => s.GetGrantsAsync(expectedFilter, page2, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<GrantListItem>
+            {
+                Items = Array.Empty<GrantListItem>(),
+                TotalCount = 11,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            PageNumber = 2,
+            SubjectId = "user-456",
+            ClientId = "client-app",
+            TypeFilter = "refresh_token"
+        };
+
+        IActionResult result = await model.OnPostRevokeAsync(GrantKey.Create("grant-123"), CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal(2, redirect.RouteValues!["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostRevokeAsync_PageNumberBelowOne_NormalizesToFirstPageWithoutRequerying()
+    {
+        var mockService = new Mock<IGrantListService>();
+        mockService
+            .Setup(s => s.RevokeGrantAsync(GrantKey.Create("grant-123"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RevokeGrantResult.Revoked);
+
+        var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
+        {
+            PageNumber = 0,
+            SubjectId = "user-456"
+        };
+
+        IActionResult result = await model.OnPostRevokeAsync(GrantKey.Create("grant-123"), CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal(1, redirect.RouteValues!["PageNumber"]);
+        Assert.Equal("user-456", redirect.RouteValues["SubjectId"]);
+        mockService.Verify(
+            s => s.GetGrantsAsync(It.IsAny<GrantFilter?>(), It.IsAny<Pagination>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }

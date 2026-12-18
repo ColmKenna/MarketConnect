@@ -361,4 +361,63 @@ public class UsersIndexIntegrationTests : IDisposable
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task PostUnlock_WithFilterAndPageNumber_RendersHiddenInputsAndPreservesStateInRedirect()
+    {
+        var mockService = new Mock<IUserListService>();
+        var result = new ListResult<UserListItem>
+        {
+            Items = new[] { MakeItem("locked", true) },
+            TotalCount = 12,
+            PageNumber = 2,
+            PageSize = 10
+        };
+        mockService.Setup(s => s.GetUsersAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+        mockService.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("user-id-locked"), UserId.Create("admin-test-id")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.Succeeded);
+
+        HttpClient client = CreateClient(mockService.Object, false);
+
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Users?Filter=locked&PageNumber=2");
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+
+        IElement? unlockForm = getDocument.QuerySelector("form.inline-action-form");
+        Assert.NotNull(unlockForm);
+
+        var pageNumberInput = unlockForm!.QuerySelector("input[type='hidden'][name='PageNumber']") as IHtmlInputElement;
+        var filterInput = unlockForm.QuerySelector("input[type='hidden'][name='Filter']") as IHtmlInputElement;
+        var tokenInput = unlockForm.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
+
+        Assert.NotNull(pageNumberInput);
+        Assert.NotNull(filterInput);
+        Assert.NotNull(tokenInput);
+        Assert.Equal("2", pageNumberInput!.Value);
+        Assert.Equal("locked", filterInput!.Value);
+
+        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
+        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
+        Assert.NotNull(cookie);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, unlockForm.GetAttribute("action"));
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = tokenInput!.Value,
+            ["PageNumber"] = pageNumberInput.Value,
+            ["Filter"] = filterInput.Value
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        string? location = response.Headers.Location?.OriginalString;
+        Assert.NotNull(location);
+        Assert.Contains("Filter=locked", location);
+        Assert.Contains("PageNumber=2", location);
+    }
 }

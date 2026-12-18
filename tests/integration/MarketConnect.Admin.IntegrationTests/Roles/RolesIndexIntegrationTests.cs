@@ -160,4 +160,125 @@ public class RolesIndexIntegrationTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Post_RolesDelete_WithFilterAndPageNumber_RendersHiddenInputsAndPreservesStateWhenItemsRemain()
+    {
+        var mock = new Mock<IRoleService>();
+        mock.Setup(s => s.GetRolesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<RoleListItem>
+            {
+                Items = new List<RoleListItem>
+                {
+                    new() { Id = RoleId.Create("role-custom"), Name = "OpsRole", IsProtected = false }
+                },
+                TotalCount = 12,
+                PageNumber = 2,
+                PageSize = 10
+            });
+        mock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-custom"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.Success());
+
+        HttpClient client = CreateClient(mock.Object, false);
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Roles?Filter=ops&PageNumber=2");
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+
+        IElement? deleteForm = getDocument.QuerySelector("form.inline-form");
+        Assert.NotNull(deleteForm);
+
+        var pageNumberInput = deleteForm!.QuerySelector("input[type='hidden'][name='PageNumber']") as IHtmlInputElement;
+        var filterInput = deleteForm.QuerySelector("input[type='hidden'][name='Filter']") as IHtmlInputElement;
+        var tokenInput = deleteForm.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
+
+        Assert.NotNull(pageNumberInput);
+        Assert.NotNull(filterInput);
+        Assert.NotNull(tokenInput);
+        Assert.Equal("2", pageNumberInput!.Value);
+        Assert.Equal("ops", filterInput!.Value);
+
+        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
+        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
+        Assert.NotNull(cookie);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, deleteForm.GetAttribute("action"));
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = tokenInput!.Value,
+            ["PageNumber"] = pageNumberInput.Value,
+            ["Filter"] = filterInput.Value
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        string? location = response.Headers.Location?.OriginalString;
+        Assert.NotNull(location);
+        Assert.Contains("Filter=ops", location);
+        Assert.Contains("PageNumber=2", location);
+    }
+
+    [Fact]
+    public async Task Post_RolesDelete_LastItemOnPageTwo_ClampsRedirectPageNumberToOne()
+    {
+        var mock = new Mock<IRoleService>();
+        mock.SetupSequence(s => s.GetRolesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<RoleListItem>
+            {
+                Items = new List<RoleListItem>
+                {
+                    new() { Id = RoleId.Create("role-last"), Name = "OpsLast", IsProtected = false }
+                },
+                TotalCount = 11,
+                PageNumber = 2,
+                PageSize = 10
+            })
+            .ReturnsAsync(new ListResult<RoleListItem>
+            {
+                Items = Array.Empty<RoleListItem>(),
+                TotalCount = 10,
+                PageNumber = 2,
+                PageSize = 10
+            });
+        mock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-last"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.Success());
+
+        HttpClient client = CreateClient(mock.Object, false);
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Roles?Filter=ops&PageNumber=2");
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+
+        IElement? deleteForm = getDocument.QuerySelector("form.inline-form");
+        Assert.NotNull(deleteForm);
+
+        var pageNumberInput = deleteForm!.QuerySelector("input[type='hidden'][name='PageNumber']") as IHtmlInputElement;
+        var filterInput = deleteForm.QuerySelector("input[type='hidden'][name='Filter']") as IHtmlInputElement;
+        var tokenInput = deleteForm.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
+
+        Assert.NotNull(pageNumberInput);
+        Assert.NotNull(filterInput);
+        Assert.NotNull(tokenInput);
+
+        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
+        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
+        Assert.NotNull(cookie);
+
+        var request = new HttpRequestMessage(HttpMethod.Post, deleteForm.GetAttribute("action"));
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = tokenInput!.Value,
+            ["PageNumber"] = pageNumberInput!.Value,
+            ["Filter"] = filterInput!.Value
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        string? location = response.Headers.Location?.OriginalString;
+        Assert.NotNull(location);
+        Assert.Contains("Filter=ops", location);
+        Assert.Contains("PageNumber=1", location);
+    }
 }

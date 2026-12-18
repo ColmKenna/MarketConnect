@@ -47,6 +47,8 @@ public class IndexModel : PageModel
         if (string.IsNullOrWhiteSpace(id))
             return NotFound();
 
+        PageNumber = Pagination.From(PageNumber, _options.DefaultPageSize).PageNumber;
+
         UserUnlockResult result =
             await _userListService.UnlockUserAsync(new UserActionContext(UserId.Create(id), CurrentUser),
                 cancellationToken);

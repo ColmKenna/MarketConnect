@@ -140,4 +140,104 @@ public class ApiScopesIndexPageModelTests
         Assert.IsType<NotFoundResult>(result);
         mock.Verify(s => s.DeleteApiScopeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_LastItemOnPageTwo_ClampsPageNumberToTotalPages()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var mock = new Mock<IApiScopeListService>();
+        mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApiScopeDeleteResult.Deleted);
+        mock.Setup(s => s.GetApiScopesAsync(new ListQuery("sales", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<ApiScopeListItem>
+            {
+                Items = Array.Empty<ApiScopeListItem>(),
+                TotalCount = 10,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_ItemsRemainOnPageTwo_KeepsPageNumber()
+    {
+        var page2 = Pagination.From(2, TestOptions.PageSize);
+        var mock = new Mock<IApiScopeListService>();
+        mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApiScopeDeleteResult.Deleted);
+        mock.Setup(s => s.GetApiScopesAsync(new ListQuery("sales", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<ApiScopeListItem>
+            {
+                Items = MakeResult(2).Items,
+                TotalCount = 11,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_BlockedOnPageTwo_PreservesPageNumberWithoutRequerying()
+    {
+        var mock = new Mock<IApiScopeListService>();
+        mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApiScopeDeleteResult.Blocked);
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+        mock.Verify(s => s.GetApiScopesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OnPostDeleteAsync_PageNumberBelowOne_NormalizesToFirstPage()
+    {
+        var mock = new Mock<IApiScopeListService>();
+        mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApiScopeDeleteResult.Deleted);
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = -3
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+        mock.Verify(s => s.GetApiScopesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

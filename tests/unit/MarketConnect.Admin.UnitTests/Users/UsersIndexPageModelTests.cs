@@ -164,4 +164,64 @@ public class UsersIndexPageModelTests
             new UserActionContext(UserId.Create("admin"), UserId.Create("admin")),
             It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task OnPostUnlockAsync_Success_PreservesFilterAndPageNumberInRedirect()
+    {
+        var mock = new Mock<IUserListService>();
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.Succeeded);
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 3
+        };
+
+        IActionResult result = await model.OnPostUnlockAsync("u1", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(3, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostUnlockAsync_Failure_PreservesFilterAndPageNumberInRedirect()
+    {
+        var mock = new Mock<IUserListService>();
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserUnlockResult(UserUnlockStatus.Failed, new[] { "Unlock failed." }));
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostUnlockAsync("u1", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task OnPostUnlockAsync_PageNumberBelowOne_NormalizesToFirstPageInRedirect()
+    {
+        var mock = new Mock<IUserListService>();
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.Succeeded);
+
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            Filter = "sales",
+            PageNumber = 0
+        };
+
+        IActionResult result = await model.OnPostUnlockAsync("u1", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sales", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+    }
 }

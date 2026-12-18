@@ -41,6 +41,9 @@ public class IndexModel : PageModel
         if (string.IsNullOrWhiteSpace(name))
             return NotFound();
 
+        Pagination pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
+        PageNumber = pagination.PageNumber;
+
         IdentityResourceDeleteResult result =
             await _identityResourceListService.DeleteIdentityResourceAsync(name, cancellationToken);
 
@@ -50,6 +53,13 @@ public class IndexModel : PageModel
                 return NotFound();
             case IdentityResourceDeleteResult.Blocked:
                 DeleteErrorMessage = $"Identity resource '{name}' is in use or non-editable and cannot be deleted.";
+                break;
+            case IdentityResourceDeleteResult.Deleted when PageNumber > 1:
+                ListResult<IdentityResourceListItem>? remaining =
+                    await _identityResourceListService.GetIdentityResourcesAsync(new ListQuery(Filter, pagination),
+                        cancellationToken);
+                if (remaining is not null && PageNumber > remaining.TotalPages)
+                    PageNumber = remaining.TotalPages;
                 break;
         }
 
