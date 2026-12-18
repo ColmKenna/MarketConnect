@@ -28,8 +28,9 @@
         @if (Model.Input.Accuracy is { } a) { <input type="hidden" name="Input.Accuracy" value="@a" /> }
         @if (Model.Input.Quality is { } q) { <input type="hidden" name="Input.Quality" value="@q" /> }
         @if (Model.Input.ItemCondition is { } ic) { <input type="hidden" name="Input.ItemCondition" value="@ic" /> }
-        <label asp-for="Input.Feedback">Written feedback</label>
-        <textarea asp-for="Input.Feedback" rows="4" maxlength="@ExchangeRules.ReviewFeedbackMaxLength"></textarea>
+        <label asp-for="Input.Feedback">Written feedback <span class="required" aria-hidden="true">*</span></label>
+        <textarea asp-for="Input.Feedback" rows="4" maxlength="@ExchangeRules.ReviewFeedbackMaxLength" required></textarea>
+        <span asp-validation-for="Input.Feedback" id="Input_Feedback-error"></span>
         <div class="review-actions">
             <button type="submit">Try again</button>
             <a asp-page="/Exchanges/Details" asp-route-id="@exchangeId">Maybe later</a>
@@ -96,16 +97,17 @@ else
         <input type="hidden" name="Version" value="@version" />
     }
     <fieldset class="review-fieldset">
-        <legend>Overall experience</legend>
+        <legend>Overall experience <span class="required" aria-hidden="true">*</span></legend>
         <div class="rating-group">
             @for (var star = ExchangeRules.ReviewMinScore; star <= ExchangeRules.ReviewMaxScore; star++)
             {
                 <label class="rating-option">
-                    <input type="radio" name="Input.Overall" value="@star" checked="@(Model.Input.Overall == star)" />
+                    <input type="radio" asp-for="Input.Overall" id="Input_Overall_@star" value="@star" required />
                     <span>@star @(star == 1 ? "star" : "stars")</span>
                 </label>
             }
         </div>
+        <span asp-validation-for="Input.Overall" id="Input_Overall-error"></span>
     </fieldset>
 
     @foreach (var (name, legend, value) in optionalAspects)
@@ -128,8 +130,9 @@ else
         </fieldset>
     }
 
-    <label asp-for="Input.Feedback">Written feedback (1 to @ExchangeRules.ReviewFeedbackMaxLength characters)</label>
-    <textarea asp-for="Input.Feedback" rows="4" maxlength="@ExchangeRules.ReviewFeedbackMaxLength"></textarea>
+    <label asp-for="Input.Feedback">Written feedback (1 to @ExchangeRules.ReviewFeedbackMaxLength characters) <span class="required" aria-hidden="true">*</span></label>
+    <textarea asp-for="Input.Feedback" rows="4" maxlength="@ExchangeRules.ReviewFeedbackMaxLength" required></textarea>
+    <span asp-validation-for="Input.Feedback" id="Input_Feedback-error"></span>
 
     <div class="review-actions">
         <button type="submit">@(Model.SaveFailed ? "Try again" : review.Own != null ? "Save changes" : "Submit review")</button>

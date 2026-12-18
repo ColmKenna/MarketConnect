@@ -32,8 +32,9 @@ else
                     break;
                 case ExchangeAction.Extend:
                     <input type="hidden" asp-for="Version" />
-                    <label asp-for="NewDueOn">New due date</label>
-                    <input type="date" asp-for="NewDueOn" />
+                    <label asp-for="NewDueOn">New due date <span class="required" aria-hidden="true">*</span></label>
+                    <input type="date" asp-for="NewDueOn" required />
+                    <span asp-validation-for="NewDueOn" id="NewDueOn-error"></span>
                     break;
                 case ExchangeAction.ConfirmReturn:
                     <input type="hidden" asp-for="Version" />
@@ -43,25 +44,30 @@ else
                     <p>Retry telling the Sharer you've given the item back.</p>
                     break;
                 case ExchangeAction.Message:
-                    <label asp-for="Body">Message</label>
-                    <textarea asp-for="Body" rows="4"></textarea>
+                    <label asp-for="Body">Message <span class="required" aria-hidden="true">*</span></label>
+                    <textarea asp-for="Body" rows="4" required></textarea>
+                    <span asp-validation-for="Body" id="Body-error"></span>
                     break;
                 case ExchangeAction.Propose:
                     <input type="hidden" asp-for="Version" />
-                    <label asp-for="HandoverOn">Handover on</label>
-                    <input type="date" asp-for="HandoverOn" />
+                    <label asp-for="HandoverOn">Handover on <span class="required" aria-hidden="true">*</span></label>
+                    <input type="date" asp-for="HandoverOn" required />
+                    <span asp-validation-for="HandoverOn" id="HandoverOn-error"></span>
                     @if (Model.ReturnBy != null)
                     {
-                        <label asp-for="ReturnBy">Return by</label>
-                        <input type="date" asp-for="ReturnBy" />
+                        <label asp-for="ReturnBy">Return by <span class="required" aria-hidden="true">*</span></label>
+                        <input type="date" asp-for="ReturnBy" required />
+                        <span asp-validation-for="ReturnBy" id="ReturnBy-error"></span>
                     }
                     @if (Model.Quantity != null)
                     {
                         <label asp-for="Quantity">Quantity</label>
                         <input type="number" step="0.001" asp-for="Quantity" />
+                        <span asp-validation-for="Quantity" id="Quantity-error"></span>
                     }
                     <label asp-for="InReturn">In return (optional)</label>
                     <input asp-for="InReturn" />
+                    <span asp-validation-for="InReturn" id="InReturn-error"></span>
                     break;
                 case ExchangeAction.End:
                     <input type="hidden" asp-for="Version" />
@@ -69,12 +75,14 @@ else
                         <legend>Reason for ending the exchange</legend>
                         @foreach (var reason in Enum.GetValues<ExchangeEndReason>())
                         {
-                            <label><input type="radio" name="EndReason" value="@reason" checked="@(Model.EndReason == reason)" />
+                            <label><input type="radio" asp-for="EndReason" id="EndReason_@reason" value="@reason" />
                                 @MarketConnect.Data.ExchangeWorkflow.ReasonText(reason)</label>
                         }
+                        <span asp-validation-for="EndReason" id="EndReason-error"></span>
                     </fieldset>
                     <label asp-for="EndDetail">Details (optional)</label>
                     <textarea asp-for="EndDetail"></textarea>
+                    <span asp-validation-for="EndDetail" id="EndDetail-error"></span>
                     break;
                 default:
                     <input type="hidden" asp-for="ProposalId" />
@@ -223,22 +231,26 @@ else if (!Model.CanAct)
                 <div asp-validation-summary="ModelOnly" role="alert"></div>
             }
             <input type="hidden" asp-for="Version" />
-            <label asp-for="HandoverOn">Handover on</label>
+            <label asp-for="HandoverOn">Handover on <span class="required" aria-hidden="true">*</span></label>
             <input asp-for="HandoverOn" type="date" required min="@minDate" />
+            <span asp-validation-for="HandoverOn" id="HandoverOn-error"></span>
             @if (exchange.Kind == OfferKind.Item)
             {
-                <label asp-for="ReturnBy">Return by</label>
+                <label asp-for="ReturnBy">Return by <span class="required" aria-hidden="true">*</span></label>
                 <input asp-for="ReturnBy" type="date" required min="@minDate" />
+                <span asp-validation-for="ReturnBy" id="ReturnBy-error"></span>
             }
             else
             {
-                <label asp-for="Quantity">Quantity@(exchange.ListingUnit is { } unit ? $" ({unit})" : "")</label>
+                <label asp-for="Quantity">Quantity@(exchange.ListingUnit is { } unit ? $" ({unit})" : "")@if (exchange.ListingQuantity != null){<text> </text><span class="required" aria-hidden="true">*</span>}</label>
                 var increment = ExchangeRules.WholeUnits(exchange.ListingUnit) ? "1" : "0.001";
                 <input asp-for="Quantity" type="number" step="@increment" min="@increment" max="@((exchange.ListingQuantity ?? ExchangeRules.MaxQuantity).ToString("0.###", CultureInfo.InvariantCulture))"
                        required="@(exchange.ListingQuantity != null)" />
+                <span asp-validation-for="Quantity" id="Quantity-error"></span>
             }
             <label asp-for="InReturn">In return (optional)</label>
             <input asp-for="InReturn" maxlength="@ExchangeRules.InReturnMaxLength" />
+            <span asp-validation-for="InReturn" id="InReturn-error"></span>
             <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Propose ? "Try again" : Model.Agreed is null ? "Propose terms" : "Propose change")</button>
             <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id" asp-fragment="terms">Cancel</a></p>
         </form>
@@ -334,10 +346,11 @@ else if (!Model.CanAct)
             var earliest = dueOn.AddDays(1) > Model.Today ? dueOn.AddDays(1) : Model.Today;
             <form method="post" asp-page-handler="Extend" asp-route-id="@exchange.Id">
                 <input type="hidden" name="Version" value="@exchange.Version" />
-                <label asp-for="NewDueOn">New due date</label>
+                <label asp-for="NewDueOn">New due date <span class="required" aria-hidden="true">*</span></label>
                 <input asp-for="NewDueOn" type="date" required
                        min="@earliest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)"
                        max="@Model.Today.AddDays(ExchangeRules.HandoverLatestDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+                <span asp-validation-for="NewDueOn" id="NewDueOn-error"></span>
                 <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Extend ? "Try again" : "Extend loan")</button>
             </form>
         }
@@ -399,8 +412,9 @@ else if (!Model.CanAct)
                 if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
                 <div asp-validation-summary="ModelOnly" role="alert"></div>
             }
-            <label asp-for="Body">Message</label>
+            <label asp-for="Body">Message <span class="required" aria-hidden="true">*</span></label>
             <textarea asp-for="Body" rows="3" required maxlength="@ExchangeRules.MessageMaxLength"></textarea>
+            <span asp-validation-for="Body" id="Body-error"></span>
             <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.Message ? "Try again" : "Send")</button>
         </form>
     }
@@ -422,15 +436,24 @@ else if (!Model.CanAct)
                 }
                 <input type="hidden" asp-for="Version" />
                 <fieldset>
-                    <legend>@(Model.Cancelling ? "Reason" : "Reason (optional)")</legend>
+                    @if (Model.Cancelling)
+                    {
+                        <legend>Reason <span class="required" aria-hidden="true">*</span></legend>
+                    }
+                    else
+                    {
+                        <legend>Reason (optional)</legend>
+                    }
                     @foreach (var reason in Enum.GetValues<ExchangeEndReason>())
                     {
-                        <label><input type="radio" name="EndReason" value="@reason" checked="@(Model.EndReason == reason)"
+                        <label><input type="radio" asp-for="EndReason" id="EndReason_@reason" value="@reason"
                                       required="@Model.Cancelling" /> @MarketConnect.Data.ExchangeWorkflow.ReasonText(reason)</label>
                     }
+                    <span asp-validation-for="EndReason" id="EndReason-error"></span>
                 </fieldset>
                 <label asp-for="EndDetail">Anything @counterparty.Name should know (optional)</label>
                 <textarea asp-for="EndDetail" rows="3" maxlength="@ExchangeRules.EndDetailMaxLength"></textarea>
+                <span asp-validation-for="EndDetail" id="EndDetail-error"></span>
                 <button type="submit">@(Model.SaveFailed && Model.FailedAction == ExchangeAction.End ? "Try again" : verb)</button>
             </form>
             <p><a asp-page="/Exchanges/Details" asp-route-id="@exchange.Id">Keep the exchange</a></p>

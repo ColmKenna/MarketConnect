@@ -22,12 +22,12 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
         <input type="hidden" name="move" value="@locked.ToString()" />
         <input type="hidden" name="pending" value="@address?.Id" />
         <input type="hidden" name="approval" value="@p.AddressApproved?.UtcTicks" />
-        <label>Residential town and county<input required name="locality" list="towns" autocomplete="off" /></label>
+        <label>Residential town and county <span class="required" aria-hidden="true">*</span><input required name="locality" list="towns" autocomplete="address-level2" /></label>
         <partial name="_Locality" />
         @if (locked)
         {
             <p>This withdraws pending address evidence and marks an approved address as previous. Identity stays unchanged.</p>
-            <label><input type="checkbox" name="confirm" required value="true" /> I have moved, even if within the same town.</label>
+            <label><input type="checkbox" name="confirm" required value="true" /> I have moved, even if within the same town. <span class="required" aria-hidden="true">*</span></label>
             <a asp-page="/Verification">Cancel</a>
         }
         <button>@(locked ? "Confirm move" : "Save residence")</button>
@@ -49,10 +49,12 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
     {
         <p>@(kind == CheckType.Identity ? "Use a valid, unexpired passport, driving licence or national identity card." :
             "Awaiting evidence · Use a utility bill, bank statement or government correspondence issued in the last three months for your residential locality.")</p>
+        var fileErrorId = $"{kind}-files-error";
         <form method="post" asp-page-handler="Submit" enctype="multipart/form-data">
             <input type="hidden" name="kind" value="@kind" />
             <input type="hidden" name="residence" value="@p.ResidentialLocalityId" />
-            <label>@kind evidence<input type="file" name="files" multiple required accept="image/jpeg,image/png,application/pdf" /></label>
+            <label>@kind evidence <span class="required" aria-hidden="true">*</span><input type="file" name="files" multiple required accept="image/jpeg,image/png,application/pdf" data-error-target="@fileErrorId" /></label>
+            <span id="@fileErrorId" role="alert" class="field-validation-error"></span>
             <button>Submit @kind</button>
         </form>
     }
@@ -74,9 +76,39 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
     </article>
 }
 <script>
-for (const input of document.querySelectorAll('input[type=file]')) input.onchange = () => {
-    input.setCustomValidity(input.files.length > 3 || [...input.files].some(f => !f.size || f.size > 10485760 ||
-        !['image/jpeg','image/png','application/pdf'].includes(f.type)) ? 'Choose up to three JPEG, PNG or PDF files, 10 MB each.' : '');
-    input.reportValidity();
-};
+for (const input of document.querySelectorAll('input[type=file]')) {
+    const errorId = input.dataset.errorTarget;
+    const errorEl = errorId ? document.getElementById(errorId) : null;
+    const validateFiles = () => {
+        const invalid = input.files.length > 3 || [...input.files].some(f => !f.size || f.size > 10485760 ||
+            !['image/jpeg', 'image/png', 'application/pdf'].includes(f.type));
+        if (invalid) {
+            if (errorEl) errorEl.textContent = 'Choose up to three JPEG, PNG or PDF files, 10 MB each.';
+            input.setAttribute('aria-invalid', 'true');
+            if (errorId) {
+                const tokens = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+                if (!tokens.includes(errorId)) {
+                    tokens.push(errorId);
+                    input.setAttribute('aria-describedby', tokens.join(' '));
+                }
+            }
+        } else {
+            if (errorEl) errorEl.textContent = '';
+            input.removeAttribute('aria-invalid');
+            if (errorId) {
+                const tokens = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(t => t && t !== errorId);
+                if (tokens.length) input.setAttribute('aria-describedby', tokens.join(' '));
+                else input.removeAttribute('aria-describedby');
+            }
+        }
+        return !invalid;
+    };
+    input.addEventListener('change', validateFiles);
+    input.form?.addEventListener('submit', (e) => {
+        if (!validateFiles()) {
+            e.preventDefault();
+            input.focus();
+        }
+    });
+}
 </script>

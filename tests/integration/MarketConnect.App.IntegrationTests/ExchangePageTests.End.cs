@@ -49,7 +49,7 @@ public sealed partial class ExchangePageTests
         var cancel = EndSection(cancelConfirm);
         Assert.Contains("Cancel this exchange?", cancel);
         Assert.Contains("Dara will be told, with your reason.", cancel);
-        Assert.Contains("<legend>Reason</legend>", cancel);
+        Assert.Contains("<legend>Reason <span class=\"required\" aria-hidden=\"true\">*</span></legend>", cancel);
         Assert.Equal(Enum.GetValues<ExchangeEndReason>().Length, cancel.Split("required=\"required\"").Length - 1);
         Assert.Contains("Couldn't agree on arrangements", cancel);
 

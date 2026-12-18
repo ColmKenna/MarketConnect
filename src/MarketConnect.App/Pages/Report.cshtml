@@ -21,20 +21,22 @@ else
 
     <form method="post">
         <fieldset>
-            <legend>Reason for report</legend>
+            <legend>Reason for report <span class="required" aria-hidden="true">*</span></legend>
             @foreach (var option in ReportModel.Reasons)
             {
                 <div>
                     <label>
-                        <input type="radio" asp-for="Reason" value="@option.Value" />
+                        <input type="radio" asp-for="Reason" id="Reason_@option.Value" value="@option.Value" required />
                         @option.Label
                     </label>
                 </div>
             }
+            <span asp-validation-for="Reason" id="Reason-error"></span>
         </fieldset>
         <div>
             <label asp-for="Detail">Details (optional, required when selecting Other)</label>
             <textarea asp-for="Detail" rows="4" maxlength="1000"></textarea>
+            <span asp-validation-for="Detail" id="Detail-error"></span>
         </div>
         <button type="submit">Submit report</button>
         <a href="@(Url.IsLocalUrl(Model.Back) ? Model.Back : Url.Page("/Discover"))">Cancel</a>

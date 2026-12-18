@@ -60,6 +60,7 @@ public sealed class ReportModel(
             IActionResult load = await LoadSubjectAsync(subjectKind, id, viewer.Id, ct);
             if (load is not PageResult) return load;
             Error = "Select a reason for your report.";
+            ModelState.AddModelError(nameof(Reason), Error);
             return Page();
         }
 
@@ -69,6 +70,10 @@ public sealed class ReportModel(
         {
             IActionResult load = await LoadSubjectAsync(subjectKind, id, viewer.Id, ct);
             Error = result.Error;
+            if (!string.IsNullOrEmpty(result.Error) && (Reason == ReportReason.Other || !string.IsNullOrEmpty(Detail)))
+            {
+                ModelState.AddModelError(nameof(Detail), result.Error);
+            }
             return load is PageResult ? Page() : load;
         }
 
