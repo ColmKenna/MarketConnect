@@ -50,4 +50,17 @@ public sealed class EfIdentityDiagnosticsStore(ApplicationDbContext dbContext) :
             ClaimValue = r.ClaimValue
         }).ToList();
     }
+
+    public Task<int> CountClaimHoldersAsync(
+        IReadOnlyCollection<string> claimTypes,
+        CancellationToken cancellationToken = default)
+    {
+        if (claimTypes.Count == 0)
+            return Task.FromResult(0);
+
+        return _dbContext.UserClaims
+            .AsNoTracking()
+            .Where(c => c.ClaimType != null && claimTypes.Contains(c.ClaimType))
+            .CountAsync(cancellationToken);
+    }
 }

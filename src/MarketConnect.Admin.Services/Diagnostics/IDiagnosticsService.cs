@@ -42,6 +42,13 @@ public class DiagnosticsModel
     public List<ReservedClaimHolder> ReservedClaimHolders { get; set; } = new();
 }
 
+public class DiagnosticsSummaryModel
+{
+    public List<StoreHealthStatus> StoreHealth { get; set; } = new();
+    public string? SigningKeyId { get; set; }
+    public int ReservedClaimHolderCount { get; set; }
+}
+
 /// <summary>
 ///     Reads read-only diagnostics: connectivity health of the Identity/Configuration/Operational
 ///     stores, the currently active IdentityServer signing credential material, and any user claims
@@ -50,4 +57,5 @@ public class DiagnosticsModel
 public interface IDiagnosticsService
 {
     Task<DiagnosticsModel> GetDiagnosticsAsync(CancellationToken cancellationToken = default);
+    Task<DiagnosticsSummaryModel> GetSummaryAsync(CancellationToken cancellationToken = default);
 }
