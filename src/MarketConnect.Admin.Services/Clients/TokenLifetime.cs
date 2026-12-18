@@ -17,8 +17,6 @@ public readonly record struct TokenLifetime : IComparable<TokenLifetime>
 
     [JsonInclude] public int Seconds { get; }
 
-    [JsonIgnore] public TimeSpan TotalTimeSpan => TimeSpan.FromSeconds(Seconds);
-
     public static TokenLifetime Zero => new(0);
 
     [JsonIgnore]
@@ -31,16 +29,6 @@ public readonly record struct TokenLifetime : IComparable<TokenLifetime>
         Seconds >= ValidationConstants.MinIdentityTokenLifetime &&
         Seconds <= ValidationConstants.MaxIdentityTokenLifetime;
 
-    [JsonIgnore]
-    public bool IsValidRefreshToken =>
-        Seconds >= ValidationConstants.MinRefreshTokenLifetime &&
-        Seconds <= ValidationConstants.MaxAbsoluteRefreshTokenLifetime;
-
-    [JsonIgnore]
-    public bool IsValidSlidingRefreshToken =>
-        Seconds >= ValidationConstants.MinRefreshTokenLifetime &&
-        Seconds <= ValidationConstants.MaxSlidingRefreshTokenLifetime;
-
     public int CompareTo(TokenLifetime other) => Seconds.CompareTo(other.Seconds);
 
     public static TokenLifetime FromSeconds(int seconds) => new(seconds);
@@ -51,15 +39,9 @@ public readonly record struct TokenLifetime : IComparable<TokenLifetime>
 
     public static TokenLifetime FromDays(int days) => new(days * 86400);
 
-    public static TokenLifetime FromTimeSpan(TimeSpan timeSpan) => new((int)timeSpan.TotalSeconds);
-
     public static implicit operator int(TokenLifetime lifetime) => lifetime.Seconds;
 
     public static explicit operator TokenLifetime(int seconds) => new(seconds);
-
-    public static implicit operator TimeSpan(TokenLifetime lifetime) => lifetime.TotalTimeSpan;
-
-    public static explicit operator TokenLifetime(TimeSpan timeSpan) => FromTimeSpan(timeSpan);
 
     public static bool operator <(TokenLifetime left, TokenLifetime right) => left.Seconds < right.Seconds;
 
