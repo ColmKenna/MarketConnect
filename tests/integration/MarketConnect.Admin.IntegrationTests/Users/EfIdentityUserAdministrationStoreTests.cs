@@ -4,6 +4,7 @@ using MarketConnect.Admin.Data.Adapters;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace MarketConnect.Admin.Tests.Users;
@@ -107,7 +108,8 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
             var store = new EfIdentityUserAdministrationStore(
                 sp.GetRequiredService<ApplicationDbContext>(),
                 userManager.Object,
-                sp.GetRequiredService<RoleManager<IdentityRole>>());
+                sp.GetRequiredService<RoleManager<IdentityRole>>(),
+                sp.GetRequiredService<TimeProvider>());
 
             UserUnlockOutcome outcome =
                 await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin")));
@@ -138,7 +140,8 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
             var store = new EfIdentityUserAdministrationStore(
                 sp.GetRequiredService<ApplicationDbContext>(),
                 userManager.Object,
-                sp.GetRequiredService<RoleManager<IdentityRole>>());
+                sp.GetRequiredService<RoleManager<IdentityRole>>(),
+                sp.GetRequiredService<TimeProvider>());
 
             UserUnlockOutcome outcome =
                 await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin")));
@@ -160,7 +163,8 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
             var store = new EfIdentityUserAdministrationStore(
                 sp.GetRequiredService<ApplicationDbContext>(),
                 userManager.Object,
-                sp.GetRequiredService<RoleManager<IdentityRole>>());
+                sp.GetRequiredService<RoleManager<IdentityRole>>(),
+                sp.GetRequiredService<TimeProvider>());
 
             UserUnlockOutcome outcome =
                 await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
@@ -185,13 +189,72 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
             var store = new EfIdentityUserAdministrationStore(
                 sp.GetRequiredService<ApplicationDbContext>(),
                 userManager.Object,
-                sp.GetRequiredService<RoleManager<IdentityRole>>());
+                sp.GetRequiredService<RoleManager<IdentityRole>>(),
+                sp.GetRequiredService<TimeProvider>());
 
             UserUnlockOutcome outcome =
                 await store.UnlockUserAsync(new UserActionContext(UserId.Create("missing-user"), UserId.Create("admin")));
 
             Assert.Equal(UserUnlockStatus.NotFound, outcome.Result.Status);
             Assert.Equal("missing-user", outcome.TargetName);
+        });
+    }
+
+    [Fact]
+    public async Task LockoutEvaluation_UsesInjectedTimeProvider_InListAndDetails()
+    {
+        var startInstant = new DateTimeOffset(2026, 9, 15, 10, 0, 0, TimeSpan.Zero);
+        DateTimeOffset lockoutEnd = startInstant.AddMinutes(30);
+        var fakeTime = new FakeTimeProvider(startInstant);
+
+        string tag = Guid.NewGuid().ToString("N");
+        ApplicationUser user = MakeUser(tag, "lockout-clock");
+        user.LockoutEnd = lockoutEnd;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> users = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            Assert.True((await users.CreateAsync(user)).Succeeded);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var store = new EfIdentityUserAdministrationStore(
+                sp.GetRequiredService<ApplicationDbContext>(),
+                sp.GetRequiredService<UserManager<ApplicationUser>>(),
+                sp.GetRequiredService<RoleManager<IdentityRole>>(),
+                fakeTime);
+
+            // Before lockoutEnd: locked out
+            ListResult<UserListItem> listBefore =
+                await store.GetUsersAsync(new ListQuery(user.UserName, Pagination.From(1, 10)));
+            Assert.True(Assert.Single(listBefore.Items).IsLockedOut);
+
+            UserAccountDetails? detailsBefore = await store.FindUserDetailsAsync(UserId.Create(user.Id));
+            Assert.NotNull(detailsBefore);
+            Assert.True(detailsBefore!.IsLockedOut);
+
+            // At exact lockoutEnd boundary: no longer locked out (LockoutEnd > now is false)
+            fakeTime.SetUtcNow(lockoutEnd);
+
+            ListResult<UserListItem> listAtBoundary =
+                await store.GetUsersAsync(new ListQuery(user.UserName, Pagination.From(1, 10)));
+            Assert.False(Assert.Single(listAtBoundary.Items).IsLockedOut);
+
+            UserAccountDetails? detailsAtBoundary = await store.FindUserDetailsAsync(UserId.Create(user.Id));
+            Assert.NotNull(detailsAtBoundary);
+            Assert.False(detailsAtBoundary!.IsLockedOut);
+
+            // After lockoutEnd: still not locked out
+            fakeTime.Advance(TimeSpan.FromMinutes(1));
+
+            ListResult<UserListItem> listAfter =
+                await store.GetUsersAsync(new ListQuery(user.UserName, Pagination.From(1, 10)));
+            Assert.False(Assert.Single(listAfter.Items).IsLockedOut);
+
+            UserAccountDetails? detailsAfter = await store.FindUserDetailsAsync(UserId.Create(user.Id));
+            Assert.NotNull(detailsAfter);
+            Assert.False(detailsAfter!.IsLockedOut);
         });
     }
 
