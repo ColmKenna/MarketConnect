@@ -308,4 +308,78 @@ public class ClientsTokenSettingsIntegrationTests : IDisposable
         HttpResponseMessage response = await httpClient.SendAsync(request);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Post_Tab0LifetimeErrorWithCheckboxesPosted_KeepsLifetimesTabActive()
+    {
+        HttpClient httpClient = CreateClient(MockService(), false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/TokenSettings/test-client");
+
+        var formValues = new Dictionary<string, string>
+        {
+            { "__RequestVerificationToken", token },
+            { "Input.AccessTokenLifetime", "10" },
+            { "Input.IdentityTokenLifetime", "300" },
+            { "Input.RequireConsent", "false" },
+            { "Input.AllowOfflineAccess", "false" }
+        };
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/TokenSettings/test-client")
+        {
+            Content = new FormUrlEncodedContent(formValues)
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-token-settings-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Token Lifetimes", activeTab!.GetAttribute("label"));
+    }
+
+    [Fact]
+    public async Task Post_ServiceSideRefreshTokenLifetimeError_ActivatesConsentAndOfflineAccessTab()
+    {
+        var mock = new Mock<IClientTokenSettingsService>();
+        mock.Setup(s => s.GetClientTokenSettingsAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleSettings());
+        mock.Setup(s => s.UpdateClientTokenSettingsAsync(ClientId.Create("test-client"),
+                It.IsAny<ClientTokenSettingsInputModel>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("Input.SlidingRefreshTokenLifetime",
+                "Sliding Refresh Token Lifetime cannot exceed the Absolute Refresh Token Lifetime."));
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/TokenSettings/test-client");
+
+        var formValues = new Dictionary<string, string>
+        {
+            { "__RequestVerificationToken", token },
+            { "Input.AccessTokenLifetime", "3600" },
+            { "Input.IdentityTokenLifetime", "300" },
+            { "Input.RequireConsent", "false" },
+            { "Input.AllowOfflineAccess", "true" },
+            { "Input.AbsoluteRefreshTokenLifetime", "3600" },
+            { "Input.SlidingRefreshTokenLifetime", "7200" }
+        };
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/TokenSettings/test-client")
+        {
+            Content = new FormUrlEncodedContent(formValues)
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-token-settings-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Consent & Offline Access", activeTab!.GetAttribute("label"));
+        Assert.Contains("Sliding Refresh Token Lifetime cannot exceed",
+            document.QuerySelector("#sliding-refresh-token-lifetime-error")!.TextContent);
+    }
 }

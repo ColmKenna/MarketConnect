@@ -617,4 +617,30 @@ public class ApisEditorIntegrationTests : IDisposable
                 It.IsAny<AddApiResourceClaimCommand>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+    [Fact]
+    public async Task Get_BasicsTabForExistingResource_RendersAttachScopeFormInsideScopesTab()
+    {
+        (AdminWebFactory factory, HttpClient client) = CreateClient();
+        string name = $"{Guid.NewGuid():N}-api";
+        string unattachedScopeName = $"{Guid.NewGuid():N}-unattached";
+        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            configDb.ApiScopes.Add(new ApiScope { Name = unattachedScopeName, Enabled = true });
+            await configDb.SaveChangesAsync();
+        });
+
+        HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}&tab=basics");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Basics", activeTab!.GetAttribute("label"));
+
+        IElement? attachScopeForm = document.QuerySelector("ck-tab[data-tab='scopes'] form[action*='handler=AttachScope']");
+        Assert.NotNull(attachScopeForm);
+        Assert.Contains(unattachedScopeName, attachScopeForm!.TextContent);
+    }
 }

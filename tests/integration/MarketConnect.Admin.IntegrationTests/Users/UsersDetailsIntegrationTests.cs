@@ -647,4 +647,22 @@ public class UsersDetailsIntegrationTests : IDisposable
             s => s.DeleteUserAsync(It.Is<UserActionContext>(c => c.Target == UserId.Create("target-user")),
                 It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Theory]
+    [InlineData("", "Overview")]
+    [InlineData("ROLES", "Roles")]
+    [InlineData("unknown", "Overview")]
+    public async Task Get_InvalidOrMixedCaseTabQuery_ActivatesNormalizedTab(string requestedTab, string expectedLabel)
+    {
+        HttpClient httpClient = CreateClient(MockService());
+
+        HttpResponseMessage response =
+            await httpClient.GetAsync($"/Admin/Users/Details?id=test-user&tab={Uri.EscapeDataString(requestedTab)}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IHtmlCollection<IElement> activeTabs = document.QuerySelectorAll("#user-details-tabs > ck-tab[active]");
+        IElement activeTab = Assert.Single(activeTabs);
+        Assert.Equal(expectedLabel, activeTab.GetAttribute("label"));
+    }
 }

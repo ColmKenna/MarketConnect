@@ -162,4 +162,33 @@ public class UsersDetailsPageModelTests
 
         Assert.Empty(model.UnassignedRoles);
     }
+
+    [Theory]
+    [InlineData(null, "overview")]
+    [InlineData("", "overview")]
+    [InlineData("   ", "overview")]
+    [InlineData("ROLES", "roles")]
+    [InlineData("  Claims  ", "claims")]
+    [InlineData("ACCESS", "access")]
+    [InlineData("danger", "danger")]
+    [InlineData("unknown", "overview")]
+    public async Task OnGetAsync_NormalizesTabToAllowedLowercaseValue(string? requestedTab, string expectedTab)
+    {
+        var service = new Mock<IUserDetailsService>();
+        service.Setup(s => s.GetUserDetailsAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserDetailsModel
+            {
+                Id = "user-1",
+                UserName = "jane"
+            });
+
+        DetailsModel model = CreateModel(service);
+        model.Id = "user-1";
+        model.Tab = requestedTab!;
+
+        IActionResult result = await model.OnGetAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal(expectedTab, model.Tab);
+    }
 }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -11,7 +12,7 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 
     [BindProperty(SupportsGet = true)] public string Id { get; set; } = string.Empty;
 
-    [BindProperty(SupportsGet = true)] public string Tab { get; set; } = "overview";
+    [BindProperty(SupportsGet = true)] public string Tab { get; set; } = DetailsTab.Overview;
 
     public UserDetailsModel Account { get; private set; } = default!;
 
@@ -44,6 +45,8 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
+        Tab = AdminTabState.NormalizeTab(Tab, DetailsTab.All, DetailsTab.Overview);
+
         if (!HasUserId)
             return NotFound();
 
@@ -234,4 +237,15 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 
     private RedirectToPageResult RedirectToUserTab(string tab) =>
         RedirectToPage(new { id = Id, tab });
+
+    private static class DetailsTab
+    {
+        public const string Overview = "overview";
+        public const string Roles = "roles";
+        public const string Claims = "claims";
+        public const string Access = "access";
+        public const string Danger = "danger";
+
+        public static readonly string[] All = [Overview, Roles, Claims, Access, Danger];
+    }
 }

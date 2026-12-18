@@ -354,4 +354,77 @@ public class ClientsSecretsIntegrationTests : IDisposable
         HttpResponseMessage response = await httpClient.SendAsync(request);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    [Fact]
+    public async Task PostGenerate_OverlongDescription_ActivatesGenerateTabAndRendersSummaryAndFieldError()
+    {
+        var mock = new Mock<IClientSecretsService>();
+        mock.Setup(s => s.GetClientSecretsAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleSecrets());
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Secrets/test-client");
+
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(token), "__RequestVerificationToken");
+        content.Add(
+            new StringContent(new string('x', ValidationConstants.MaxClientSecretDescriptionLength + 1)),
+            "Description");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Secrets/test-client?handler=Generate")
+        {
+            Content = content
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-secrets-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Generate New Secret", activeTab!.GetAttribute("label"));
+        Assert.NotNull(document.QuerySelector(".validation-summary"));
+        Assert.Contains(ValidationConstants.MaxClientSecretDescriptionLength.ToString(),
+            document.QuerySelector("#secret-description-error")!.TextContent);
+    }
+
+    [Fact]
+    public async Task PostGenerate_PastExpiration_ActivatesGenerateTabAndRendersSummaryAndFieldError()
+    {
+        var mock = new Mock<IClientSecretsService>();
+        mock.Setup(s => s.GetClientSecretsAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleSecrets());
+        mock.Setup(s => s.GenerateClientSecretAsync(ClientId.Create("test-client"), It.IsAny<string?>(),
+                It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ClientSecretGenerateResult.ValidationFailure("Expiration",
+                "Expiration date must be in the future."));
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Secrets/test-client");
+
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(token), "__RequestVerificationToken");
+        content.Add(new StringContent("2020-01-01"), "Expiration");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Secrets/test-client?handler=Generate")
+        {
+            Content = content
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-secrets-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Generate New Secret", activeTab!.GetAttribute("label"));
+        Assert.Contains("Expiration date must be in the future.",
+            document.QuerySelector(".validation-summary")!.TextContent);
+        Assert.Contains("Expiration date must be in the future.",
+            document.QuerySelector("#secret-expiration-error")!.TextContent);
+    }
 }

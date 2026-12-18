@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.SecretReveals;
 using MarketConnect.Admin.Services.Validation;
@@ -11,6 +12,12 @@ public class SecretsModel(
     IClientSecretsService clientSecretsService,
     ISecretRevealService secretRevealService) : PageModel
 {
+    private static readonly string[] GenerateSecretTabErrorPrefixes =
+    [
+        "Description",
+        "Expiration"
+    ];
+
     private readonly IClientSecretsService _clientSecretsService = clientSecretsService;
     private readonly ISecretRevealService _secretRevealService = secretRevealService;
 
@@ -31,6 +38,8 @@ public class SecretsModel(
     [TempData] public string? RevokeErrorMessage { get; set; }
 
     public ClientSecretsModel Client { get; private set; } = default!;
+
+    public int ActiveTabIndex { get; private set; }
 
     public bool RevealMode => !string.IsNullOrEmpty(GeneratedSecret);
 
@@ -64,7 +73,10 @@ public class SecretsModel(
             return NotFound();
 
         if (!ModelState.IsValid)
+        {
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, GenerateSecretTabErrorPrefixes);
             return await LoadPageAsync(cancellationToken);
+        }
 
         ClientSecretGenerateResult result =
             await _clientSecretsService.GenerateClientSecretAsync(ClientId.Create(Id), Description, Expiration,
@@ -76,6 +88,7 @@ public class SecretsModel(
 
             ModelState.AddValidationErrors(result.Errors);
 
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, GenerateSecretTabErrorPrefixes);
             return await LoadPageAsync(cancellationToken);
         }
 

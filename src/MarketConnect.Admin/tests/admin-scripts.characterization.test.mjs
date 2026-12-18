@@ -325,7 +325,7 @@ test('user details tabs update browser history and follow popstate navigation', 
 
     dom.window.eval(tabQueryScript);
     await executeDomReadyScript(dom, script);
-    assert.equal(activatedTabIndex, null);
+    assert.equal(activatedTabIndex, 1);
 
     const claimsTab = tabs.querySelector('[data-tab="claims"]');
     tabs.dispatchEvent(new dom.window.CustomEvent('tab-selected', {
@@ -336,6 +336,60 @@ test('user details tabs update browser history and follow popstate navigation', 
     dom.window.history.replaceState({}, '', '?tab=roles');
     dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate'));
     assert.equal(activatedTabIndex, 1);
+});
+
+test('tab-query-sync normalizes empty, mixed-case, and unknown tab queries with replaceState without adding history entries', async () => {
+    const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
+    const script = await readProjectFile('wwwroot/js/user-details.js');
+
+    const cases = [
+        {url: 'https://admin.test/Admin/Users/Details?id=user-1&tab=', expectedIndex: 0, expectedSearch: '?id=user-1&tab=overview'},
+        {url: 'https://admin.test/Admin/Users/Details?id=user-1&tab=ROLES', expectedIndex: 1, expectedSearch: '?id=user-1&tab=roles'},
+        {url: 'https://admin.test/Admin/Users/Details?id=user-1&tab=unknown', expectedIndex: 0, expectedSearch: '?id=user-1&tab=overview'}
+    ];
+
+    for (const testCase of cases) {
+        const dom = createDom(`
+            <ck-tabs id="user-details-tabs">
+                <ck-tab data-tab="overview"></ck-tab>
+                <ck-tab data-tab="roles"></ck-tab>
+                <ck-tab data-tab="claims"></ck-tab>
+            </ck-tabs>
+        `, testCase.url);
+        dom.window.customElements.define('ck-tabs', class extends dom.window.HTMLElement {
+        });
+
+        const tabs = dom.window.document.getElementById('user-details-tabs');
+        let activatedTabIndex = null;
+        tabs.activateTab = index => {
+            activatedTabIndex = index;
+            const selectedTab = tabs.querySelectorAll('ck-tab')[index];
+            tabs.dispatchEvent(new dom.window.CustomEvent('tab-selected', {
+                detail: {selectedTab}
+            }));
+        };
+
+        let pushStateCalls = 0;
+        let replaceStateCalls = 0;
+        const originalPushState = dom.window.history.pushState.bind(dom.window.history);
+        const originalReplaceState = dom.window.history.replaceState.bind(dom.window.history);
+        dom.window.history.pushState = (...args) => {
+            pushStateCalls++;
+            return originalPushState(...args);
+        };
+        dom.window.history.replaceState = (...args) => {
+            replaceStateCalls++;
+            return originalReplaceState(...args);
+        };
+
+        dom.window.eval(tabQueryScript);
+        await executeDomReadyScript(dom, script);
+
+        assert.equal(activatedTabIndex, testCase.expectedIndex);
+        assert.equal(dom.window.location.search, testCase.expectedSearch);
+        assert.equal(pushStateCalls, 0);
+        assert.equal(replaceStateCalls, 1);
+    }
 });
 
 test('API editor modal carries the selected secret id and enforces exact confirmation', async () => {

@@ -60,7 +60,7 @@ public class EditorModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken = default)
     {
-        Tab = NormalizeTab(Tab);
+        Tab = AdminTabState.NormalizeTab(Tab, EditorTab.All, EditorTab.Basics);
 
         if (!HasResourceName)
             return InitializeApiResourceEditor();
@@ -78,8 +78,7 @@ public class EditorModel : PageModel
             Description = editor.Description
         };
 
-        if (Tab == EditorTab.Scopes)
-            await LoadAttachableScopeNamesAsync(editor.Scopes, cancellationToken);
+        await LoadAttachableScopeNamesAsync(editor.Scopes, cancellationToken);
 
         string? handle = SecretRevealHandle;
         if (!string.IsNullOrEmpty(handle))
@@ -346,6 +345,8 @@ public class EditorModel : PageModel
         public const string Secrets = "secrets";
         public const string Scopes = "scopes";
         public const string Claims = "claims";
+
+        public static readonly string[] All = [Basics, Secrets, Scopes, Claims];
     }
 
     private static class ConfirmationWord
@@ -354,15 +355,6 @@ public class EditorModel : PageModel
         public const string Disable = "DISABLE";
         public const string Delete = "DELETE";
     }
-
-    private static string NormalizeTab(string? tab) =>
-        tab?.ToLowerInvariant() switch
-        {
-            EditorTab.Secrets => EditorTab.Secrets,
-            EditorTab.Scopes => EditorTab.Scopes,
-            EditorTab.Claims => EditorTab.Claims,
-            _ => EditorTab.Basics
-        };
 
     private static bool HasConfirmation(string? confirmation, string expected) =>
         string.Equals(confirmation?.Trim(), expected, StringComparison.Ordinal);
