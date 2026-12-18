@@ -1,3 +1,13 @@
+@{
+    var currentPage = ViewContext.RouteData.Values["page"]?.ToString() ?? string.Empty;
+    string? CurrentPage(string page) =>
+        currentPage.Equals(page, StringComparison.OrdinalIgnoreCase) ? "page" : null;
+    string? CurrentSection(string prefix) =>
+        currentPage.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+        currentPage.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)
+            ? "page"
+            : null;
+}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,7 +16,10 @@
     <title>@ViewData["Title"] | MarketConnect</title>
     <style>
         body { margin: 0; color: #173c36; background: #f3f6f1; font: 1.05rem/1.6 system-ui, sans-serif }
+        .skip-link { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden }
+        .skip-link:focus { position: fixed; left: 1rem; top: 1rem; width: auto; height: auto; overflow: visible; z-index: 1000; padding: .6rem 1rem; background: #173c36; color: white; border-radius: .5rem; text-decoration: none; outline: 2px solid #146050; outline-offset: 2px }
         header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 5%; background: white }
+        header nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; flex: 1 }
         main { max-width: 38rem; margin: 6vh auto; padding: clamp(1.25rem, 5vw, 3rem); background: white; border-radius: 1rem; overflow-wrap: anywhere }
         a, button { color: #146050; font: inherit; font-weight: 650 }
         button, .action { display: inline-block; cursor: pointer; border: 1px solid; padding: .6rem 1rem; border-radius: .5rem; background: white }
@@ -33,6 +46,7 @@
     </style>
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to main content</a>
 <header>
 @if (ViewData["Restricted"] is true)
 {
@@ -41,21 +55,26 @@
 }
 else
 {
-    <a asp-page="/Index">MarketConnect</a>
-    <a asp-page="/Discover">Discover</a>
+    <nav aria-label="Primary">
+        <a asp-page="/Index" aria-current="@CurrentPage("/Index")">MarketConnect</a>
+        <a asp-page="/Discover" aria-current="@CurrentPage("/Discover")">Discover</a>
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            <partial name="_ActivityLink" />
+            <a asp-page="/Verification" aria-current="@CurrentPage("/Verification")">Verification</a>
+            <a asp-page="/Listings/Mine" aria-current="@CurrentPage("/Listings/Mine")">My listings</a>
+            <a asp-page="/Requests/Index" aria-current="@CurrentSection("/Requests")">Requests</a>
+            <a asp-page="/Exchanges/Index" aria-current="@CurrentSection("/Exchanges")">Exchanges</a>
+        }
+        else { <a asp-page="/Index">Sign in</a> }
+    </nav>
     @if (User.Identity?.IsAuthenticated == true)
     {
-        <partial name="_ActivityLink" />
-        <a asp-page="/Verification">Verification</a>
-        <a asp-page="/Listings/Mine">My listings</a>
-        <a asp-page="/Requests/Index">Requests</a>
-        <a asp-page="/Exchanges/Index">Exchanges</a>
         <form method="post" asp-page="/Logout"><button type="submit">Sign out</button></form>
     }
-    else { <a asp-page="/Index">Sign in</a> }
 }
 </header>
-<main>@RenderBody()</main>
+<main id="main-content" tabindex="-1">@RenderBody()</main>
 <footer>Locality centres adapted from <a href="https://www.geonames.org/" rel="noreferrer">GeoNames</a> ·
     <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a> · Approximate distances</footer>
 </body>

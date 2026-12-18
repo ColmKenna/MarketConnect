@@ -89,6 +89,33 @@ body {
     color: var(--ink);
 }
 
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+.skip-link:focus {
+    position: fixed;
+    left: 16px;
+    top: 16px;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    z-index: 1000;
+    padding: 10px 16px;
+    background: var(--ink);
+    color: #fff;
+    border-radius: 8px;
+    font-weight: 600;
+    text-decoration: none;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    box-shadow: var(--shadow);
+}
+
 /* Shared keyboard focus indicator (WCAG 2.2 SC 2.4.7 / G195 / C40 / C45). */
 button:focus-visible,
 a:focus-visible,

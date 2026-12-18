@@ -10,5 +10,8 @@
             Database.Profiles.Any(p => p.Id == x.OwnerId && p.Subject == subject && p.Issuer == issuer));
     }
     catch (Exception ex) when (MarketConnect.App.ProfilePrivacy.IsStorageFailure(ex)) { }
+    var ariaCurrent = string.Equals(ViewContext.RouteData.Values["page"]?.ToString(), "/Activity", StringComparison.OrdinalIgnoreCase)
+        ? "page"
+        : null;
 }
-<a asp-page="/Activity">Activity (@(unseen?.ToString() ?? "unavailable"))</a>
+<a asp-page="/Activity" aria-current="@ariaCurrent">Activity (@(unseen?.ToString() ?? "unavailable"))</a>
