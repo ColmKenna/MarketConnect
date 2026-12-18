@@ -2,7 +2,6 @@ using System.Data;
 using MarketConnect.Admin.Services.SecretReveals;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MarketConnect.Admin.Data.Adapters;
 
@@ -47,7 +46,7 @@ public sealed class EfSecretRevealStore(ApplicationDbContext dbContext) : ISecre
         }
     }
 
-    public async Task<SecretRevealLookup> ConsumeAsync(
+    public Task<SecretRevealLookup> ConsumeAsync(
         byte[] handleDigest,
         SecretSecurityContext securityContext,
         DateTimeOffset now,
@@ -56,49 +55,41 @@ public sealed class EfSecretRevealStore(ApplicationDbContext dbContext) : ISecre
         string actorSubjectIdStr = securityContext.ActorSubjectId.Value ?? string.Empty;
         string purposeStr = securityContext.Purpose.ToString();
         string targetId = securityContext.TargetId;
-        var lookup = SecretRevealLookup.NotFound();
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            // A retry must not reuse entities tracked from the failed attempt.
-            _dbContext.ChangeTracker.Clear();
-            lookup = SecretRevealLookup.NotFound();
-
-            await using IDbContextTransaction transaction = await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable, cancellationToken);
-            SecretRevealRecord? record = await LoadForConsumeAsync(handleDigest, cancellationToken);
-            if (record is null)
+        return AdminStoreTransactionRunner.ExecuteInTransactionAsync(
+            _dbContext,
+            async (transaction, token) =>
             {
-                await transaction.CommitAsync(cancellationToken);
-                return;
-            }
+                SecretRevealRecord? record = await LoadForConsumeAsync(handleDigest, token);
+                if (record is null)
+                {
+                    await transaction.CommitAsync(token);
+                    return SecretRevealLookup.NotFound();
+                }
 
-            if (!string.Equals(record.ActorSubjectId, actorSubjectIdStr, StringComparison.Ordinal)
-                || !string.Equals(record.Purpose, purposeStr, StringComparison.Ordinal)
-                || !string.Equals(record.TargetId, targetId, StringComparison.Ordinal))
-            {
-                lookup = SecretRevealLookup.WrongContext();
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
+                if (!string.Equals(record.ActorSubjectId, actorSubjectIdStr, StringComparison.Ordinal)
+                    || !string.Equals(record.Purpose, purposeStr, StringComparison.Ordinal)
+                    || !string.Equals(record.TargetId, targetId, StringComparison.Ordinal))
+                {
+                    await transaction.RollbackAsync(token);
+                    return SecretRevealLookup.WrongContext();
+                }
 
-            if (record.ExpiresUtc <= now)
-            {
-                lookup = SecretRevealLookup.Expired();
+                if (record.ExpiresUtc <= now)
+                {
+                    _dbContext.SecretRevealRecords.Remove(record);
+                    await _dbContext.SaveChangesAsync(token);
+                    await transaction.CommitAsync(token);
+                    return SecretRevealLookup.Expired();
+                }
+
                 _dbContext.SecretRevealRecords.Remove(record);
-                await _dbContext.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return;
-            }
-
-            lookup = SecretRevealLookup.Revealed(record.ProtectedPayload);
-            _dbContext.SecretRevealRecords.Remove(record);
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        });
-
-        return lookup;
+                await _dbContext.SaveChangesAsync(token);
+                await transaction.CommitAsync(token);
+                return SecretRevealLookup.Revealed(record.ProtectedPayload);
+            },
+            IsolationLevel.Serializable,
+            cancellationToken);
     }
 
     public async Task CleanupExpiredAsync(DateTimeOffset now, int batchSize,

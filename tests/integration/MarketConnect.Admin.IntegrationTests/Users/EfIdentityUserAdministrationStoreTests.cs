@@ -195,6 +195,53 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
         });
     }
 
+    [Fact]
+    public async Task RotateSecurityStampAsync_StampUpdateFailure_ThrowsInvalidOperationException()
+    {
+        ApplicationUser user = MakeUser(Guid.NewGuid().ToString("N"), "stamp-failure");
+        Mock<UserManager<ApplicationUser>> userManager = CreateUserManager();
+        userManager.Setup(manager => manager.FindByIdAsync(user.Id)).ReturnsAsync(user);
+        userManager
+            .Setup(manager => manager.UpdateSecurityStampAsync(user))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "Stamp rotation failed." }));
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var store = new EfIdentityUserAdministrationStore(
+                sp.GetRequiredService<ApplicationDbContext>(),
+                userManager.Object,
+                sp.GetRequiredService<RoleManager<IdentityRole>>());
+
+            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.RotateSecurityStampAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin"))));
+
+            Assert.Equal("The user's security stamp could not be updated.", error.Message);
+        });
+    }
+
+    [Fact]
+    public async Task RotateSecurityStampAsync_SelfRotation_ReturnsSelfActionBlockedWithoutUpdatingStamp()
+    {
+        ApplicationUser user = MakeUser(Guid.NewGuid().ToString("N"), "self-stamp");
+        Mock<UserManager<ApplicationUser>> userManager = CreateUserManager();
+        userManager.Setup(manager => manager.FindByIdAsync(user.Id)).ReturnsAsync(user);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var store = new EfIdentityUserAdministrationStore(
+                sp.GetRequiredService<ApplicationDbContext>(),
+                userManager.Object,
+                sp.GetRequiredService<RoleManager<IdentityRole>>());
+
+            SecurityStampRotationOutcome outcome = await store.RotateSecurityStampAsync(
+                new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
+
+            Assert.Equal(SecurityStampRotationStatus.SelfActionBlocked, outcome.Status);
+            Assert.Equal(user.UserName, outcome.TargetName);
+            userManager.Verify(manager => manager.UpdateSecurityStampAsync(It.IsAny<ApplicationUser>()), Times.Never);
+        });
+    }
+
     private static Mock<UserManager<ApplicationUser>> CreateUserManager() => new(
         Mock.Of<IUserStore<ApplicationUser>>(),
         null!,
