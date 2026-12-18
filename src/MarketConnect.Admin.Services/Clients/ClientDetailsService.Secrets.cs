@@ -63,7 +63,8 @@ public partial class ClientDetailsService
             trimmedDescription.Length > ValidationConstants.MaxClientSecretDescriptionLength)
             return await DenySecretDescriptionTooLongAsync(clientId, cancellationToken);
 
-        if (expiration.HasValue && expiration.Value.ToUniversalTime() <= DateTime.UtcNow)
+        DateTime utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        if (expiration.HasValue && expiration.Value.ToUniversalTime() <= utcNow)
             return await DenySecretExpirationInPastAsync(clientId, cancellationToken);
 
         string targetName = clientId;
@@ -82,7 +83,7 @@ public partial class ClientDetailsService
                         Value = plaintextSecret.Sha256(),
                         Type = SecretType.SharedSecret.ToSecretTypeValue(),
                         Expiration = expiration?.ToUniversalTime(),
-                        Created = DateTime.UtcNow
+                        Created = utcNow
                     });
 
                     return TransactionMutationResult<ClientSecretGenerateResult>.Commit(

@@ -1,10 +1,12 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using MarketConnect.Admin.Tests.Infrastructure;
+using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.Grants;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.Admin.Tests.Grants;
 
@@ -245,6 +247,59 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
             PersistedGrantDbContext grantDb = sp.GetRequiredService<PersistedGrantDbContext>();
             var existing = grantDb.PersistedGrants.Where(g => g.SubjectId == subjectId).ToList();
             Assert.Empty(existing);
+        });
+    }
+
+    [Fact]
+    public async Task GetGrantsAsync_EvaluatesExpirationUsingInjectedTimeProvider()
+    {
+        var fixedNow = new DateTimeOffset(2026, 9, 15, 12, 0, 0, TimeSpan.Zero);
+        var fakeTime = new FakeTimeProvider(fixedNow);
+
+        string tag = $"grant-clock-{Guid.NewGuid():N}";
+        string subjectId = $"{tag}-user";
+        string clientId = $"{tag}-client";
+
+        PersistedGrant futureGrant = MakeGrant($"{tag}-future", clientId, subjectId,
+            expiration: fixedNow.AddHours(2).UtcDateTime);
+        futureGrant.CreationTime = fixedNow.AddMinutes(-10).UtcDateTime;
+
+        PersistedGrant boundaryGrant = MakeGrant($"{tag}-boundary", clientId, subjectId,
+            expiration: fixedNow.UtcDateTime);
+        boundaryGrant.CreationTime = fixedNow.AddMinutes(-20).UtcDateTime;
+
+        await SeedAsync(new[] { futureGrant, boundaryGrant });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = new GrantListService(
+                sp.GetRequiredService<PersistedGrantDbContext>(),
+                sp.GetRequiredService<ConfigurationDbContext>(),
+                sp.GetRequiredService<IAuditWriter>(),
+                fakeTime);
+
+            ListResult<GrantListItem> beforeAdvance = await service.GetGrantsAsync(
+                new GrantFilter(SubjectId: UserId.Create(subjectId)),
+                Pagination.From(1, 10));
+
+            GrantListItem futureItem = Assert.Single(beforeAdvance.Items, i => i.Key.Value == futureGrant.Key);
+            Assert.False(futureItem.IsExpired);
+            Assert.Equal("in 2 hours", futureItem.ExpirationFormatted);
+
+            GrantListItem boundaryItem = Assert.Single(beforeAdvance.Items, i => i.Key.Value == boundaryGrant.Key);
+            Assert.True(boundaryItem.IsExpired);
+            Assert.Equal("Expired", boundaryItem.ExpirationFormatted);
+
+            // Advance clock to exact expiration of futureGrant
+            fakeTime.Advance(TimeSpan.FromHours(2));
+
+            ListResult<GrantListItem> afterAdvance = await service.GetGrantsAsync(
+                new GrantFilter(SubjectId: UserId.Create(subjectId)),
+                Pagination.From(1, 10));
+
+            GrantListItem nowExpiredItem = Assert.Single(afterAdvance.Items, i => i.Key.Value == futureGrant.Key);
+            Assert.True(nowExpiredItem.IsExpired);
+            Assert.Equal("Expired", nowExpiredItem.ExpirationFormatted);
         });
     }
 }

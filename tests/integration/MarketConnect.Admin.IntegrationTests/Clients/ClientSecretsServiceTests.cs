@@ -1,12 +1,14 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Validation;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace MarketConnect.Admin.Tests.Clients;
 
@@ -268,6 +270,60 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
             ClientSecretRevokeResult result =
                 await service.RevokeClientSecretAsync(ClientId.Create("non-existent-client-id-abc"), 1);
             Assert.False(result.Success);
+        });
+    }
+
+    [Fact]
+    public async Task GenerateClientSecretAsync_UsesInjectedTimeProviderForExpirationValidationAndCreatedTimestamp()
+    {
+        var fixedNow = new DateTimeOffset(2026, 9, 15, 14, 30, 0, TimeSpan.Zero);
+        var fakeTime = new FakeTimeProvider(fixedNow);
+
+        string clientId = "generate-secret-clock-" + Guid.NewGuid().ToString("N");
+        await SeedClientAsync(new Client
+        {
+            ClientId = clientId,
+            ClientName = "Generate Secret Clock Client",
+            RequireClientSecret = true
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            var service = new ClientDetailsService(
+                configDb,
+                sp.GetRequiredService<IAuditWriter>(),
+                sp.GetRequiredService<IClientConfigurationValidator>(),
+                fakeTime);
+
+            // Past expiration is rejected
+            ClientSecretGenerateResult pastResult = await service.GenerateClientSecretAsync(
+                ClientId.Create(clientId), "Past", fixedNow.AddMinutes(-1).UtcDateTime);
+            Assert.False(pastResult.Success);
+            Assert.Equal(AdminMutationStatus.ValidationFailed, pastResult.Status);
+            Assert.True(pastResult.Errors.ContainsKey("Expiration"));
+
+            // Exact current time is rejected
+            ClientSecretGenerateResult exactNowResult = await service.GenerateClientSecretAsync(
+                ClientId.Create(clientId), "ExactNow", fixedNow.UtcDateTime);
+            Assert.False(exactNowResult.Success);
+            Assert.Equal(AdminMutationStatus.ValidationFailed, exactNowResult.Status);
+            Assert.True(exactNowResult.Errors.ContainsKey("Expiration"));
+
+            // Strictly future expiration succeeds and stamps Created with fakeTime
+            DateTime futureExpiration = fixedNow.AddMinutes(5).UtcDateTime;
+            ClientSecretGenerateResult futureResult = await service.GenerateClientSecretAsync(
+                ClientId.Create(clientId), "Future", futureExpiration);
+            Assert.True(futureResult.Success);
+
+            Duende.IdentityServer.EntityFramework.Entities.Client entity = await configDb.Clients
+                .AsNoTracking()
+                .Include(c => c.ClientSecrets)
+                .SingleAsync(c => c.ClientId == clientId);
+
+            Duende.IdentityServer.EntityFramework.Entities.ClientSecret secret = Assert.Single(entity.ClientSecrets);
+            Assert.Equal(fixedNow.UtcDateTime, secret.Created);
+            Assert.Equal(futureExpiration, secret.Expiration);
         });
     }
 }

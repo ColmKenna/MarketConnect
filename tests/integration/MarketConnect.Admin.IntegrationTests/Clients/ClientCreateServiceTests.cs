@@ -1,11 +1,14 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
+using Duende.IdentityServer.Validation;
 using MarketConnect.Admin.Tests.Infrastructure;
+using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Client = Duende.IdentityServer.Models.Client;
 using IdentityResource = Duende.IdentityServer.Models.IdentityResource;
 
@@ -452,6 +455,64 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
             Duende.IdentityServer.EntityFramework.Entities.Client target =
                 await db.Clients.AsNoTracking().SingleAsync(client => client.ClientId == targetClientId);
             Assert.Equal("Existing target", target.ClientName);
+        });
+    }
+
+    [Fact]
+    public async Task CreateAndCloneClientAsync_StampInitialSecretsUsingInjectedTimeProvider()
+    {
+        var createInstant = new DateTimeOffset(2026, 9, 15, 16, 0, 0, TimeSpan.Zero);
+        var cloneInstant = createInstant.AddHours(3);
+        var fakeTime = new FakeTimeProvider(createInstant);
+
+        string tag = Guid.NewGuid().ToString("N");
+        string sourceClientId = $"clock-create-{tag}";
+        string clonedClientId = $"clock-clone-{tag}";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var service = new ClientCreateService(
+                sp.GetRequiredService<ConfigurationDbContext>(),
+                sp.GetRequiredService<IAuditWriter>(),
+                sp.GetRequiredService<IClientConfigurationValidator>(),
+                fakeTime);
+
+            ClientCreateResult createResult = await service.CreateClientAsync(new ClientCreateInputModel
+            {
+                ClientId = sourceClientId,
+                ClientName = "Clock Created Client",
+                SelectedPreset = "m2m",
+                RequirePkce = false,
+                RequireClientSecret = true,
+                GrantTypes = new List<string> { "client_credentials" }
+            });
+            Assert.True(createResult.Success, createResult.ErrorMessage);
+
+            fakeTime.SetUtcNow(cloneInstant);
+
+            ClientCreateResult cloneResult = await service.CloneClientAsync(sourceClientId, new ClientCreateInputModel
+            {
+                ClientId = clonedClientId,
+                ClientName = "Clock Cloned Client"
+            });
+            Assert.True(cloneResult.Success, cloneResult.ErrorMessage);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+
+            Duende.IdentityServer.EntityFramework.Entities.Client created = await db.Clients
+                .AsNoTracking()
+                .Include(c => c.ClientSecrets)
+                .SingleAsync(c => c.ClientId == sourceClientId);
+            Assert.Equal(createInstant.UtcDateTime, Assert.Single(created.ClientSecrets).Created);
+
+            Duende.IdentityServer.EntityFramework.Entities.Client cloned = await db.Clients
+                .AsNoTracking()
+                .Include(c => c.ClientSecrets)
+                .SingleAsync(c => c.ClientId == clonedClientId);
+            Assert.Equal(cloneInstant.UtcDateTime, Assert.Single(cloned.ClientSecrets).Created);
         });
     }
 }
