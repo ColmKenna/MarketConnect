@@ -24,7 +24,44 @@ public record Locality(int Id, string Name, double Latitude, double Longitude)
 
 public static class Localities
 {
-    private static readonly Dictionary<int, Locality> Places = Load().ToDictionary(x => x.Id);
+    private static readonly Dictionary<int, Locality> Places;
+    private static readonly Dictionary<string, Locality?> Lookup;
+    private static readonly string[] SortedNames;
+
+    static Localities()
+    {
+        Dictionary<int, Locality> places = [];
+        Dictionary<string, Locality?> lookup = new(StringComparer.OrdinalIgnoreCase);
+        List<string> names = [];
+
+        foreach (var locality in Load())
+        {
+            places[locality.Id] = locality;
+            names.Add(locality.Name);
+            AddLookup(lookup, locality.Name, locality);
+            var comma = locality.Name.IndexOf(',');
+            if (comma > 0)
+                AddLookup(lookup, locality.Name[..comma], locality);
+        }
+
+        var sortedNames = names.ToArray();
+        Array.Sort(sortedNames, StringComparer.OrdinalIgnoreCase);
+
+        Places = places;
+        Lookup = lookup;
+        SortedNames = sortedNames;
+    }
+
+    private static void AddLookup(Dictionary<string, Locality?> lookup, string key, Locality locality)
+    {
+        if (lookup.TryGetValue(key, out var existing))
+        {
+            if (existing != null && existing.Id != locality.Id)
+                lookup[key] = null;
+        }
+        else
+            lookup[key] = locality;
+    }
 
     private static IEnumerable<Locality> Load()
     {
@@ -45,16 +82,32 @@ public static class Localities
     {
         var name = input?.Trim();
         if (string.IsNullOrEmpty(name)) return null;
-        var matches = All.Where(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
-            || x.Name.Split(',')[0].Equals(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+        return Lookup.TryGetValue(name, out var match) ? match : null;
+    }
+
+    public static string[] Suggest(string? term, int limit = 30)
+    {
+        if (term is not { Length: >= 2 and <= 100 } || limit <= 0)
+            return [];
+
+        var index = Array.BinarySearch(SortedNames, term, StringComparer.OrdinalIgnoreCase);
+        if (index < 0)
+            index = ~index;
+        else
+            while (index > 0 && StringComparer.OrdinalIgnoreCase.Equals(SortedNames[index - 1], term))
+                index--;
+
+        var end = index;
+        var max = Math.Min(SortedNames.Length, index + limit);
+        while (end < max && SortedNames[end].StartsWith(term, StringComparison.OrdinalIgnoreCase))
+            end++;
+
+        return end == index ? [] : SortedNames[index..end];
     }
 }
 
 [AllowAnonymous]
 public sealed class SuggestionsModel : PageModel
 {
-    public JsonResult OnGet(string? term) => new(Localities.All
-        .Where(x => term is { Length: >= 2 and <= 100 } && x.Name.StartsWith(term, StringComparison.OrdinalIgnoreCase))
-        .Take(30).Select(x => x.Name));
+    public JsonResult OnGet(string? term) => new(Localities.Suggest(term));
 }
