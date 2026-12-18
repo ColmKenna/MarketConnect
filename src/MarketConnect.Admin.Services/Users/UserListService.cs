@@ -15,12 +15,13 @@ public class UserListService(
         _store.GetUsersAsync(query, cancellationToken);
 
     public async Task<UserUnlockResult> UnlockUserAsync(
-        UserId userId,
+        UserActionContext context,
         CancellationToken cancellationToken = default)
     {
+        UserId userId = context.Target;
         try
         {
-            (UserUnlockResult result, string targetName) = await _store.UnlockUserAsync(userId, cancellationToken);
+            (UserUnlockResult result, string targetName) = await _store.UnlockUserAsync(context, cancellationToken);
 
             switch (result.Status)
             {
@@ -28,6 +29,12 @@ public class UserListService(
                     await _auditWriter.WriteAsync(new AdminAuditEvent(
                         AuditCategory.User, AuditAction.Unlock, AuditOutcome.Denied, AuditReasonCode.NotFound,
                         userId.Value, targetName, Details: "User not found."), cancellationToken);
+                    return result;
+
+                case UserUnlockStatus.SelfActionBlocked:
+                    await _auditWriter.WriteAsync(new AdminAuditEvent(
+                        AuditCategory.User, AuditAction.Unlock, AuditOutcome.Denied, AuditReasonCode.SelfAction,
+                        userId.Value, targetName, Details: "Cannot unlock your own account."), cancellationToken);
                     return result;
 
                 case UserUnlockStatus.Failed:

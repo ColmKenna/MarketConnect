@@ -1,15 +1,25 @@
 using System.Security.Claims;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
+using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Registration;
+using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Users;
 using MarketConnect.Admin.Services.Validation;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Moq;
+using PersistedGrant = Duende.IdentityServer.EntityFramework.Entities.PersistedGrant;
 using UserClaim = MarketConnect.Admin.Services.Users.UserClaim;
 
 namespace MarketConnect.Admin.Tests.Users;
@@ -571,7 +581,8 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             await userManager.SetLockoutEndDateAsync(user, DateTimeOffset.UtcNow.AddHours(2));
 
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserUnlockResult result = await service.UnlockUserAsync(UserId.Create(user.Id));
+            UserUnlockResult result = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create(user.Id), UserId.Create("another-administrator")));
 
             Assert.Equal(UserUnlockStatus.Succeeded, result.Status);
 
@@ -581,12 +592,46 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
+    public async Task UnlockUserAsync_SelfUnlock_IsBlockedKeepsLockoutAndAuditsSelfAction()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await CreateUserAsync(userManager, tag, "self-locked");
+            userId = user.Id;
+            await userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserUnlockResult result = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
+
+            Assert.Equal(UserUnlockStatus.SelfActionBlocked, result.Status);
+
+            ApplicationUser? refreshedUser = await userManager.FindByIdAsync(user.Id);
+            Assert.True(refreshedUser!.LockoutEnd.HasValue && refreshedUser.LockoutEnd.Value > DateTimeOffset.UtcNow);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
+            AuditLogEntry entry = await db.AuditLogEntries.SingleAsync(e =>
+                e.Category == AuditCategory.User && e.Action == AuditAction.Unlock && e.TargetId == userId);
+            Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+            Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
+        });
+    }
+
+    [Fact]
     public async Task UnlockUserAsync_NonExistentUser_ReturnsNotFound()
     {
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserUnlockResult result = await service.UnlockUserAsync(UserId.Create("non-existent-user-id"));
+            UserUnlockResult result = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create("non-existent-user-id"), UserId.Create("another-administrator")));
 
             Assert.Equal(UserUnlockStatus.NotFound, result.Status);
         });
@@ -667,6 +712,185 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.NotNull(user);
             Assert.True(user!.LockoutEnd > DateTimeOffset.UtcNow);
+        });
+    }
+
+    [Fact]
+    public async Task SuspendUserAsync_ExistingUser_RotatesStampsRevokesGrantsAndDispatchesBackChannelLogout()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+        string? initialStamp = null;
+        Guid initialSessionVersion = Guid.NewGuid();
+        var logoutMock = new Mock<IBackChannelLogoutService>();
+
+        using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => { services.AddSingleton(logoutMock.Object); }));
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await CreateUserAsync(userManager, tag, "suspend-revoke");
+            user.SessionVersion = initialSessionVersion;
+            Assert.True((await userManager.UpdateAsync(user)).Succeeded);
+            userId = user.Id;
+            initialStamp = user.SecurityStamp;
+
+            PersistedGrantDbContext grantDb = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
+            grantDb.PersistedGrants.Add(new PersistedGrant
+            {
+                Key = $"{tag}-suspend-grant",
+                Type = "refresh_token",
+                ClientId = $"{tag}-client",
+                SubjectId = user.Id,
+                CreationTime = DateTime.UtcNow,
+                Expiration = DateTime.UtcNow.AddDays(1),
+                Data = "{}"
+            });
+            await grantDb.SaveChangesAsync();
+
+            IUserDetailsService service = scope.ServiceProvider.GetRequiredService<IUserDetailsService>();
+            UserSuspendResult result =
+                await service.SuspendUserAsync(new UserActionContext(UserId.Create(user.Id),
+                    UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        }
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            PersistedGrantDbContext grantDb = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
+            ApplicationUser? user = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(user);
+            Assert.Equal(DateTimeOffset.MaxValue, user!.LockoutEnd);
+            Assert.NotEqual(initialStamp, user.SecurityStamp);
+            Assert.NotNull(user.SessionVersion);
+            Assert.NotEqual(initialSessionVersion, user.SessionVersion);
+            Assert.Empty(grantDb.PersistedGrants.Where(g => g.SubjectId == userId));
+        }
+
+        logoutMock.Verify(s => s.SendLogoutNotificationsAsync(
+            It.Is<LogoutNotificationContext>(c =>
+                c.SubjectId == userId && c.ClientIds != null && c.ClientIds.Contains($"{tag}-client")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SuspendUserAsync_BackChannelLogoutFailure_StillCommitsLockoutAndGrantDeletion()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+        string? initialStamp = null;
+        var logoutMock = new Mock<IBackChannelLogoutService>();
+        logoutMock.Setup(s => s.SendLogoutNotificationsAsync(It.IsAny<LogoutNotificationContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("client unreachable"));
+
+        using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => { services.AddSingleton(logoutMock.Object); }));
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await CreateUserAsync(userManager, tag, "suspend-notify-fail");
+            userId = user.Id;
+            initialStamp = user.SecurityStamp;
+
+            PersistedGrantDbContext grantDb = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
+            grantDb.PersistedGrants.Add(new PersistedGrant
+            {
+                Key = $"{tag}-suspend-notify-fail-grant",
+                Type = "refresh_token",
+                ClientId = $"{tag}-client",
+                SubjectId = user.Id,
+                CreationTime = DateTime.UtcNow,
+                Expiration = DateTime.UtcNow.AddDays(1),
+                Data = "{}"
+            });
+            await grantDb.SaveChangesAsync();
+
+            IUserDetailsService service = scope.ServiceProvider.GetRequiredService<IUserDetailsService>();
+            UserSuspendResult result =
+                await service.SuspendUserAsync(new UserActionContext(UserId.Create(user.Id),
+                    UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        }
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            PersistedGrantDbContext grantDb = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
+            ApplicationUser? user = await userManager.FindByIdAsync(userId);
+
+            Assert.NotNull(user);
+            Assert.Equal(DateTimeOffset.MaxValue, user!.LockoutEnd);
+            Assert.NotEqual(initialStamp, user.SecurityStamp);
+            Assert.Empty(grantDb.PersistedGrants.Where(g => g.SubjectId == userId));
+        }
+    }
+
+    [Fact]
+    public async Task OnValidatePrincipal_LockedOutStaffAndMemberPrincipals_AreRejected()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            IUserClaimsPrincipalFactory<ApplicationUser> principalFactory =
+                sp.GetRequiredService<IUserClaimsPrincipalFactory<ApplicationUser>>();
+            CookieAuthenticationOptions cookieOptions = sp
+                .GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+                .Get(IdentityConstants.ApplicationScheme);
+            AuthenticationScheme scheme = (await sp.GetRequiredService<IAuthenticationSchemeProvider>()
+                .GetSchemeAsync(IdentityConstants.ApplicationScheme))!;
+
+            ApplicationUser staff = await CreateUserAsync(userManager, tag, "cookie-staff");
+            ApplicationUser member = await CreateUserAsync(userManager, tag, "cookie-member");
+            member.EmailConfirmed = true;
+            member.RegistrationConsentUtc = DateTimeOffset.UtcNow;
+            member.SessionVersion = Guid.NewGuid();
+            Assert.True((await userManager.UpdateAsync(member)).Succeeded);
+
+            ClaimsPrincipal staffPrincipal = await principalFactory.CreateAsync(staff);
+            ClaimsPrincipal memberPrincipal = await principalFactory.CreateAsync(member);
+            ((ClaimsIdentity)memberPrincipal.Identity!).AddClaim(new Claim("member_remember", "0"));
+            ((ClaimsIdentity)memberPrincipal.Identity!).AddClaim(
+                new Claim(MemberClient.SessionVersionClaim, member.SessionVersion!.Value.ToString("N")));
+
+            // Active staff principal passes validation before lockout.
+            var activeContext = new CookieValidatePrincipalContext(
+                new DefaultHttpContext { RequestServices = sp },
+                scheme,
+                cookieOptions,
+                new AuthenticationTicket(staffPrincipal, IdentityConstants.ApplicationScheme));
+            await cookieOptions.Events.OnValidatePrincipal(activeContext);
+            Assert.NotNull(activeContext.Principal);
+
+            // Lock out both users directly without rotating SecurityStamp or SessionVersion
+            // to verify OnValidatePrincipal enforces LockoutEnd > now independently.
+            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
+            await db.Users
+                .Where(u => u.Id == staff.Id || u.Id == member.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LockoutEnd, DateTimeOffset.MaxValue));
+
+            var lockedStaffContext = new CookieValidatePrincipalContext(
+                new DefaultHttpContext { RequestServices = sp },
+                scheme,
+                cookieOptions,
+                new AuthenticationTicket(staffPrincipal, IdentityConstants.ApplicationScheme));
+            await cookieOptions.Events.OnValidatePrincipal(lockedStaffContext);
+            Assert.Null(lockedStaffContext.Principal);
+
+            var lockedMemberContext = new CookieValidatePrincipalContext(
+                new DefaultHttpContext { RequestServices = sp },
+                scheme,
+                cookieOptions,
+                new AuthenticationTicket(memberPrincipal, IdentityConstants.ApplicationScheme));
+            await cookieOptions.Events.OnValidatePrincipal(lockedMemberContext);
+            Assert.Null(lockedMemberContext.Principal);
         });
     }
 
@@ -998,19 +1222,36 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             await profileService.GetProfileDataAsync(profileContext, CancellationToken.None);
             Assert.Empty(profileContext.IssuedClaims);
 
-            // Unlocking restores session and profile eligibility.
+            // Unlocking restores eligibility for a fresh session, while the pre-suspension sessionVersion stays revoked.
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserUnlockResult unlockResult = await service.UnlockUserAsync(UserId.Create(userId));
+            UserUnlockResult unlockResult = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
             Assert.Equal(UserUnlockStatus.Succeeded, unlockResult.Status);
 
-            Assert.True(await access.IsSessionActiveAsync(
+            Assert.False(await access.IsSessionActiveAsync(
                 issuer, issuer, userId, sessionVersion, CancellationToken.None));
 
-            var restoredActiveContext = new Duende.IdentityServer.Models.IsActiveContext(subject, memberClient, "test");
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser? unlocked = await userManager.FindByIdAsync(userId);
+            Assert.NotNull(unlocked);
+            Assert.NotNull(unlocked!.SessionVersion);
+            string rotatedSessionVersion = unlocked.SessionVersion!.Value.ToString("N");
+            Assert.NotEqual(sessionVersion, rotatedSessionVersion);
+
+            Assert.True(await access.IsSessionActiveAsync(
+                issuer, issuer, userId, rotatedSessionVersion, CancellationToken.None));
+
+            var restoredSubject = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim("sub", userId),
+                new Claim(MemberClient.SessionVersionClaim, rotatedSessionVersion)
+            ], "Identity.Application"));
+
+            var restoredActiveContext = new Duende.IdentityServer.Models.IsActiveContext(restoredSubject, memberClient, "test");
             await profileService.IsActiveAsync(restoredActiveContext, CancellationToken.None);
             Assert.True(restoredActiveContext.IsActive);
 
-            var restoredProfileContext = new Duende.IdentityServer.Models.ProfileDataRequestContext(subject, memberClient, "test",
+            var restoredProfileContext = new Duende.IdentityServer.Models.ProfileDataRequestContext(restoredSubject, memberClient, "test",
                 ["member", "profile_name", "email", MemberClient.SessionVersionClaim]);
             await profileService.GetProfileDataAsync(restoredProfileContext, CancellationToken.None);
             Assert.Contains(restoredProfileContext.IssuedClaims, c => c.Type == "member" && c.Value == "true");

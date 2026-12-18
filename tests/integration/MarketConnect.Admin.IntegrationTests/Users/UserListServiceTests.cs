@@ -1,6 +1,8 @@
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Users;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MarketConnect.Admin.Tests.Users;
@@ -143,13 +145,45 @@ public class UserListServiceTests : IClassFixture<AdminWebFactory>
         {
             IUserListService service = sp.GetRequiredService<IUserListService>();
 
-            UserUnlockResult result = await service.UnlockUserAsync(UserId.Create(user.Id));
+            UserUnlockResult result = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create(user.Id), UserId.Create("another-administrator")));
 
             Assert.Equal(UserUnlockStatus.Succeeded, result.Status);
 
             ListResult<UserListItem> listResult =
                 await service.GetUsersAsync(new ListQuery(tag, Pagination.From(1, 10)));
             Assert.False(Assert.Single(listResult.Items).IsLockedOut);
+        });
+    }
+
+    [Fact]
+    public async Task UnlockUserAsync_SelfUnlock_IsBlockedKeepsLockoutAndAuditsSelfAction()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        ApplicationUser user = MakeUser(tag, "selfunlocktarget", true);
+        await SeedAsync(user);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IUserListService service = sp.GetRequiredService<IUserListService>();
+
+            UserUnlockResult result = await service.UnlockUserAsync(
+                new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
+
+            Assert.Equal(UserUnlockStatus.SelfActionBlocked, result.Status);
+
+            ListResult<UserListItem> listResult =
+                await service.GetUsersAsync(new ListQuery(tag, Pagination.From(1, 10)));
+            Assert.True(Assert.Single(listResult.Items).IsLockedOut);
+        });
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
+            AuditLogEntry entry = await db.AuditLogEntries.SingleAsync(e =>
+                e.Category == AuditCategory.User && e.Action == AuditAction.Unlock && e.TargetId == user.Id);
+            Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+            Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
         });
     }
 }

@@ -327,7 +327,9 @@ public class UsersIndexIntegrationTests : IDisposable
         };
         mockService.Setup(s => s.GetUsersAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result);
-        mockService.Setup(s => s.UnlockUserAsync(UserId.Create("user-id-locked"), It.IsAny<CancellationToken>()))
+        mockService.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("user-id-locked"), UserId.Create("admin-test-id")),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.Succeeded);
 
         HttpClient client = CreateClient(mockService.Object, false);
@@ -354,7 +356,9 @@ public class UsersIndexIntegrationTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.StartsWith("/Admin/Users", response.Headers.Location?.OriginalString);
-        mockService.Verify(s => s.UnlockUserAsync(UserId.Create("user-id-locked"), It.IsAny<CancellationToken>()),
+        mockService.Verify(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("user-id-locked"), UserId.Create("admin-test-id")),
+                It.IsAny<CancellationToken>()),
             Times.Once);
     }
 }
