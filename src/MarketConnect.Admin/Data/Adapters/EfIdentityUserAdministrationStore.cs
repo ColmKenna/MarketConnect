@@ -5,7 +5,6 @@ using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace MarketConnect.Admin.Data.Adapters;
 
@@ -70,8 +69,7 @@ public sealed class EfIdentityUserAdministrationStore(
 
         string targetName = user.UserName ?? user.Id;
 
-        if (!string.IsNullOrWhiteSpace(actingUserIdStr) &&
-            string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
+        if (IsSelfAction(actingUserIdStr, user.Id))
             return new UserUnlockOutcome(UserUnlockResult.SelfActionBlocked, targetName);
 
         IdentityResult lockoutResult = await _userManager.SetLockoutEndDateAsync(user, null);
@@ -135,57 +133,49 @@ public sealed class EfIdentityUserAdministrationStore(
             claims);
     }
 
-    public async Task<RoleAdditionOutcome> AddRoleAsync(UserId userId, string role,
+    public Task<RoleAdditionOutcome> AddRoleAsync(UserId userId, string role,
         CancellationToken cancellationToken = default)
     {
         string userIdStr = userId.Value ?? string.Empty;
-        var outcome = new RoleAdditionOutcome(RoleAdditionStatus.UserNotFound, userIdStr, null);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new RoleAdditionOutcome(RoleAdditionStatus.UserNotFound, userIdStr, null);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            if (!await _roleManager.RoleExistsAsync(role))
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                outcome = new RoleAdditionOutcome(RoleAdditionStatus.RoleNotFound, targetName, null);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new RoleAdditionOutcome(RoleAdditionStatus.UserNotFound, userIdStr, null);
 
-            if (await _userManager.IsInRoleAsync(user, role))
-            {
-                outcome = new RoleAdditionOutcome(RoleAdditionStatus.AlreadyMember, targetName, null);
-                return;
-            }
+                string targetName = user.UserName ?? user.Id;
 
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+                if (!await _roleManager.RoleExistsAsync(role))
+                    return new RoleAdditionOutcome(RoleAdditionStatus.RoleNotFound, targetName, null);
 
-            IdentityResult result = await _userManager.AddToRoleAsync(user, role);
-            if (!result.Succeeded)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                string errorMessage = string.Join(" ", result.Errors.Select(e => e.Description));
-                outcome = new RoleAdditionOutcome(RoleAdditionStatus.ValidationFailed, targetName, errorMessage);
-                return;
-            }
+                if (await _userManager.IsInRoleAsync(user, role))
+                    return new RoleAdditionOutcome(RoleAdditionStatus.AlreadyMember, targetName, null);
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        IdentityResult result = await _userManager.AddToRoleAsync(user, role);
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new RoleAdditionOutcome(RoleAdditionStatus.ValidationFailed, targetName,
+                                IdentityResultFormatting.FormatErrors(result));
+                        }
 
-            outcome = new RoleAdditionOutcome(RoleAdditionStatus.Added, targetName, null);
-        });
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
 
-        return outcome;
+                        return new RoleAdditionOutcome(RoleAdditionStatus.Added, targetName, null);
+                    },
+                    cancellationToken: token);
+            },
+            cancellationToken);
     }
 
-    public async Task<RoleRemovalOutcome> RemoveRoleAsync(
+    public Task<RoleRemovalOutcome> RemoveRoleAsync(
         UserId userId,
         string role,
         string protectedRoleName,
@@ -194,373 +184,337 @@ public sealed class EfIdentityUserAdministrationStore(
     {
         string userIdStr = userId.Value ?? string.Empty;
         string? actingUserIdStr = actingUserId?.Value;
-        var outcome = new RoleRemovalOutcome(RoleRemovalStatus.UserNotFound, userIdStr, false, null);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            // A retry must not reuse entities or membership state from the failed attempt.
-            _dbContext.ChangeTracker.Clear();
-            outcome = new RoleRemovalOutcome(RoleRemovalStatus.UserNotFound, userIdStr, false, null);
-
-            await using IDbContextTransaction transaction = await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable, cancellationToken);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null)
+        return AdminStoreTransactionRunner.ExecuteInTransactionAsync(
+            _dbContext,
+            async (transaction, token) =>
             {
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
-
-            string targetName = user.UserName ?? user.Id;
-            IdentityRole? roleEntity = await _roleManager.FindByNameAsync(role);
-            if (roleEntity is null)
-            {
-                outcome = new RoleRemovalOutcome(RoleRemovalStatus.RoleNotFound, targetName, false, null);
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
-
-            bool isMember = await _dbContext.UserRoles.AnyAsync(
-                ur => ur.UserId == user.Id && ur.RoleId == roleEntity.Id, cancellationToken);
-            if (!isMember)
-            {
-                outcome = new RoleRemovalOutcome(RoleRemovalStatus.Succeeded, targetName, false, null);
-                await transaction.CommitAsync(cancellationToken);
-                return;
-            }
-
-            if (string.Equals(roleEntity.Name, protectedRoleName, StringComparison.OrdinalIgnoreCase))
-            {
-                bool removesOwnProtectedRole = !string.IsNullOrWhiteSpace(actingUserIdStr)
-                                               && string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal);
-                if (removesOwnProtectedRole)
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null)
                 {
-                    outcome = new RoleRemovalOutcome(RoleRemovalStatus.SelfDemotionBlocked, targetName, false, null);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
+                    await transaction.RollbackAsync(token);
+                    return new RoleRemovalOutcome(RoleRemovalStatus.UserNotFound, userIdStr, false, null);
                 }
 
-                int protectedMemberCount = await _dbContext.UserRoles
-                    .CountAsync(ur => ur.RoleId == roleEntity.Id, cancellationToken);
-                if (protectedMemberCount <= 1)
+                string targetName = user.UserName ?? user.Id;
+                IdentityRole? roleEntity = await _roleManager.FindByNameAsync(role);
+                if (roleEntity is null)
                 {
-                    outcome = new RoleRemovalOutcome(RoleRemovalStatus.LastProtectedMemberBlocked, targetName, false,
-                        null);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
+                    await transaction.RollbackAsync(token);
+                    return new RoleRemovalOutcome(RoleRemovalStatus.RoleNotFound, targetName, false, null);
                 }
-            }
 
-            IdentityResult result = await _userManager.RemoveFromRoleAsync(user, roleEntity.Name!);
-            if (!result.Succeeded)
-            {
-                string errorMessage = string.Join(" ", result.Errors.Select(e => e.Description));
-                outcome = new RoleRemovalOutcome(RoleRemovalStatus.ValidationFailed, targetName, false, errorMessage);
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
+                bool isMember = await _dbContext.UserRoles.AnyAsync(
+                    ur => ur.UserId == user.Id && ur.RoleId == roleEntity.Id, token);
+                if (!isMember)
+                {
+                    await transaction.CommitAsync(token);
+                    return new RoleRemovalOutcome(RoleRemovalStatus.Succeeded, targetName, false, null);
+                }
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            outcome = new RoleRemovalOutcome(RoleRemovalStatus.Succeeded, targetName, true, null);
-        });
+                if (string.Equals(roleEntity.Name, protectedRoleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (IsSelfAction(actingUserIdStr, user.Id))
+                    {
+                        await transaction.RollbackAsync(token);
+                        return new RoleRemovalOutcome(RoleRemovalStatus.SelfDemotionBlocked, targetName, false, null);
+                    }
 
-        return outcome;
+                    int protectedMemberCount = await _dbContext.UserRoles
+                        .CountAsync(ur => ur.RoleId == roleEntity.Id, token);
+                    if (protectedMemberCount <= 1)
+                    {
+                        await transaction.RollbackAsync(token);
+                        return new RoleRemovalOutcome(RoleRemovalStatus.LastProtectedMemberBlocked, targetName, false,
+                            null);
+                    }
+                }
+
+                IdentityResult result = await _userManager.RemoveFromRoleAsync(user, roleEntity.Name!);
+                if (!result.Succeeded)
+                {
+                    await transaction.RollbackAsync(token);
+                    return new RoleRemovalOutcome(RoleRemovalStatus.ValidationFailed, targetName, false,
+                        IdentityResultFormatting.FormatErrors(result));
+                }
+
+                await _dbContext.SaveChangesAsync(token);
+                await transaction.CommitAsync(token);
+                return new RoleRemovalOutcome(RoleRemovalStatus.Succeeded, targetName, true, null);
+            },
+            IsolationLevel.Serializable,
+            cancellationToken);
     }
 
-    public async Task<ClaimMutationOutcome> AddClaimAsync(
+    public Task<ClaimMutationOutcome> AddClaimAsync(
         UserId userId, UserClaim claim, CancellationToken cancellationToken = default)
     {
         string claimType = claim.Type ?? string.Empty;
         string claimValue = claim.Value ?? string.Empty;
         string userIdStr = userId.Value ?? string.Empty;
-        var outcome = new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            await using IDbContextTransaction transaction = await _dbContext.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken);
-
-            bool alreadyExists = await _dbContext.UserClaims.AnyAsync(
-                claim => claim.UserId == userIdStr
-                         && claim.ClaimType == claimType
-                         && claim.ClaimValue == claimValue,
-                cancellationToken);
-            if (alreadyExists)
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                await transaction.RollbackAsync(cancellationToken);
-                outcome = new ClaimMutationOutcome(ClaimMutationStatus.AlreadyExists, targetName, null);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
 
-            IdentityResult result = await _userManager.AddClaimAsync(user, new Claim(claimType, claimValue));
-            if (!result.Succeeded)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                string errorMessage = string.Join(" ", result.Errors.Select(e => e.Description));
-                outcome = new ClaimMutationOutcome(ClaimMutationStatus.ValidationFailed, targetName, errorMessage);
-                return;
-            }
+                string targetName = user.UserName ?? user.Id;
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        bool alreadyExists = await _dbContext.UserClaims.AnyAsync(
+                            userClaim => userClaim.UserId == userIdStr
+                                         && userClaim.ClaimType == claimType
+                                         && userClaim.ClaimValue == claimValue,
+                            txToken);
+                        if (alreadyExists)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new ClaimMutationOutcome(ClaimMutationStatus.AlreadyExists, targetName, null);
+                        }
 
-            outcome = new ClaimMutationOutcome(ClaimMutationStatus.Applied, targetName, null);
-        });
+                        IdentityResult result = await _userManager.AddClaimAsync(user, new Claim(claimType, claimValue));
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new ClaimMutationOutcome(ClaimMutationStatus.ValidationFailed, targetName,
+                                IdentityResultFormatting.FormatErrors(result));
+                        }
 
-        return outcome;
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
+
+                        return new ClaimMutationOutcome(ClaimMutationStatus.Applied, targetName, null);
+                    },
+                    IsolationLevel.Serializable,
+                    token);
+            },
+            cancellationToken);
     }
 
-    public async Task<ClaimMutationOutcome> RemoveClaimAsync(
+    public Task<ClaimMutationOutcome> RemoveClaimAsync(
         UserId userId, UserClaim claim, CancellationToken cancellationToken = default)
     {
         string claimType = claim.Type ?? string.Empty;
         string claimValue = claim.Value ?? string.Empty;
         string userIdStr = userId.Value ?? string.Empty;
-        var outcome = new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
-
-            IdentityResult result = await _userManager.RemoveClaimAsync(user, new Claim(claimType, claimValue));
-            if (!result.Succeeded)
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                await transaction.RollbackAsync(cancellationToken);
-                string errorMessage = string.Join(" ", result.Errors.Select(e => e.Description));
-                outcome = new ClaimMutationOutcome(ClaimMutationStatus.ValidationFailed, targetName, errorMessage);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new ClaimMutationOutcome(ClaimMutationStatus.UserNotFound, userIdStr, null);
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                string targetName = user.UserName ?? user.Id;
 
-            outcome = new ClaimMutationOutcome(ClaimMutationStatus.Applied, targetName, null);
-        });
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        IdentityResult result =
+                            await _userManager.RemoveClaimAsync(user, new Claim(claimType, claimValue));
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new ClaimMutationOutcome(ClaimMutationStatus.ValidationFailed, targetName,
+                                IdentityResultFormatting.FormatErrors(result));
+                        }
 
-        return outcome;
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
+
+                        return new ClaimMutationOutcome(ClaimMutationStatus.Applied, targetName, null);
+                    },
+                    cancellationToken: token);
+            },
+            cancellationToken);
     }
 
-    public async Task<SecurityStampRotationOutcome> RotateSecurityStampAsync(
+    public Task<SecurityStampRotationOutcome> RotateSecurityStampAsync(
         UserActionContext context, CancellationToken cancellationToken = default)
     {
         UserId userId = context.Target;
         string userIdStr = userId.Value ?? string.Empty;
         string? actingUserIdStr = context.ActingUser?.Value;
-        var outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.UserNotFound, userIdStr);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.UserNotFound, userIdStr);
-
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null)
+        return AdminStoreTransactionRunner.ExecuteInTransactionAsync(
+            _dbContext,
+            async (transaction, token) =>
             {
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null)
+                {
+                    await transaction.RollbackAsync(token);
+                    return new SecurityStampRotationOutcome(SecurityStampRotationStatus.UserNotFound, userIdStr);
+                }
 
-            string targetName = user.UserName ?? user.Id;
-            if (!string.IsNullOrWhiteSpace(actingUserIdStr) &&
-                string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
-            {
-                outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.SelfActionBlocked, targetName);
-                await transaction.RollbackAsync(cancellationToken);
-                return;
-            }
+                string targetName = user.UserName ?? user.Id;
+                if (IsSelfAction(actingUserIdStr, user.Id))
+                {
+                    await transaction.RollbackAsync(token);
+                    return new SecurityStampRotationOutcome(SecurityStampRotationStatus.SelfActionBlocked, targetName);
+                }
 
-            IdentityResult stampResult = await _userManager.UpdateSecurityStampAsync(user);
-            if (!stampResult.Succeeded)
-                throw new InvalidOperationException("The user's security stamp could not be updated.");
+                IdentityResult stampResult = await _userManager.UpdateSecurityStampAsync(user);
+                if (!stampResult.Succeeded)
+                    throw new InvalidOperationException("The user's security stamp could not be updated.");
 
-            if (RotateSessionVersionIfMember(user))
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                if (RotateSessionVersionIfMember(user))
+                    await _dbContext.SaveChangesAsync(token);
 
-            await transaction.CommitAsync(cancellationToken);
-            outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.Succeeded, targetName);
-        });
-
-        return outcome;
+                await transaction.CommitAsync(token);
+                return new SecurityStampRotationOutcome(SecurityStampRotationStatus.Succeeded, targetName);
+            },
+            cancellationToken: cancellationToken);
     }
 
-    public async Task<PasswordResetOutcome> ResetPasswordAsync(
+    public Task<PasswordResetOutcome> ResetPasswordAsync(
         UserId userId, string newPassword, CancellationToken cancellationToken = default)
     {
         string userIdStr = userId.Value ?? string.Empty;
-        var outcome = new PasswordResetOutcome(PasswordResetStatus.UserNotFound, userIdStr, null);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new PasswordResetOutcome(PasswordResetStatus.UserNotFound, userIdStr, null);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
-
-            string token = await _userManager.GeneratePasswordResetTokenAsync(user);
-            IdentityResult result = await _userManager.ResetPasswordAsync(user, token, newPassword);
-
-            if (!result.Succeeded)
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                await transaction.RollbackAsync(cancellationToken);
-                string errorMessage = string.Join(" ", result.Errors.Select(e => e.Description));
-                outcome = new PasswordResetOutcome(PasswordResetStatus.ValidationFailed, targetName, errorMessage);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new PasswordResetOutcome(PasswordResetStatus.UserNotFound, userIdStr, null);
 
-            RotateSessionVersionIfMember(user);
+                string targetName = user.UserName ?? user.Id;
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        string resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
+                        IdentityResult result = await _userManager.ResetPasswordAsync(user, resetToken, newPassword);
 
-            outcome = new PasswordResetOutcome(PasswordResetStatus.Succeeded, targetName, null);
-        });
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new PasswordResetOutcome(PasswordResetStatus.ValidationFailed, targetName,
+                                IdentityResultFormatting.FormatErrors(result));
+                        }
 
-        return outcome;
+                        RotateSessionVersionIfMember(user);
+
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
+
+                        return new PasswordResetOutcome(PasswordResetStatus.Succeeded, targetName, null);
+                    },
+                    cancellationToken: token);
+            },
+            cancellationToken);
     }
 
-    public async Task<UserSuspendOutcome> SuspendUserAsync(
+    public Task<UserSuspendOutcome> SuspendUserAsync(
         UserActionContext context, CancellationToken cancellationToken = default)
     {
         UserId userId = context.Target;
         string userIdStr = userId.Value ?? string.Empty;
         string? actingUserIdStr = context.ActingUser?.Value;
-        var outcome = new UserSuspendOutcome(UserSuspendStatus.UserNotFound, userIdStr);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new UserSuspendOutcome(UserSuspendStatus.UserNotFound, userIdStr);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            if (!string.IsNullOrWhiteSpace(actingUserIdStr) &&
-                string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                outcome = new UserSuspendOutcome(UserSuspendStatus.SelfActionBlocked, targetName);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new UserSuspendOutcome(UserSuspendStatus.UserNotFound, userIdStr);
 
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+                string targetName = user.UserName ?? user.Id;
 
-            IdentityResult result = await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
-            if (!result.Succeeded)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                outcome = new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
-                return;
-            }
+                if (IsSelfAction(actingUserIdStr, user.Id))
+                    return new UserSuspendOutcome(UserSuspendStatus.SelfActionBlocked, targetName);
 
-            if (user.SessionVersion.HasValue)
-            {
-                Guid nextVersion = Guid.NewGuid();
-                while (nextVersion == user.SessionVersion.Value)
-                    nextVersion = Guid.NewGuid();
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        IdentityResult result =
+                            await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
+                        }
 
-                user.SessionVersion = nextVersion;
-            }
+                        if (user.SessionVersion.HasValue)
+                        {
+                            Guid nextVersion = Guid.NewGuid();
+                            while (nextVersion == user.SessionVersion.Value)
+                                nextVersion = Guid.NewGuid();
 
-            IdentityResult stampResult = await _userManager.UpdateSecurityStampAsync(user);
-            if (!stampResult.Succeeded)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                outcome = new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
-                return;
-            }
+                            user.SessionVersion = nextVersion;
+                        }
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                        IdentityResult stampResult = await _userManager.UpdateSecurityStampAsync(user);
+                        if (!stampResult.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
+                        }
 
-            outcome = new UserSuspendOutcome(UserSuspendStatus.Succeeded, targetName);
-        });
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
 
-        return outcome;
+                        return new UserSuspendOutcome(UserSuspendStatus.Succeeded, targetName);
+                    },
+                    cancellationToken: token);
+            },
+            cancellationToken);
     }
 
-    public async Task<UserDeleteOutcome> DeleteUserAsync(
+    public Task<UserDeleteOutcome> DeleteUserAsync(
         UserActionContext context, CancellationToken cancellationToken = default)
     {
         UserId userId = context.Target;
         string userIdStr = userId.Value ?? string.Empty;
         string? actingUserIdStr = context.ActingUser?.Value;
-        var outcome = new UserDeleteOutcome(UserDeleteStatus.UserNotFound, userIdStr);
 
-        IExecutionStrategy strategy = _dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            _dbContext.ChangeTracker.Clear();
-            outcome = new UserDeleteOutcome(UserDeleteStatus.UserNotFound, userIdStr);
-
-            ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
-            if (user is null) return;
-
-            string targetName = user.UserName ?? user.Id;
-
-            if (!string.IsNullOrWhiteSpace(actingUserIdStr) &&
-                string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
+        return AdminStoreTransactionRunner.ExecuteAsync(
+            _dbContext,
+            async token =>
             {
-                outcome = new UserDeleteOutcome(UserDeleteStatus.SelfActionBlocked, targetName);
-                return;
-            }
+                ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
+                if (user is null) return new UserDeleteOutcome(UserDeleteStatus.UserNotFound, userIdStr);
 
-            await using IDbContextTransaction transaction =
-                await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+                string targetName = user.UserName ?? user.Id;
 
-            IdentityResult result = await _userManager.DeleteAsync(user);
-            if (!result.Succeeded)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                outcome = new UserDeleteOutcome(UserDeleteStatus.ValidationFailed, targetName);
-                return;
-            }
+                if (IsSelfAction(actingUserIdStr, user.Id))
+                    return new UserDeleteOutcome(UserDeleteStatus.SelfActionBlocked, targetName);
 
-            // Note: Since DeleteAsync doesn't always automatically persist everything depending on how UserManager is configured, 
-            // ensure DB is saved.
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                return await AdminStoreTransactionRunner.WithTransactionAsync(
+                    _dbContext,
+                    async (transaction, txToken) =>
+                    {
+                        IdentityResult result = await _userManager.DeleteAsync(user);
+                        if (!result.Succeeded)
+                        {
+                            await transaction.RollbackAsync(txToken);
+                            return new UserDeleteOutcome(UserDeleteStatus.ValidationFailed, targetName);
+                        }
 
-            outcome = new UserDeleteOutcome(UserDeleteStatus.Succeeded, targetName);
-        });
+                        // Note: Since DeleteAsync doesn't always automatically persist everything depending on how UserManager is configured, 
+                        // ensure DB is saved.
+                        await _dbContext.SaveChangesAsync(txToken);
+                        await transaction.CommitAsync(txToken);
 
-        return outcome;
+                        return new UserDeleteOutcome(UserDeleteStatus.Succeeded, targetName);
+                    },
+                    cancellationToken: token);
+            },
+            cancellationToken);
     }
+
+    private static bool IsSelfAction(string? actingUserId, string targetUserId) =>
+        !string.IsNullOrWhiteSpace(actingUserId) &&
+        string.Equals(actingUserId, targetUserId, StringComparison.Ordinal);
 
     private static bool RotateSessionVersionIfMember(ApplicationUser user)
     {
