@@ -167,4 +167,149 @@ public class AriaValidationTagHelperTests
         helper.Process(new TagHelperContext("span", new TagHelperAttributeList { { "id", "role-name-error" } }, new Dictionary<object, object>(), "b"), withId);
         Assert.Equal("role-name-error", withId.Attributes["id"].Value);
     }
+
+    private static (ValidationSummaryGuardTagHelper Helper, TagHelperContext Context, TagHelperOutput Output) CreateValidationSummary(
+        ValidationSummary mode,
+        Action<ModelStateDictionary>? configureModelState = null,
+        string cssClasses = "validation-summary alert-panel alert-danger")
+    {
+        var metadataProvider = new EmptyModelMetadataProvider();
+        var viewData = new ViewDataDictionary(metadataProvider, new ModelStateDictionary());
+        var viewContext = new ViewContext
+        {
+            ViewData = viewData
+        };
+        configureModelState?.Invoke(viewContext.ModelState);
+
+        var helper = new ValidationSummaryGuardTagHelper
+        {
+            ValidationSummary = mode,
+            ViewContext = viewContext
+        };
+
+        var inputAttributes = new TagHelperAttributeList
+        {
+            { "role", "alert" },
+            { "class", cssClasses }
+        };
+        var outputAttributes = new TagHelperAttributeList
+        {
+            { "role", "alert" },
+            { "class", cssClasses }
+        };
+
+        var context = new TagHelperContext("div", inputAttributes, new Dictionary<object, object>(), "summary");
+        var output = new TagHelperOutput(
+            "div",
+            outputAttributes,
+            (_, _) => Task.FromResult<TagHelperContent>(new DefaultTagHelperContent()));
+        output.Content.SetHtmlContent("<ul><li>Error</li></ul>");
+
+        return (helper, context, output);
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_RunsAfterMvcValidationSummaryTagHelper()
+    {
+        var helper = new ValidationSummaryGuardTagHelper();
+
+        Assert.True(helper.Order > -1000);
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_ModelOnly_WhenValid_SuppressesOutput()
+    {
+        var (helper, context, output) = CreateValidationSummary(ValidationSummary.ModelOnly);
+
+        helper.Process(context, output);
+
+        Assert.True(output.IsContentModified);
+        Assert.Null(output.TagName);
+        Assert.Equal(string.Empty, output.Content.GetContent());
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_ModelOnly_WithFieldOnlyErrors_SuppressesOutput()
+    {
+        var (helper, context, output) = CreateValidationSummary(
+            ValidationSummary.ModelOnly,
+            ms => ms.AddModelError("Input.Name", "Name is required."));
+
+        helper.Process(context, output);
+
+        Assert.True(output.IsContentModified);
+        Assert.Null(output.TagName);
+        Assert.Equal(string.Empty, output.Content.GetContent());
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_ModelOnly_WithModelLevelError_RendersAndPreservesClasses()
+    {
+        var (helper, context, output) = CreateValidationSummary(
+            ValidationSummary.ModelOnly,
+            ms => ms.AddModelError(string.Empty, "Unable to save changes."),
+            cssClasses: "validation-summary form-error-summary");
+
+        helper.Process(context, output);
+
+        Assert.Equal("div", output.TagName);
+        Assert.Equal("alert", output.Attributes["role"].Value);
+        Assert.Equal("validation-summary form-error-summary", output.Attributes["class"].Value);
+        Assert.Equal("<ul><li>Error</li></ul>", output.Content.GetContent());
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_All_WhenValid_SuppressesOutput()
+    {
+        var (helper, context, output) = CreateValidationSummary(ValidationSummary.All);
+
+        helper.Process(context, output);
+
+        Assert.True(output.IsContentModified);
+        Assert.Null(output.TagName);
+        Assert.Equal(string.Empty, output.Content.GetContent());
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_All_WithFieldError_RendersAndPreservesClasses()
+    {
+        var (helper, context, output) = CreateValidationSummary(
+            ValidationSummary.All,
+            ms => ms.AddModelError("Email", "Email is required."),
+            cssClasses: "validation-summary alert-panel alert-danger");
+
+        helper.Process(context, output);
+
+        Assert.Equal("div", output.TagName);
+        Assert.Equal("alert", output.Attributes["role"].Value);
+        Assert.Equal("validation-summary alert-panel alert-danger", output.Attributes["class"].Value);
+        Assert.Equal("<ul><li>Error</li></ul>", output.Content.GetContent());
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_All_WithModelLevelError_RendersAndPreservesClasses()
+    {
+        var (helper, context, output) = CreateValidationSummary(
+            ValidationSummary.All,
+            ms => ms.AddModelError(string.Empty, "Invalid credentials."));
+
+        helper.Process(context, output);
+
+        Assert.Equal("div", output.TagName);
+        Assert.Equal("alert", output.Attributes["role"].Value);
+        Assert.Equal("validation-summary alert-panel alert-danger", output.Attributes["class"].Value);
+    }
+
+    [Fact]
+    public void ValidationSummaryGuardTagHelper_None_WithErrors_SuppressesOutput()
+    {
+        var (helper, context, output) = CreateValidationSummary(
+            ValidationSummary.None,
+            ms => ms.AddModelError(string.Empty, "Some error."));
+
+        helper.Process(context, output);
+
+        Assert.True(output.IsContentModified);
+        Assert.Null(output.TagName);
+    }
 }

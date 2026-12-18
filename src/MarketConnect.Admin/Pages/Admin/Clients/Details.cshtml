@@ -181,6 +181,7 @@
                 <label for="delete-confirmation" class="field-label">Type <code>DELETE</code> to confirm</label>
                 <input id="delete-confirmation" asp-for="DeleteConfirmation" class="form-control" autocomplete="off"
                        disabled="@(!Model.Client.CanDelete)"/>
+                <span asp-validation-for="DeleteConfirmation" class="field-validation-error"></span>
                 <button type="submit" class="btn-danger-outline" disabled="@(!Model.Client.CanDelete)">
                     Delete client
                 </button>

@@ -201,6 +201,7 @@
                         <input type="text" id="deleteConfirmInput" asp-for="DeleteConfirmation" class="form-control form-control-grow"
                                placeholder="Type DELETE to confirm" aria-describedby="delete-user-desc" required/>
                     </div>
+                    <span asp-validation-for="DeleteConfirmation" class="field-validation-error"></span>
                     <button type="submit" class="btn-danger" disabled="@Model.Account.IsCurrentUser">
                         Delete User
                     </button>

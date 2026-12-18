@@ -133,3 +133,44 @@ public sealed class ValidationMessageIdTagHelper : TagHelper
         output.Attributes.SetAttribute("id", AriaValidationTagHelper.GetErrorId(fullName));
     }
 }
+
+/// <summary>
+///     Suppresses <c>div[asp-validation-summary]</c> elements when <see cref="ModelStateDictionary"/>
+///     contains no errors matching the configured <see cref="ValidationSummary"/> mode, preventing
+///     empty <c>role="alert"</c> containers from being rendered.
+/// </summary>
+[HtmlTargetElement("div", Attributes = "asp-validation-summary")]
+public sealed class ValidationSummaryGuardTagHelper : TagHelper
+{
+    public override int Order => 1000;
+
+    [HtmlAttributeName("asp-validation-summary")]
+    public ValidationSummary ValidationSummary { get; set; }
+
+    [HtmlAttributeNotBound]
+    [ViewContext]
+    public ViewContext ViewContext { get; set; } = null!;
+
+    public override void Process(TagHelperContext context, TagHelperOutput output)
+    {
+        if (ViewContext is null)
+        {
+            return;
+        }
+
+        bool hasErrors = ValidationSummary switch
+        {
+            ValidationSummary.None => false,
+            ValidationSummary.ModelOnly =>
+                ViewContext.ModelState.TryGetValue(string.Empty, out ModelStateEntry? entry) &&
+                entry.Errors.Count > 0,
+            ValidationSummary.All => !ViewContext.ModelState.IsValid,
+            _ => false
+        };
+
+        if (!hasErrors)
+        {
+            output.SuppressOutput();
+        }
+    }
+}

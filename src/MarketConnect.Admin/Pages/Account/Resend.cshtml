@@ -13,8 +13,10 @@ else
         <div asp-validation-summary="All" role="alert"></div>
         <label asp-for="Email"></label>
         <input asp-for="Email" class="form-control" autocomplete="username" required />
+        <span asp-validation-for="Email" class="field-validation-error"></span>
         <label asp-for="Password"></label>
         <input asp-for="Password" class="form-control" autocomplete="current-password" required />
+        <span asp-validation-for="Password" class="field-validation-error"></span>
         <button class="btn-primary" type="submit">Send replacement email</button>
     </form>
 }

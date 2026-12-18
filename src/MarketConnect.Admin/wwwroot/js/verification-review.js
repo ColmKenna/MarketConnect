@@ -146,11 +146,21 @@
 
     form.onsubmit = event => {
         const action = event.submitter.value;
+        const errorEl = form.querySelector('#decision-error');
         if ((action === 'Approve' && !form.confirmed.checked) ||
             (action === 'Reject' && (!form.reason.value || (form.reason.value === 'Other' && !form.note.value.trim())))) {
             event.preventDefault();
-            form.querySelector('[role=alert]').textContent = 'Confirm checks to approve or choose a reason and explain Other to reject.';
+            if (errorEl) {
+                errorEl.textContent = 'Confirm checks to approve or choose a reason and explain Other to reject.';
+                errorEl.setAttribute('role', 'alert');
+                errorEl.hidden = false;
+            }
         } else {
+            if (errorEl) {
+                errorEl.textContent = '';
+                errorEl.removeAttribute('role');
+                errorEl.hidden = true;
+            }
             done = true;
             cancelScheduled();
         }
