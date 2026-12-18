@@ -25,7 +25,7 @@ public class CloneModel(
         if (string.IsNullOrWhiteSpace(SourceClientId))
             return RedirectToPage("./Index");
 
-        ClientDetailsModel? sourceClient = await LoadSourceClientAsync(cancellationToken);
+        ClientBasicsModel? sourceClient = await LoadSourceClientAsync(cancellationToken);
         if (sourceClient is null)
             return NotFound();
 
@@ -41,7 +41,7 @@ public class CloneModel(
         if (string.IsNullOrWhiteSpace(SourceClientId))
             return RedirectToPage("./Index");
 
-        ClientDetailsModel? sourceClient = await LoadSourceClientAsync(cancellationToken);
+        ClientBasicsModel? sourceClient = await LoadSourceClientAsync(cancellationToken);
         if (sourceClient is null)
             return NotFound();
 
@@ -73,10 +73,10 @@ public class CloneModel(
         return RedirectToPage("./Create", new { clientId = result.ClientId });
     }
 
-    private async Task<ClientDetailsModel?> LoadSourceClientAsync(CancellationToken cancellationToken)
+    private async Task<ClientBasicsModel?> LoadSourceClientAsync(CancellationToken cancellationToken)
     {
-        ClientDetailsModel? sourceClient =
-            await _clientOverviewService.GetClientDetailsAsync(ClientId.Create(SourceClientId), cancellationToken);
+        ClientBasicsModel? sourceClient =
+            await _clientOverviewService.GetClientBasicsAsync(ClientId.Create(SourceClientId), cancellationToken);
         if (sourceClient is not null)
             SourceClientName = sourceClient.ClientName ?? SourceClientId;
 

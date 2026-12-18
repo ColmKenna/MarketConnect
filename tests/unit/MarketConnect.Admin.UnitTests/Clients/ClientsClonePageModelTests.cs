@@ -13,13 +13,12 @@ namespace MarketConnect.Admin.Tests.Clients;
 
 public class ClientsClonePageModelTests
 {
-    private static ClientDetailsModel SourceClient() => new()
+    private static ClientBasicsModel SourceClient() => new()
     {
         ClientId = ClientId.Create("source-client"),
         ClientName = "Source Client",
         Description = "Source description",
-        ClientType = "Web",
-        AllowedGrantTypes = "authorization_code"
+        Enabled = true
     };
 
     private static CloneModel CreateModel(
@@ -49,7 +48,7 @@ public class ClientsClonePageModelTests
         var createService = new Mock<IClientCreateService>();
         var detailsService = new Mock<IClientOverviewService>();
         detailsService.Setup(s =>
-                s.GetClientDetailsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
+                s.GetClientBasicsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SourceClient());
         CloneModel model = CreateModel(createService, detailsService);
         model.SourceClientId = "source-client";
@@ -68,8 +67,8 @@ public class ClientsClonePageModelTests
     {
         var createService = new Mock<IClientCreateService>();
         var detailsService = new Mock<IClientOverviewService>();
-        detailsService.Setup(s => s.GetClientDetailsAsync(ClientId.Create("missing"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ClientDetailsModel?)null);
+        detailsService.Setup(s => s.GetClientBasicsAsync(ClientId.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ClientBasicsModel?)null);
         CloneModel model = CreateModel(createService, detailsService);
         model.SourceClientId = "missing";
 
@@ -90,7 +89,7 @@ public class ClientsClonePageModelTests
             .ReturnsAsync(ClientCreateResult.Failed("ClientId", "A client with this ID already exists."));
         var detailsService = new Mock<IClientOverviewService>();
         detailsService.Setup(s =>
-                s.GetClientDetailsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
+                s.GetClientBasicsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SourceClient());
         CloneModel model = CreateModel(createService, detailsService);
         model.SourceClientId = "source-client";
@@ -113,7 +112,7 @@ public class ClientsClonePageModelTests
             .ReturnsAsync(ClientCreateResult.Succeeded("target-client", "plaintext-secret"));
         var detailsService = new Mock<IClientOverviewService>();
         detailsService.Setup(s =>
-                s.GetClientDetailsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
+                s.GetClientBasicsAsync(ClientId.Create("source-client"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SourceClient());
         var revealService = new Mock<ISecretRevealService>();
         revealService.Setup(s =>
