@@ -7,6 +7,20 @@
     const RENEW_INTERVAL_MS = 5 * 60_000;
     const REQUEST_TIMEOUT_MS = 10_000;
 
+    const CLOSED_MESSAGE = 'Review closed.';
+
+    const announceClosed = () => {
+        if (typeof globalThis.announceStatus === 'function') {
+            globalThis.announceStatus(CLOSED_MESSAGE, 'assertive');
+            return;
+        }
+        // Fall back to the shared assertive live region when admin.js is not loaded on this page.
+        const region = document.getElementById('live-status-assertive');
+        if (!region) return;
+        region.textContent = '';
+        setTimeout(() => { region.textContent = CLOSED_MESSAGE; }, 50);
+    };
+
     const proof = () => {
         const data = new FormData(form);
         for (const key of ['note', 'reason', 'confirmed']) data.delete(key);
@@ -31,7 +45,17 @@
         done = true;
         pendingVisibleCheck = false;
         cancelScheduled();
-        viewer.replaceChildren('Review closed.');
+
+        const alreadyClosed = viewer.dataset.closed === 'true';
+        viewer.dataset.closed = 'true';
+        const heading = document.createElement('h1');
+        heading.tabIndex = -1;
+        heading.textContent = CLOSED_MESSAGE;
+        viewer.replaceChildren(heading);
+        if (!alreadyClosed) {
+            heading.focus();
+            announceClosed();
+        }
     };
 
     for (const event of ['pointerdown', 'keydown', 'scroll']) {

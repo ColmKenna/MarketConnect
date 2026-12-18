@@ -131,6 +131,9 @@ function createHarness({hidden = false, pageCount = 0, fetchImpl} = {}) {
         }
     };
 
+    const liveRegion = {textContent: ''};
+    const focused = [];
+
     const pagesEl = {
         append(node) {
             appendedPages.push(node);
@@ -144,6 +147,19 @@ function createHarness({hidden = false, pageCount = 0, fetchImpl} = {}) {
             if (selector === '#viewer') return viewer;
             if (selector === '#pages') return pagesEl;
             return null;
+        },
+        getElementById(id) {
+            return id === 'live-status-assertive' ? liveRegion : null;
+        },
+        createElement(tag) {
+            return {
+                tagName: tag.toUpperCase(),
+                tabIndex: 0,
+                textContent: '',
+                focus() {
+                    focused.push(this);
+                }
+            };
         },
         addEventListener(type, fn) {
             if (!documentListeners.has(type)) documentListeners.set(type, []);
@@ -211,6 +227,8 @@ function createHarness({hidden = false, pageCount = 0, fetchImpl} = {}) {
         document,
         form,
         viewer,
+        liveRegion,
+        focused,
         buttons,
         alertEl,
         beacons,
@@ -367,6 +385,16 @@ test('returning to visible while a Pulse is in flight queues one follow-up check
     assert.equal(maxInFlight, 1);
 });
 
+function assertReviewClosed(h) {
+    assert.equal(h.viewer.children.length, 1);
+    const [heading] = h.viewer.children;
+    assert.equal(heading.tagName, 'H1');
+    assert.equal(heading.textContent, 'Review closed.');
+    assert.equal(heading.tabIndex, -1);
+    assert.deepEqual(h.focused, [heading]);
+    assert.equal(h.viewer.dataset.closed, 'true');
+}
+
 test('HTTP 403 clears viewer to Review closed. and halts further polling', async () => {
     let calls = 0;
     const h = createHarness({
@@ -381,7 +409,12 @@ test('HTTP 403 clears viewer to Review closed. and halts further polling', async
 
     await h.clock.advance(30_000);
     assert.equal(calls, 1);
-    assert.deepEqual(h.viewer.children, ['Review closed.']);
+    assertReviewClosed(h);
+
+    // The closed message is announced through the assertive live region after the clear-then-set delay.
+    assert.equal(h.liveRegion.textContent, '');
+    await h.clock.advance(60);
+    assert.equal(h.liveRegion.textContent, 'Review closed.');
 
     // Subsequent time and visibility changes must not send any more requests.
     await h.clock.advance(120_000);
@@ -404,7 +437,7 @@ test('pagehide sends Exit beacon without decision fields and clears viewer', asy
     assert.equal(h.beacons[0].data.has('note'), false);
     assert.equal(h.beacons[0].data.has('reason'), false);
     assert.equal(h.beacons[0].data.has('confirmed'), false);
-    assert.deepEqual(h.viewer.children, ['Review closed.']);
+    assertReviewClosed(h);
 
     // No further polling after pagehide.
     await h.clock.advance(60_000);
