@@ -31,9 +31,13 @@ function applyTemplate(templateName) {
         return;
     }
 
-    document.getElementById('resource-name').value = template.name;
-    document.getElementById('resource-display-name').value = template.displayName;
-    document.getElementById('resource-description').value = template.description;
+    const nameInput = document.getElementById('resource-name');
+    const displayNameInput = document.getElementById('resource-display-name');
+    const descriptionInput = document.getElementById('resource-description');
+
+    if (nameInput) nameInput.value = template.name;
+    if (displayNameInput) displayNameInput.value = template.displayName;
+    if (descriptionInput) descriptionInput.value = template.description;
 
     updateClaimsDisplay(template.claims);
 }
@@ -42,6 +46,10 @@ function updateClaimsDisplay(claims) {
     const claimsList = document.getElementById('claims-list');
     const noClaimsMessage = document.getElementById('no-claims-message');
     const form = document.getElementById('create-resource-form');
+
+    if (!claimsList || !noClaimsMessage || !form) {
+        return;
+    }
 
     if (claims && claims.length > 0) {
         claimsList.innerHTML = claims.map(claim =>
@@ -65,17 +73,22 @@ function updateClaimsDisplay(claims) {
     }
 }
 
-const presetCards = document.querySelectorAll('.preset-card');
-presetCards.forEach(card => {
-    card.addEventListener('click', function () {
-        if (typeof syncPresetSelection === 'function') {
-            syncPresetSelection(presetCards, this);
-        } else {
-            presetCards.forEach(item => {
-                const selected = item === this;
-                item.classList.toggle('active', selected);
-                item.setAttribute('aria-pressed', String(selected));
-            });
-        }
-    });
+document.addEventListener('click', event => {
+    const card = event.target?.closest?.('.preset-card[data-template]');
+    if (!card) {
+        return;
+    }
+
+    const presetCards = document.querySelectorAll('.preset-card');
+    if (typeof syncPresetSelection === 'function') {
+        syncPresetSelection(presetCards, card);
+    } else {
+        presetCards.forEach(item => {
+            const selected = item === card;
+            item.classList.toggle('active', selected);
+            item.setAttribute('aria-pressed', String(selected));
+        });
+    }
+
+    applyTemplate(card.dataset.template);
 });

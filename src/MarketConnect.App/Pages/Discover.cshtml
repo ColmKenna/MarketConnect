@@ -2,7 +2,7 @@
 @model MarketConnect.App.Pages.DiscoverModel
 @{ ViewData["Title"] = "Discover"; }
 <h1>Discover nearby</h1>
-<form method="get" onsubmit="document.getElementById('searching').textContent='Searching nearby…'">
+<form method="get" data-discover-form>
     <label>Town or locality <span class="required" aria-hidden="true">*</span><input asp-for="AreaName" list="towns" required autocomplete="off" /></label>
     <span asp-validation-for="AreaName" id="AreaName-error"></span>
     <partial name="_Locality" />
@@ -42,4 +42,8 @@
         </nav>
     }
     <partial name="_Prompt" model="Model.Viewer" />
+}
+@section Scripts {
+    <script src="~/js/locality.js" asp-append-version="true"></script>
+    <script src="~/js/discover.js" asp-append-version="true"></script>
 }

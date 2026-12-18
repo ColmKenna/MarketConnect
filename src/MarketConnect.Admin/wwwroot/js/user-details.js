@@ -8,6 +8,13 @@ function confirmDelete(form) {
     return true;
 }
 
+document.addEventListener('submit', event => {
+    const form = event.target?.closest?.('form[data-confirm-delete-form]');
+    if (form && !confirmDelete(form)) {
+        event.preventDefault();
+    }
+});
+
 document.addEventListener('DOMContentLoaded', () => {
     wireQueryStringTabs(document.getElementById('user-details-tabs'), 'overview');
 });

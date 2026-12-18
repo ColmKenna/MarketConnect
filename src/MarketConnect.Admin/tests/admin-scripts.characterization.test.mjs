@@ -668,3 +668,82 @@ test('client-presets.js does not define a duplicate copySecretToClipboard handle
 
     assert.equal(typeof dom.window.copySecretToClipboard, 'undefined');
 });
+
+test('sidebar-preload.js applies collapsed class before paint and admin.js has no dead preload class references', async () => {
+    const preloadScript = await readProjectFile('wwwroot/js/sidebar-preload.js');
+    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    assert.equal(adminScript.includes('sidebar-collapsed-preload'), false);
+
+    const dom = createDom('<button id="burger"></button>');
+    dom.window.localStorage.setItem('admin_sidebar_collapsed', 'true');
+    dom.window.eval(preloadScript);
+    assert.equal(dom.window.document.body.classList.contains('collapsed'), true);
+});
+
+test('clicking [data-action="close-modal"] with admin.js and client-secrets.js invokes close() once', async () => {
+    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const secretsScript = await readProjectFile('wwwroot/js/client-secrets.js');
+    const dom = createDom(`
+        <dialog id="revoke-secret-modal">
+            <button type="button" data-action="close-modal">Cancel</button>
+        </dialog>
+    `);
+    const modal = dom.window.document.getElementById('revoke-secret-modal');
+    let closeCalls = 0;
+    modal.close = () => {
+        closeCalls += 1;
+    };
+
+    dom.window.eval(secretsScript);
+    await executeDomReadyScript(dom, adminScript);
+
+    dom.window.document.querySelector('[data-action="close-modal"]').click();
+    assert.equal(closeCalls, 1);
+});
+
+test('admin.js cancels click when [data-confirm] is declined', async () => {
+    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom('<button id="delete-role" type="submit" data-confirm="Delete role?">Delete</button>');
+    let confirmPrompt = null;
+    dom.window.confirm = message => {
+        confirmPrompt = message;
+        return false;
+    };
+
+    await executeDomReadyScript(dom, adminScript);
+
+    const button = dom.window.document.getElementById('delete-role');
+    const event = new dom.window.MouseEvent('click', {bubbles: true, cancelable: true});
+    button.dispatchEvent(event);
+
+    assert.equal(confirmPrompt, 'Delete role?');
+    assert.equal(event.defaultPrevented, true);
+});
+
+test('user-details.js validates DELETE on delegated submit of [data-confirm-delete-form]', async () => {
+    const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
+    const script = await readProjectFile('wwwroot/js/user-details.js');
+    const dom = createDom(`
+        <form id="delete-form" data-confirm-delete-form>
+            <input id="deleteConfirmInput" value="NOPE" />
+        </form>
+    `);
+    let alertMessage = null;
+    dom.window.alert = message => {
+        alertMessage = message;
+    };
+
+    dom.window.eval(tabQueryScript);
+    await executeDomReadyScript(dom, script);
+
+    const form = dom.window.document.getElementById('delete-form');
+    const badSubmit = new dom.window.Event('submit', {bubbles: true, cancelable: true});
+    form.dispatchEvent(badSubmit);
+    assert.equal(badSubmit.defaultPrevented, true);
+    assert.equal(alertMessage, 'You must type DELETE to confirm.');
+
+    dom.window.document.getElementById('deleteConfirmInput').value = 'DELETE';
+    const okSubmit = new dom.window.Event('submit', {bubbles: true, cancelable: true});
+    form.dispatchEvent(okSubmit);
+    assert.equal(okSubmit.defaultPrevented, false);
+});

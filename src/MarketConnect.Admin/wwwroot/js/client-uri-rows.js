@@ -1,24 +1,41 @@
-function addUriRow(containerId, inputName, placeholder) {
+function addUriRow(containerId, inputName, placeholder, ariaLabel) {
     const container = document.getElementById(containerId);
+    if (!container) {
+        return;
+    }
+
     const div = document.createElement('div');
     div.className = 'uri-input-row';
-    div.style.display = 'flex';
-    div.style.gap = '8px';
-    div.style.marginBottom = '8px';
 
-    const label = inputName.includes('PostLogout') ? 'Post-logout redirect URI' :
-                  inputName.includes('Cors') ? 'Allowed CORS origin' : 'Redirect URI';
+    const label = ariaLabel || (
+        inputName.includes('PostLogout') ? 'Post-logout redirect URI' :
+        inputName.includes('Cors') ? 'Allowed CORS origin' : 'Redirect URI'
+    );
+
+    const input = document.createElement('input');
+    input.type = 'url';
+    input.name = inputName;
+    input.className = 'form-control';
+    input.placeholder = placeholder;
+    input.setAttribute('aria-label', label);
 
     // _UriInputSection names the group's single validation message after the
     // container, so an added row can describe itself the same way the server
     // rendered rows do.
     const errorId = `${containerId}-error`;
-    const describedBy = document.getElementById(errorId) ? ` aria-describedby="${errorId}"` : '';
+    if (document.getElementById(errorId)) {
+        input.setAttribute('aria-describedby', errorId);
+    }
 
-    div.innerHTML = `
-        <input type="url" name="${inputName}" class="form-control" placeholder="${placeholder}" aria-label="${label}"${describedBy} />
-        <button type="button" class="btn-danger btn-sm" onclick="removeUriRow(this)" aria-label="Remove URI">&times;</button>
-    `;
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'btn-danger btn-sm';
+    removeButton.setAttribute('data-action', 'remove-uri-row');
+    removeButton.setAttribute('aria-label', ariaLabel ? `Remove ${ariaLabel.toLowerCase()}` : 'Remove URI');
+    removeButton.textContent = '\u00d7';
+
+    div.appendChild(input);
+    div.appendChild(removeButton);
     container.appendChild(div);
 }
 
@@ -40,3 +57,21 @@ function removeUriRow(button) {
 
     row.remove();
 }
+
+document.addEventListener('click', event => {
+    const addButton = event.target?.closest?.('[data-action="add-uri-row"]');
+    if (addButton) {
+        addUriRow(
+            addButton.dataset.containerId,
+            addButton.dataset.inputName,
+            addButton.dataset.placeholder,
+            addButton.dataset.ariaLabel
+        );
+        return;
+    }
+
+    const removeButton = event.target?.closest?.('[data-action="remove-uri-row"]');
+    if (removeButton) {
+        removeUriRow(removeButton);
+    }
+});

@@ -71,7 +71,7 @@
                                 <button type="submit" class="btn-sm btn-secondary text-danger"
                                         aria-label="@ActionLabels.For("Delete", $"role {item.Name}")"
                                         disabled="@item.IsProtected"
-                                        onclick="return confirm('Are you sure you want to delete this role?');">Delete
+                                        data-confirm="Are you sure you want to delete this role?">Delete
                                 </button>
                                 @if (item.IsProtected)
                                 {

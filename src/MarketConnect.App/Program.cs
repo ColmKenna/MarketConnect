@@ -41,6 +41,7 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     context.Response.ContentType = "text/html";
     await context.Response.WriteAsync("<h1>MarketConnect is temporarily unavailable</h1><a href='/'>Try again</a>");
 }));
+app.UseStaticFiles();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
