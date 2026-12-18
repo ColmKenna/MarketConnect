@@ -170,7 +170,8 @@ public static class MemberClient
 }
 
 public sealed class MemberProfileService(UserManager<ApplicationUser> users,
-    IUserClaimsPrincipalFactory<ApplicationUser> claims, ILogger<ProfileService<ApplicationUser>> logger)
+    IUserClaimsPrincipalFactory<ApplicationUser> claims, ILogger<ProfileService<ApplicationUser>> logger,
+    TimeProvider clock)
     : ProfileService<ApplicationUser>(users, claims, logger)
 {
     public override async Task IsActiveAsync(IsActiveContext context, CancellationToken cancellationToken)
@@ -191,6 +192,7 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
 
         ApplicationUser? user = await UserManager.FindByIdAsync(subjectId);
         context.IsActive = user is { EmailConfirmed: true, RegistrationConsentUtc: not null, Email: not null, SessionVersion: { } current }
+            && !(user.LockoutEnd > clock.GetUtcNow())
             && string.Equals(boundVersion, current.ToString("N"), StringComparison.Ordinal);
     }
 
@@ -206,6 +208,7 @@ public sealed class MemberProfileService(UserManager<ApplicationUser> users,
         string? boundVersion = context.Subject.FindFirst(MemberClient.SessionVersionClaim)?.Value;
         if (string.IsNullOrEmpty(boundVersion)
             || user is not { EmailConfirmed: true, RegistrationConsentUtc: not null, Email: not null, SessionVersion: { } current }
+            || user.LockoutEnd > clock.GetUtcNow()
             || !string.Equals(boundVersion, current.ToString("N"), StringComparison.Ordinal))
             return;
 
