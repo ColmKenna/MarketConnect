@@ -502,8 +502,7 @@ public sealed class EfIdentityUserAdministrationStore(
                             return new UserDeleteOutcome(UserDeleteStatus.ValidationFailed, targetName);
                         }
 
-                        // Note: Since DeleteAsync doesn't always automatically persist everything depending on how UserManager is configured, 
-                        // ensure DB is saved.
+                        // Persist pending changes when the user store has automatic saves disabled.
                         await _dbContext.SaveChangesAsync(txToken);
                         await transaction.CommitAsync(txToken);
 

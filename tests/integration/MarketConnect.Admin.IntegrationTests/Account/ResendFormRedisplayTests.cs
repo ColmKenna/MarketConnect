@@ -52,7 +52,9 @@ public sealed class ResendFormRedisplayTests(AdminWebFactory factory) : IClassFi
         Assert.NotNull(summary);
         Assert.False(string.IsNullOrWhiteSpace(summary!.TextContent));
         Assert.DoesNotContain("Invalid email or password.", summary.TextContent, StringComparison.Ordinal);
-        Assert.Null(postDocument.QuerySelector("[role='status']"));
+        Assert.All(postDocument.QuerySelectorAll("[role='status']"),
+            status => Assert.True(string.IsNullOrWhiteSpace(status.TextContent)));
+        Assert.DoesNotContain("Check your inbox.", postDocument.Body!.TextContent, StringComparison.Ordinal);
     }
 
     private static async Task<IDocument> GetDocumentAsync(HttpResponseMessage response)

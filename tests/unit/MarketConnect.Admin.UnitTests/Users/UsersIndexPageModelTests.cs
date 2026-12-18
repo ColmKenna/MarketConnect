@@ -188,6 +188,7 @@ public class UsersIndexPageModelTests
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             Filter = "sales",
             PageNumber = 3
         };
@@ -208,6 +209,7 @@ public class UsersIndexPageModelTests
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             Filter = "sales",
             PageNumber = 2
         };
@@ -228,6 +230,7 @@ public class UsersIndexPageModelTests
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             Filter = "sales",
             PageNumber = 0
         };

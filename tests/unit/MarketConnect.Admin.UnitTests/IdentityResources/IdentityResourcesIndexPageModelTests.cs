@@ -174,6 +174,7 @@ public class IdentityResourcesIndexPageModelTests
 
         var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             Filter = "open",
             PageNumber = 2
         };

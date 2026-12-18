@@ -299,10 +299,12 @@ public sealed class StructuredValidationAndRetryTests(RequestSite site)
         }));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
 
-        string html = await failed.Content.ReadAsStringAsync();
-        Assert.Contains("data-review-form", html);
-        Assert.Contains("document.querySelector('[data-review-form]')?.addEventListener('submit'", html);
-        Assert.Contains("window.announceStatus?.('Saving review...', 'polite')", html);
+        using var retry = new HtmlParser().ParseDocument(await failed.Content.ReadAsStringAsync());
+        Assert.Single(retry.QuerySelectorAll("form[data-review-form]"));
+        var script = Assert.Single(retry.QuerySelectorAll("script[src^='/js/review.js']"));
+        string source = await client.GetStringAsync(script.GetAttribute("src")!);
+        Assert.Contains("document.querySelector('[data-review-form]')?.addEventListener('submit'", source);
+        Assert.Contains("window.announceStatus?.('Saving review...', 'polite')", source);
     }
 
     [Fact]

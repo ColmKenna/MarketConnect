@@ -215,6 +215,7 @@ public class ApiScopesIndexPageModelTests
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             Filter = "sales",
             PageNumber = 2
         };

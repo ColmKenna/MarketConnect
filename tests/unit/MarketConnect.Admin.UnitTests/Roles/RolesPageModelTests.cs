@@ -136,7 +136,7 @@ public class RolesPageModelTests
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("ops", redirect.RouteValues!["Filter"]);
         Assert.Equal(1, redirect.RouteValues["PageNumber"]);
-        Assert.Equal("Role successfully deleted.", model.StatusMessage);
+        Assert.Equal("Role successfully deleted.", model.TempData.GetStatusMessage());
     }
 
     [Fact]

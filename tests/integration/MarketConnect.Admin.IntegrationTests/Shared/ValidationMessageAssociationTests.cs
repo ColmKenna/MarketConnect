@@ -140,8 +140,8 @@ public class ValidationMessageAssociationTests : IDisposable
         {
             ("/Admin/ApiScopes/Edit?name=assoc.scope", 2),
             ("/Admin/IdentityResources/Edit?name=assoc.resource", 2),
-            ("/Admin/Apis/Editor?name=assoc.api", 8),
-            // The attach-scope form loads its options only on the Scopes tab.
+            // The attach-scope form is available regardless of the initially selected tab.
+            ("/Admin/Apis/Editor?name=assoc.api", 9),
             ("/Admin/Apis/Editor?name=assoc.api&tab=scopes", 9),
             ("/Admin/Clients/Clone/assoc.client", 3),
             ($"/Admin/Users/ResetPassword/{userId}", 2)

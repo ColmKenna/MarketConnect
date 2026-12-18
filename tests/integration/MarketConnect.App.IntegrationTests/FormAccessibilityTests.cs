@@ -109,7 +109,16 @@ public sealed class FormAccessibilityTests(RequestSite site)
         Assert.False(string.IsNullOrWhiteSpace(errorTarget));
         IElement? alertRegion = doc.GetElementById(errorTarget!);
         Assert.NotNull(alertRegion);
-        Assert.Equal("alert", alertRegion!.GetAttribute("role"));
+        Assert.True(alertRegion!.HasAttribute("hidden"));
+        Assert.Null(alertRegion.GetAttribute("role"));
+        var script = Assert.Single(doc.QuerySelectorAll("script[src^='/js/verification.js']"));
+        string source = await client.GetStringAsync(script.GetAttribute("src")!);
+        Assert.DoesNotContain("setCustomValidity", source);
+        Assert.DoesNotContain("reportValidity", source);
+        Assert.Contains("errorEl.setAttribute('role', 'alert')", source);
+        Assert.Contains("errorEl.hidden = false", source);
+        Assert.Contains("errorEl.removeAttribute('role')", source);
+        Assert.Contains("errorEl.hidden = true", source);
         Assert.NotEmpty(doc.QuerySelectorAll("label .required"));
     }
 

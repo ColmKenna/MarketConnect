@@ -139,6 +139,7 @@ public class GrantsIndexPageModelTests
 
         var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             PageNumber = 2,
             SubjectId = "user-456",
             ClientId = "client-app",
@@ -175,6 +176,7 @@ public class GrantsIndexPageModelTests
 
         var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             PageNumber = 2,
             SubjectId = "user-456",
             ClientId = "client-app",
@@ -197,6 +199,7 @@ public class GrantsIndexPageModelTests
 
         var model = new IndexModel(mockService.Object, TestOptions.AdminConsole)
         {
+            TempData = TestTempData.Create(),
             PageNumber = 0,
             SubjectId = "user-456"
         };
