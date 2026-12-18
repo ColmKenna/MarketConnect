@@ -57,7 +57,7 @@
         <p>@entry.At.ToString("u")</p>
     </article>
 }
-@if (Model.More) { <a asp-route-before="@Model.Entries.Last().Id">Older activity</a> }
+@if (Model.More) { <nav aria-label="Pagination"><a asp-route-before="@Model.Entries.Last().Id">Older activity</a></nav> }
 @if (Model.Entries.Any(x => !x.Seen))
 {
     <form method="post" id="seen"><input type="hidden" name="receipt" value="@Model.Receipt" /></form>
