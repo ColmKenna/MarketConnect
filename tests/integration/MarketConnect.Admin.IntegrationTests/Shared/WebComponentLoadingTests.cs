@@ -55,6 +55,16 @@ public class WebComponentLoadingTests
             $"{Path.GetFileName(path)}: uses <ck-responsive-table>={usesTable} but declares ResponsiveTable={declaresTable}");
         Assert.True(usesTabs == declaresTabs,
             $"{Path.GetFileName(path)}: uses <ck-tabs>={usesTabs} but declares Tabs={declaresTabs}");
+
+        if (usesTable)
+        {
+            foreach (Match match in Regex.Matches(markup, @"<ck-responsive-table\b([^>]*)>"))
+            {
+                Match caption = Regex.Match(match.Groups[1].Value, @"\bcaption=""([^""]+)""");
+                Assert.True(caption.Success && !string.IsNullOrWhiteSpace(caption.Groups[1].Value),
+                    $"{Path.GetFileName(path)}: <ck-responsive-table> must specify a non-empty caption attribute");
+            }
+        }
     }
 
     private static async Task<(bool Table, bool Tabs, IDocument Document)> LoadAsync(string url)
