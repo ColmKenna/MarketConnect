@@ -278,36 +278,58 @@ function syncPresetSelection(cards, isSelected) {
     });
 }
 
+const liveRegionTimers = new WeakMap();
+
+function announceStatus(message, politeness = 'polite') {
+    if (!message) {
+        return;
+    }
+
+    const id = politeness === 'assertive' ? 'live-status-assertive' : 'live-status-polite';
+    const region = document.getElementById(id);
+    if (!region) {
+        return;
+    }
+
+    const existingTimer = liveRegionTimers.get(region);
+    if (existingTimer) {
+        clearTimeout(existingTimer);
+    }
+
+    region.textContent = '';
+    const timerId = setTimeout(() => {
+        region.textContent = message;
+        liveRegionTimers.delete(region);
+    }, 50);
+    liveRegionTimers.set(region, timerId);
+}
+
+window.announceStatus = announceStatus;
+
 function initializeCopyButtons() {
     document.querySelectorAll('[data-copy-target]').forEach(button => {
         button.addEventListener('click', () => {
             const target = document.getElementById(button.dataset.copyTarget);
-            if (!target) return;
+            if (!target) {
+                return;
+            }
+
+            if (typeof target.select === 'function') {
+                target.select();
+            }
+
             const textToCopy = target.value !== undefined ? target.value : (target.textContent || '');
-            navigator.clipboard.writeText(textToCopy).then(() => {
-                const origText = button.textContent;
+            navigator.clipboard?.writeText(textToCopy).then(() => {
+                const origText = button.dataset.origText || button.textContent;
+                button.dataset.origText = origText;
                 button.textContent = 'Copied!';
-                setTimeout(() => {
+                announceStatus(button.dataset.copyAnnouncement || 'Secret copied to clipboard.', 'polite');
+                clearTimeout(Number(button.dataset.copyTimerId));
+                button.dataset.copyTimerId = String(setTimeout(() => {
                     button.textContent = origText;
-                }, 2000);
+                }, 2000));
             });
         });
     });
 }
 
-function copySecretToClipboard() {
-    const input = document.getElementById('generated-secret-input');
-    if (!input) return;
-
-    input.select();
-    navigator.clipboard.writeText(input.value).then(() => {
-        const btn = document.getElementById('copy-secret-btn');
-        if (btn) {
-            const origText = btn.textContent;
-            btn.textContent = '✓ Copied!';
-            setTimeout(() => {
-                btn.textContent = origText;
-            }, 2000);
-        }
-    });
-}

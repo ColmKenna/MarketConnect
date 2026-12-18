@@ -1700,19 +1700,6 @@ ck-responsive-col.actions-cell {
     gap: 10px;
 }
 
-/* Accessible screen-reader-only utility */
-.visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-
 /* Preset Cards */
 .preset-card {
     border: 2px solid var(--border-control);

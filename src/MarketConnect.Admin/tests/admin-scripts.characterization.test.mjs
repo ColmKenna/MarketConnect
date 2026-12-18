@@ -532,3 +532,73 @@ test('identity resource template cards sync active class and aria-pressed via sy
     assert.equal(emailCard.classList.contains('active'), false);
     assert.equal(emailCard.getAttribute('aria-pressed'), 'false');
 });
+
+test('announceStatus updates polite and assertive live regions after clearing', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom(`
+        <div id="live-status-polite" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="live-status-assertive" class="visually-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
+    `);
+
+    await executeDomReadyScript(dom, script);
+
+    const polite = dom.window.document.getElementById('live-status-polite');
+    const assertive = dom.window.document.getElementById('live-status-assertive');
+
+    polite.textContent = 'Stale message';
+    dom.window.announceStatus('Secret copied to clipboard.', 'polite');
+    assert.equal(polite.textContent, '');
+
+    await new Promise(resolve => dom.window.setTimeout(resolve, 60));
+    assert.equal(polite.textContent, 'Secret copied to clipboard.');
+
+    dom.window.announceStatus('Review closed.', 'assertive');
+    assert.equal(assertive.textContent, '');
+
+    await new Promise(resolve => dom.window.setTimeout(resolve, 60));
+    assert.equal(assertive.textContent, 'Review closed.');
+});
+
+test('copy buttons fire a single handler across admin.js and api-resource-editor.js and announce politely', async () => {
+    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
+    const apiEditorScript = await readProjectFile('wwwroot/js/api-resource-editor.js');
+    const dom = createDom(`
+        <div id="live-status-polite" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+        <code id="generated-secret-value">api-secret-123</code>
+        <button id="copy-secret-btn" type="button" data-copy-target="generated-secret-value">Copy</button>
+    `);
+
+    const copiedValues = [];
+    Object.defineProperty(dom.window.navigator, 'clipboard', {
+        configurable: true,
+        value: {
+            writeText(text) {
+                copiedValues.push(text);
+                return Promise.resolve();
+            }
+        }
+    });
+
+    dom.window.eval(tabQueryScript);
+    dom.window.eval(apiEditorScript);
+    await executeDomReadyScript(dom, adminScript);
+
+    const copyButton = dom.window.document.getElementById('copy-secret-btn');
+    copyButton.click();
+
+    await new Promise(resolve => dom.window.setTimeout(resolve, 60));
+
+    assert.deepEqual(copiedValues, ['api-secret-123']);
+    assert.equal(copyButton.textContent, 'Copied!');
+    assert.equal(dom.window.document.getElementById('live-status-polite').textContent, 'Secret copied to clipboard.');
+});
+
+test('client-presets.js does not define a duplicate copySecretToClipboard handler', async () => {
+    const script = await readProjectFile('wwwroot/js/client-presets.js');
+    const dom = createDom('');
+
+    dom.window.eval(script);
+
+    assert.equal(typeof dom.window.copySecretToClipboard, 'undefined');
+});
