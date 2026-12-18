@@ -24,37 +24,133 @@ public class DiagnosticsService(
 
     public async Task<DiagnosticsModel> GetDiagnosticsAsync(CancellationToken cancellationToken = default)
     {
-        var model = new DiagnosticsModel
-        {
-            StoreHealth =
-            {
-                await CheckStoreAsync("Identity Store", _identityStore.CanConnectAsync, _logger, cancellationToken),
-                await CheckStoreAsync("Configuration Store", _configurationDbContext.Database.CanConnectAsync, _logger,
-                    cancellationToken),
-                await CheckStoreAsync("Operational Store", _persistedGrantDbContext.Database.CanConnectAsync, _logger,
-                    cancellationToken)
-            }
-        };
+        Task<(StoreHealthStatus Health, List<ReservedClaimHolder> Holders)> identityTask =
+            CheckIdentityFullAsync(cancellationToken);
+        Task<StoreHealthStatus> configurationTask =
+            CheckStoreAsync("Configuration Store", _configurationDbContext.Database.CanConnectAsync, _logger,
+                cancellationToken);
+        Task<StoreHealthStatus> operationalTask =
+            CheckStoreAsync("Operational Store", _persistedGrantDbContext.Database.CanConnectAsync, _logger,
+                cancellationToken);
+        Task<(string? SigningKeyId, string? SigningAlgorithm, List<SigningKeySummary> ValidationKeys)> keyMaterialTask =
+            LoadKeyMaterialFullAsync(cancellationToken);
 
+        await Task.WhenAll(identityTask, configurationTask, operationalTask, keyMaterialTask);
+
+        (StoreHealthStatus identityHealth, List<ReservedClaimHolder> reservedClaimHolders) = await identityTask;
+        StoreHealthStatus configurationHealth = await configurationTask;
+        StoreHealthStatus operationalHealth = await operationalTask;
+        (string? signingKeyId, string? signingAlgorithm, List<SigningKeySummary> validationKeys) =
+            await keyMaterialTask;
+
+        return new DiagnosticsModel
+        {
+            StoreHealth = [identityHealth, configurationHealth, operationalHealth],
+            SigningKeyId = signingKeyId,
+            SigningAlgorithm = signingAlgorithm,
+            ActiveValidationKeys = validationKeys,
+            ReservedClaimHolders = reservedClaimHolders
+        };
+    }
+
+    public async Task<DiagnosticsSummaryModel> GetSummaryAsync(CancellationToken cancellationToken = default)
+    {
+        Task<(StoreHealthStatus Health, int ReservedClaimHolderCount)> identityTask =
+            CheckIdentitySummaryAsync(cancellationToken);
+        Task<StoreHealthStatus> configurationTask =
+            CheckStoreAsync("Configuration Store", _configurationDbContext.Database.CanConnectAsync, _logger,
+                cancellationToken);
+        Task<StoreHealthStatus> operationalTask =
+            CheckStoreAsync("Operational Store", _persistedGrantDbContext.Database.CanConnectAsync, _logger,
+                cancellationToken);
+        Task<(string? SigningKeyId, string? SigningAlgorithm)> keyMaterialTask =
+            LoadSigningCredentialAsync(cancellationToken);
+
+        await Task.WhenAll(identityTask, configurationTask, operationalTask, keyMaterialTask);
+
+        (StoreHealthStatus identityHealth, int reservedClaimHolderCount) = await identityTask;
+        StoreHealthStatus configurationHealth = await configurationTask;
+        StoreHealthStatus operationalHealth = await operationalTask;
+        (string? signingKeyId, _) = await keyMaterialTask;
+
+        return new DiagnosticsSummaryModel
+        {
+            StoreHealth = [identityHealth, configurationHealth, operationalHealth],
+            SigningKeyId = signingKeyId,
+            ReservedClaimHolderCount = reservedClaimHolderCount
+        };
+    }
+
+    private async Task<(StoreHealthStatus Health, List<ReservedClaimHolder> Holders)> CheckIdentityFullAsync(
+        CancellationToken cancellationToken)
+    {
+        // Keep ApplicationDbContext operations strictly sequential within this branch.
+        StoreHealthStatus health =
+            await CheckStoreAsync("Identity Store", _identityStore.CanConnectAsync, _logger, cancellationToken);
+
+        List<ReservedClaimHolder> holders;
+        try
+        {
+            holders = await FindReservedClaimHoldersAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to query reserved claim holders.");
+            holders = [];
+        }
+
+        return (health, holders);
+    }
+
+    private async Task<(StoreHealthStatus Health, int ReservedClaimHolderCount)> CheckIdentitySummaryAsync(
+        CancellationToken cancellationToken)
+    {
+        // Keep ApplicationDbContext operations strictly sequential within this branch.
+        StoreHealthStatus health =
+            await CheckStoreAsync("Identity Store", _identityStore.CanConnectAsync, _logger, cancellationToken);
+
+        int count;
+        try
+        {
+            count = await CountReservedClaimHoldersAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to count reserved claim holders.");
+            count = 0;
+        }
+
+        return (health, count);
+    }
+
+    private async Task<(string? SigningKeyId, string? SigningAlgorithm)> LoadSigningCredentialAsync(
+        CancellationToken cancellationToken)
+    {
         try
         {
             SigningCredentials? signingCredential =
                 await _keyMaterialService.GetSigningCredentialsAsync(null, cancellationToken);
-            model.SigningKeyId = signingCredential?.Key.KeyId;
-            model.SigningAlgorithm = signingCredential?.Algorithm;
+            return (signingCredential?.Key.KeyId, signingCredential?.Algorithm);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load signing credentials from key material service.");
-            model.SigningKeyId = "(error)";
-            model.SigningAlgorithm = "(error)";
+            return ("(error)", "(error)");
         }
+    }
 
+    private async Task<(string? SigningKeyId, string? SigningAlgorithm, List<SigningKeySummary> ValidationKeys)>
+        LoadKeyMaterialFullAsync(CancellationToken cancellationToken)
+    {
+        // Keep IKeyMaterialService operations sequential within this branch.
+        (string? signingKeyId, string? signingAlgorithm) = await LoadSigningCredentialAsync(cancellationToken);
+
+        List<SigningKeySummary> validationKeys;
         try
         {
-            IReadOnlyCollection<SecurityKeyInfo> validationKeys =
+            IReadOnlyCollection<SecurityKeyInfo> keys =
                 await _keyMaterialService.GetValidationKeysAsync(cancellationToken);
-            model.ActiveValidationKeys = validationKeys
+            validationKeys = keys
                 .Select(k => new SigningKeySummary
                 {
                     KeyId = k.Key.KeyId ?? "(unknown)",
@@ -66,20 +162,10 @@ public class DiagnosticsService(
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load validation keys from key material service.");
-            model.ActiveValidationKeys = [];
+            validationKeys = [];
         }
 
-        try
-        {
-            model.ReservedClaimHolders = await FindReservedClaimHoldersAsync(cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to query reserved claim holders.");
-            model.ReservedClaimHolders = [];
-        }
-
-        return model;
+        return (signingKeyId, signingAlgorithm, validationKeys);
     }
 
     /// <summary>
@@ -95,12 +181,7 @@ public class DiagnosticsService(
     /// </remarks>
     private async Task<List<ReservedClaimHolder>> FindReservedClaimHoldersAsync(CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> distinctClaimTypes =
-            await _identityStore.GetDistinctUserClaimTypesAsync(cancellationToken);
-
-        var reservedClaimTypes = distinctClaimTypes
-            .Where(t => _reservedClaimTypes.IsReserved(t))
-            .ToList();
+        List<string> reservedClaimTypes = await GetReservedClaimTypesAsync(cancellationToken);
 
         if (reservedClaimTypes.Count == 0)
             return new List<ReservedClaimHolder>();
@@ -108,6 +189,26 @@ public class DiagnosticsService(
         IReadOnlyList<ReservedClaimHolder> holders =
             await _identityStore.GetClaimHoldersAsync(reservedClaimTypes, cancellationToken);
         return holders.ToList();
+    }
+
+    private async Task<int> CountReservedClaimHoldersAsync(CancellationToken cancellationToken)
+    {
+        List<string> reservedClaimTypes = await GetReservedClaimTypesAsync(cancellationToken);
+
+        if (reservedClaimTypes.Count == 0)
+            return 0;
+
+        return await _identityStore.CountClaimHoldersAsync(reservedClaimTypes, cancellationToken);
+    }
+
+    private async Task<List<string>> GetReservedClaimTypesAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> distinctClaimTypes =
+            await _identityStore.GetDistinctUserClaimTypesAsync(cancellationToken);
+
+        return distinctClaimTypes
+            .Where(t => _reservedClaimTypes.IsReserved(t))
+            .ToList();
     }
 
     private static async Task<StoreHealthStatus> CheckStoreAsync(

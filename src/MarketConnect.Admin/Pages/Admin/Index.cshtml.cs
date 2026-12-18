@@ -34,19 +34,19 @@ public class IndexModel(IDiagnosticsService diagnosticsService) : PageModel
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        DiagnosticsModel diagnostics = await _diagnosticsService.GetDiagnosticsAsync(cancellationToken);
+        DiagnosticsSummaryModel summary = await _diagnosticsService.GetSummaryAsync(cancellationToken);
 
         var issues = new List<string>();
 
-        foreach (StoreHealthStatus store in diagnostics.StoreHealth.Where(s => !s.IsHealthy))
+        foreach (StoreHealthStatus store in summary.StoreHealth.Where(s => !s.IsHealthy))
             issues.Add($"{store.Name} store is degraded: {store.Detail ?? "connection unhealthy"}.");
 
-        if (string.IsNullOrEmpty(diagnostics.SigningKeyId))
+        if (string.IsNullOrEmpty(summary.SigningKeyId))
             issues.Add("No active signing key is configured.");
 
-        if (diagnostics.ReservedClaimHolders.Count > 0)
+        if (summary.ReservedClaimHolderCount > 0)
         {
-            int count = diagnostics.ReservedClaimHolders.Count;
+            int count = summary.ReservedClaimHolderCount;
             issues.Add(
                 $"{count} user{(count == 1 ? "" : "s")} holding unauthorized reserved claim type{(count == 1 ? "" : "s")}.");
         }

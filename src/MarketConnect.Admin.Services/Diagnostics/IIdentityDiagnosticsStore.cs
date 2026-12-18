@@ -20,4 +20,12 @@ public interface IIdentityDiagnosticsStore
     Task<IReadOnlyList<ReservedClaimHolder>> GetClaimHoldersAsync(
         IReadOnlyCollection<string> claimTypes,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Count of user claim rows matching one of the given (already reserved-filtered) types,
+    ///     computed in SQL without materializing holder objects.
+    /// </summary>
+    Task<int> CountClaimHoldersAsync(
+        IReadOnlyCollection<string> claimTypes,
+        CancellationToken cancellationToken = default);
 }

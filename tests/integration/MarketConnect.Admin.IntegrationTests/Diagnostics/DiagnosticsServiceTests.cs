@@ -116,4 +116,86 @@ public class DiagnosticsServiceTests : IClassFixture<AdminWebFactory>
             Assert.DoesNotContain(result.ReservedClaimHolders, h => h.UserId == user.Id);
         });
     }
+
+    [Fact]
+    public async Task GetSummaryAsync_AllStoresConnectable_ReportsHealthyAndActiveSigningKey()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IDiagnosticsService service = sp.GetRequiredService<IDiagnosticsService>();
+            DiagnosticsSummaryModel result = await service.GetSummaryAsync();
+
+            Assert.Equal(3, result.StoreHealth.Count);
+            Assert.All(result.StoreHealth, s => Assert.True(s.IsHealthy));
+            Assert.Equal(
+                ["Identity Store", "Configuration Store", "Operational Store"],
+                result.StoreHealth.Select(s => s.Name).ToArray());
+            Assert.False(string.IsNullOrWhiteSpace(result.SigningKeyId));
+        });
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_UserHoldingReservedClaim_CountMatchesFullDiagnostics()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = new ApplicationUser
+            {
+                UserName = $"{tag}-summary-reserved-holder",
+                Email = $"{tag}@sales.local",
+                FullName = "Summary Reserved Holder"
+            };
+            Assert.True((await userManager.CreateAsync(user, "Password123!")).Succeeded);
+
+            string roleClaimType =
+                sp.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.RoleClaimType;
+            await userManager.AddClaimAsync(user, new Claim(roleClaimType, Config.SysAdminRole));
+            await userManager.AddClaimAsync(user, new Claim("dept", "Engineering"));
+
+            IDiagnosticsService service = sp.GetRequiredService<IDiagnosticsService>();
+            DiagnosticsSummaryModel summary = await service.GetSummaryAsync();
+            DiagnosticsModel full = await service.GetDiagnosticsAsync();
+
+            Assert.True(summary.ReservedClaimHolderCount >= 1);
+            Assert.Equal(full.ReservedClaimHolders.Count, summary.ReservedClaimHolderCount);
+            Assert.Equal(full.SigningKeyId, summary.SigningKeyId);
+        });
+    }
+
+    [Fact]
+    public async Task AspNetUserClaims_DistinctAndCountQueries_UseClaimTypeIndex()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ApplicationDbContext dbContext = sp.GetRequiredService<ApplicationDbContext>();
+            System.Data.Common.DbConnection connection = Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions
+                .GetDbConnection(dbContext.Database);
+
+            string distinctPlan = await ExplainQueryPlanAsync(
+                connection,
+                "SELECT DISTINCT \"a\".\"ClaimType\" FROM \"AspNetUserClaims\" AS \"a\" WHERE \"a\".\"ClaimType\" IS NOT NULL");
+            string countPlan = await ExplainQueryPlanAsync(
+                connection,
+                "SELECT COUNT(*) FROM \"AspNetUserClaims\" AS \"a\" WHERE \"a\".\"ClaimType\" IS NOT NULL AND \"a\".\"ClaimType\" IN ('role')");
+
+            Assert.Contains("IX_AspNetUserClaims_ClaimType", distinctPlan, StringComparison.Ordinal);
+            Assert.Contains("IX_AspNetUserClaims_ClaimType", countPlan, StringComparison.Ordinal);
+        });
+    }
+
+    private static async Task<string> ExplainQueryPlanAsync(
+        System.Data.Common.DbConnection connection,
+        string sql)
+    {
+        await using System.Data.Common.DbCommand cmd = connection.CreateCommand();
+        cmd.CommandText = $"EXPLAIN QUERY PLAN {sql}";
+        var details = new List<string>();
+        await using System.Data.Common.DbDataReader reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            details.Add(reader.GetString(3));
+        return string.Join(Environment.NewLine, details);
+    }
 }
