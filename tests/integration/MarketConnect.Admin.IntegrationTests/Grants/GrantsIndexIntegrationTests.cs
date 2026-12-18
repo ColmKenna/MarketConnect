@@ -106,6 +106,52 @@ public class GrantsIndexIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task GetIndex_RendersExplicitActiveAndExpiredTextInStatusBadges()
+    {
+        GrantListItem activeGrant = MakeItem("grant-active", "client-1", "Client One", "user-101");
+        GrantListItem expiredGrant = new()
+        {
+            Key = GrantKey.Create("grant-expired"),
+            Type = "refresh_token",
+            SubjectId = UserId.Create("user-102"),
+            SessionId = "session-2",
+            ClientId = ClientId.Create("client-2"),
+            ClientName = "Client Two",
+            Description = "Expired token",
+            CreationTime = DateTime.UtcNow.AddDays(-10),
+            Expiration = DateTime.UtcNow.AddDays(-1),
+            ExpirationFormatted = "Expired",
+            IsExpired = true
+        };
+
+        IGrantListService service = MockService(new ListResult<GrantListItem>
+        {
+            Items = new[] { activeGrant, expiredGrant },
+            TotalCount = 2,
+            PageNumber = 1,
+            PageSize = 10
+        });
+
+        HttpClient client = CreateClient(service);
+        HttpResponseMessage response = await client.GetAsync("/Admin/Grants");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        string content = await response.Content.ReadAsStringAsync();
+        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
+        IDocument document = await context.OpenAsync(req => req.Content(content));
+
+        IHtmlCollection<IElement> badges = document.QuerySelectorAll(".status-badge");
+        Assert.Equal(2, badges.Length);
+
+        Assert.True(badges[0].ClassList.Contains("enabled"));
+        Assert.Contains("Active", badges[0].TextContent);
+        Assert.Contains("in 6 days", badges[0].TextContent);
+
+        Assert.True(badges[1].ClassList.Contains("disabled"));
+        Assert.Equal("Expired", badges[1].TextContent.Trim());
+    }
+
+    [Fact]
     public async Task GetIndex_WhenNoItems_RendersEmptyState()
     {
         IGrantListService service = MockService(EmptyResult());
