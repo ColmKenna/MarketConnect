@@ -1,7 +1,9 @@
+using System.Data;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.Validation;
 using MarketConnect.Admin.Services.AuditLogs;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace MarketConnect.Admin.Services.Clients;
@@ -53,6 +55,71 @@ public partial class ClientDetailsService(
             query = query.AsNoTracking();
 
         return await query.FirstOrDefaultAsync(client => client.ClientId == clientId, cancellationToken);
+    }
+
+    private Task<Client?> LoadClientWithSecretsAsync(string clientId, CancellationToken cancellationToken) =>
+        _configurationDbContext.Clients
+            .Include(client => client.ClientSecrets)
+            .FirstOrDefaultAsync(client => client.ClientId == clientId, cancellationToken);
+
+    private Task<Client?> LoadClientWithPropertiesAsync(string clientId, CancellationToken cancellationToken) =>
+        _configurationDbContext.Clients
+            .Include(client => client.Properties)
+            .FirstOrDefaultAsync(client => client.ClientId == clientId, cancellationToken);
+
+    private readonly record struct TransactionMutationResult<TResult>(TResult Value, bool ShouldCommit)
+    {
+        public static TransactionMutationResult<TResult> Commit(TResult value) => new(value, true);
+        public static TransactionMutationResult<TResult> Rollback(TResult value) => new(value, false);
+    }
+
+    private Task<TResult> ExecuteInSerializableClientTransactionAsync<TResult>(
+        Func<CancellationToken, Task<Client?>> loadClientAsync,
+        TResult notFoundResult,
+        Func<Client, TransactionMutationResult<TResult>> mutate,
+        CancellationToken cancellationToken,
+        Action? onAttemptStart = null) =>
+        ExecuteInSerializableClientTransactionAsync(
+            loadClientAsync,
+            notFoundResult,
+            (client, _) => Task.FromResult(mutate(client)),
+            cancellationToken,
+            onAttemptStart);
+
+    private async Task<TResult> ExecuteInSerializableClientTransactionAsync<TResult>(
+        Func<CancellationToken, Task<Client?>> loadClientAsync,
+        TResult notFoundResult,
+        Func<Client, CancellationToken, Task<TransactionMutationResult<TResult>>> mutateAsync,
+        CancellationToken cancellationToken,
+        Action? onAttemptStart = null)
+    {
+        IExecutionStrategy strategy = _configurationDbContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            onAttemptStart?.Invoke();
+            _configurationDbContext.ChangeTracker.Clear();
+            await using IDbContextTransaction transaction =
+                await _configurationDbContext.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable, cancellationToken);
+
+            Client? client = await loadClientAsync(cancellationToken);
+            if (client is null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return notFoundResult;
+            }
+
+            TransactionMutationResult<TResult> step = await mutateAsync(client, cancellationToken);
+            if (!step.ShouldCommit)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return step.Value;
+            }
+
+            await _configurationDbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return step.Value;
+        });
     }
 
     private async Task<string?> ValidateClientAsync(
