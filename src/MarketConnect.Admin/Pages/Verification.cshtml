@@ -28,7 +28,7 @@
 else
 {
     var item = result.Item;
-    <section id="viewer">
+    <section id="viewer" data-page-count="@result.Count">
         <h1>@item.Kind review</h1>
         <p>@Model.RegisteredName @Model.Place</p>
         <p>Private evidence · Do not copy or share. Inactive reviews close after 15 minutes.</p>
@@ -59,59 +59,5 @@ else
         </form>
     </section>
     <a asp-page="/Verification">Refresh queue</a>
-    <script>
-    const form = document.querySelector('#decision'), viewer = document.querySelector('#viewer');
-    const proof = () => {
-        const data = new FormData(form);
-        for (const key of ['note','reason','confirmed']) data.delete(key);
-        return data;
-    };
-    let active = false, done = false;
-    const clear = () => { done = true; viewer.replaceChildren('Review closed.'); };
-    for (const event of ['pointerdown','keydown','scroll']) addEventListener(event, () => active = true);
-    async function request(handler, key, value) {
-        const data = proof();
-        data.set(key, value);
-        const response = await fetch('/Verification?handler=' + handler,
-            {method:'POST', body:data, redirect:'error', signal:AbortSignal.timeout(10000)});
-        if (!response.ok) throw new Error();
-        return response;
-    }
-    const timer = setInterval(async () => {
-        if (done) return;
-        const renew = active && !document.hidden;
-        active = false;
-        try { await request('Pulse','active',renew); } catch { clear(); clearInterval(timer); }
-    }, 5000);
-    (async () => {
-        try {
-            for (let i=0; i < @result.Count; i++) {
-                const image = new Image();
-                image.alt = 'Evidence page ' + (i+1);
-                image.style.width = '100%';
-                image.src = URL.createObjectURL(await (await request('Image','position',i)).blob());
-                try { await image.decode(); } finally { URL.revokeObjectURL(image.src); }
-                if (done) return;
-                document.querySelector('#pages').append(image);
-            }
-            form.querySelectorAll('button').forEach(button => button.disabled = false);
-        } catch { clear(); }
-    })();
-    form.onsubmit = event => {
-        const action = event.submitter.value;
-        if ((action === 'Approve' && !form.confirmed.checked) ||
-            (action === 'Reject' && (!form.reason.value || (form.reason.value === 'Other' && !form.note.value.trim())))) {
-            event.preventDefault();
-            form.querySelector('[role=alert]').textContent = 'Confirm checks to approve or choose a reason and explain Other to reject.';
-        } else done = true;
-    };
-    addEventListener('pagehide', () => {
-        if (!done) {
-            const data = proof();
-            data.set('action','Exit');
-            navigator.sendBeacon(form.action,data);
-        }
-        clear();
-    });
-    </script>
+    <script src="~/js/verification-review.js" asp-append-version="true"></script>
 }

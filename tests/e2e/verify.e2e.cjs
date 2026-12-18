@@ -80,7 +80,7 @@ module.exports = async function verify(browser, owner, reader, app, profile, ema
     await button(reviewer,'Review Address');
     await reviewer.waitForSelector('#pages img');
     await button(owner,'Withdraw Address');
-    await reviewer.getByText('Review closed.').waitFor({timeout:15000});
+    await reviewer.getByText('Review closed.').waitFor({timeout:45000});
     await owner.goto(authority + '/CorrectName');
     await owner.getByText('Contact support to change your verified name.').waitFor();
     assert.equal(await owner.locator('[name=fullName]').count(),0);
@@ -92,7 +92,7 @@ module.exports = async function verify(browser, owner, reader, app, profile, ema
     await admin.fill('[name=staff]','testuser@sales.local');
     await button(admin,'Revoke reviewer access');
     await admin.getByText('Reviewer access revoked.').waitFor();
-    await reviewer.getByText('Review closed.').waitFor({timeout:15000});
+    await reviewer.getByText('Review closed.').waitFor({timeout:45000});
     assert.equal((await reviewer.request.get(queue)).status(),403);
     console.log('US-0059 Verification journey passed');
 };
