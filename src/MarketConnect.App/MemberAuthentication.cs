@@ -177,8 +177,8 @@ public static class MemberAuthentication
 }
 
 /// <summary>
-/// Marks an endpoint whose only effect is to end the caller's own member session. The cookie principal is
-/// accepted there without the remote freshness check, so sign-out keeps working while the check is unavailable.
+/// Marks an endpoint that skips the eager cookie-validation remote freshness check (for example, sign-out or
+/// photo serving that validates session freshness lazily only for identity-dependent content).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class SkipMemberSessionFreshnessAttribute : Attribute;
