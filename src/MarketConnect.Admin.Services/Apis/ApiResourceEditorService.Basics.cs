@@ -20,7 +20,8 @@ public partial class ApiResourceEditorService
     public Task<SaveApiResourceBasicsResult> SaveBasicsAsync(
         SaveApiResourceBasicsCommand command,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.ApiResource,
             command?.OriginalName is null ? AuditAction.Create : AuditAction.UpdateBasics,
             (command?.Name ?? command?.OriginalName)?.Value ?? string.Empty,
             command?.DisplayName ?? (command?.Name ?? command?.OriginalName)?.Value ?? string.Empty,
@@ -92,7 +93,8 @@ public partial class ApiResourceEditorService
         ApiResourceBasicsValidationErrors validationErrors,
         CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(
+        await _auditWriter.AuditDeniedAsync(
+            AuditCategory.ApiResource,
             action,
             AuditReasonCode.ValidationFailed,
             name,
@@ -161,7 +163,8 @@ public partial class ApiResourceEditorService
         string originalName,
         CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(
+        await _auditWriter.AuditDeniedAsync(
+            AuditCategory.ApiResource,
             action,
             AuditReasonCode.NotFound,
             originalName,
@@ -206,7 +209,8 @@ public partial class ApiResourceEditorService
         string? displayName,
         CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(
+        await _auditWriter.AuditDeniedAsync(
+            AuditCategory.ApiResource,
             action,
             AuditReasonCode.NameCollision,
             name,

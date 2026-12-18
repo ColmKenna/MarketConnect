@@ -13,7 +13,8 @@ public partial class ApiResourceEditorService
     public Task<ApiResourceAddSecretResult> AddSecretAsync(
         CreateSecretCommand command,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.ApiResource,
             AuditAction.GenerateSecret,
             command?.TargetId ?? string.Empty,
             command?.TargetId ?? string.Empty,
@@ -48,7 +49,8 @@ public partial class ApiResourceEditorService
 
         if (errors.HasErrors)
         {
-            await AuditDeniedAsync(AuditAction.GenerateSecret, AuditReasonCode.ValidationFailed, name, name,
+            await _auditWriter.AuditDeniedAsync(AuditCategory.ApiResource, AuditAction.GenerateSecret,
+                AuditReasonCode.ValidationFailed, name, name,
                 "API Resource secret validation failed.", cancellationToken);
             return ApiResourceAddSecretResult.ValidationFailure(errors);
         }
@@ -56,7 +58,8 @@ public partial class ApiResourceEditorService
         ApiResource? entity = await LoadResourceAsync(name, false, cancellationToken);
         if (entity is null)
         {
-            await AuditDeniedAsync(AuditAction.GenerateSecret, AuditReasonCode.NotFound, name, name,
+            await _auditWriter.AuditDeniedAsync(AuditCategory.ApiResource, AuditAction.GenerateSecret,
+                AuditReasonCode.NotFound, name, name,
                 $"API Resource '{name}' was not found.", cancellationToken);
             return ApiResourceAddSecretResult.NotFound;
         }
@@ -86,14 +89,16 @@ public partial class ApiResourceEditorService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.GenerateSecret, name, name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.ApiResource, AuditAction.GenerateSecret, name, name, ex,
+                cancellationToken);
             throw;
         }
     }
 
     public Task<AdminMutationResult> RevokeSecretAsync(ScopeName name, int secretId,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.ApiResource,
             AuditAction.RevokeSecret,
             name.Value,
             name.Value,
@@ -123,14 +128,16 @@ public partial class ApiResourceEditorService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.RevokeSecret, name, name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.ApiResource, AuditAction.RevokeSecret, name, name, ex,
+                cancellationToken);
             throw;
         }
     }
 
     private async Task<AdminMutationResult> DenyRevokeSecretNotFoundAsync(string name, int secretId, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.RevokeSecret, AuditReasonCode.NotFound, name, name,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.ApiResource, AuditAction.RevokeSecret,
+            AuditReasonCode.NotFound, name, name,
             $"API Resource '{name}' or secret {secretId} was not found.", cancellationToken);
         return AdminMutationResult.NotFoundResult();
     }

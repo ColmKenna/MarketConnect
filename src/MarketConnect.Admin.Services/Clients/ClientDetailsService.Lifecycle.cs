@@ -138,7 +138,8 @@ public partial class ClientDetailsService
         string? LogoUri);
 
     public Task<bool> ToggleClientStatusAsync(ClientId clientId, CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
             AuditAction.SetEnabled,
             clientId.Value,
             clientId.Value,
@@ -192,21 +193,23 @@ public partial class ClientDetailsService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.SetEnabled, clientId, targetName, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.SetEnabled, clientId, targetName, ex,
+                cancellationToken);
             throw;
         }
     }
 
     private async Task<bool> DenyToggleStatusNotFoundAsync(string clientId, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.SetEnabled, AuditReasonCode.NotFound, clientId, clientId,
-            $"Client '{clientId}' was not found.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.SetEnabled, AuditReasonCode.NotFound,
+            clientId, clientId, $"Client '{clientId}' was not found.", cancellationToken);
         return false;
     }
 
     public Task<ClientDeleteResult>
         DeleteClientAsync(ClientId clientId, CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
             AuditAction.Delete,
             clientId.Value,
             clientId.Value,
@@ -258,15 +261,16 @@ public partial class ClientDetailsService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Delete, clientId, clientName, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.Delete, clientId, clientName, ex,
+                cancellationToken);
             throw;
         }
     }
 
     private async Task<ClientDeleteResult> DenyDeleteClientNotFoundAsync(string clientId, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Delete, AuditReasonCode.NotFound, clientId, clientId,
-            "Client not found.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Delete, AuditReasonCode.NotFound,
+            clientId, clientId, "Client not found.", cancellationToken);
         return ClientDeleteResult.Failed(
             "Client not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound);
     }
@@ -274,14 +278,16 @@ public partial class ClientDetailsService
     private async Task<ClientDeleteResult> DenyDeleteClientFailedAsync(
         string clientId, string clientName, ClientDeleteResult outcome, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.Delete, AuditReasonCode.From(outcome.ReasonCode), clientId, clientName,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Delete,
+            AuditReasonCode.From(outcome.ReasonCode), clientId, clientName,
             outcome.ErrorMessage!, cancellationToken);
         return outcome;
     }
 
     public Task<AdminMutationResult> UpdateClientBasicsAsync(ClientId clientId, string clientName, string? description,
         CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
+        _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
             AuditAction.UpdateBasics,
             clientId.Value,
             clientName ?? clientId.Value,
@@ -330,7 +336,8 @@ public partial class ClientDetailsService
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.UpdateBasics, clientId, trimmedName, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.UpdateBasics, clientId, trimmedName,
+                ex, cancellationToken);
             throw;
         }
     }
@@ -338,7 +345,8 @@ public partial class ClientDetailsService
     private async Task<AdminMutationResult> DenyBasicsValidationFailureAsync(
         string clientId, string trimmedName, ValidationErrorDictionary errors, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdateBasics,
+            AuditReasonCode.ValidationFailed, clientId, trimmedName,
             "Client basics validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure(errors);
     }
@@ -346,15 +354,16 @@ public partial class ClientDetailsService
     private async Task<AdminMutationResult> DenyBasicsClientNotFoundAsync(
         string clientId, string trimmedName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdateBasics, AuditReasonCode.NotFound, clientId, trimmedName,
-            $"Client '{clientId}' was not found.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdateBasics, AuditReasonCode.NotFound,
+            clientId, trimmedName, $"Client '{clientId}' was not found.", cancellationToken);
         return AdminMutationResult.NotFoundResult();
     }
 
     private async Task<AdminMutationResult> DenyBasicsInvalidConfigurationAsync(
         string clientId, string trimmedName, string validationError, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.UpdateBasics,
+            AuditReasonCode.ValidationFailed, clientId, trimmedName,
             "Client basics validation failed.", cancellationToken);
         return AdminMutationResult.ValidationFailure("Input.ClientName", validationError);
     }

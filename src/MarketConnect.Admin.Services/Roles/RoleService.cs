@@ -30,12 +30,14 @@ public class RoleService(
             switch (outcome.Status)
             {
                 case RoleCreateOutcome.NameCollision:
-                    await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.NameCollision, null, input.Name,
+                    await _auditWriter.AuditDeniedAsync(AuditCategory.Role, AuditAction.Create,
+                        AuditReasonCode.NameCollision, null, input.Name,
                         "A role with that name already exists.", cancellationToken);
                     return RoleCreateResult.Failed("A role with that name already exists.");
 
                 case RoleCreateOutcome.ValidationFailed:
-                    await AuditDeniedAsync(AuditAction.Create, AuditReasonCode.ValidationFailed, null, input.Name,
+                    await _auditWriter.AuditDeniedAsync(AuditCategory.Role, AuditAction.Create,
+                        AuditReasonCode.ValidationFailed, null, input.Name,
                         outcome.ErrorMessage ?? "Validation failed.", cancellationToken);
                     return RoleCreateResult.Failed(outcome.ErrorMessage ?? "Validation failed.");
             }
@@ -49,7 +51,8 @@ public class RoleService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Create, null, input.Name, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Role, AuditAction.Create, null, input.Name, ex,
+                cancellationToken);
             throw;
         }
     }
@@ -63,19 +66,22 @@ public class RoleService(
             switch (outcome.Status)
             {
                 case RoleDeleteOutcome.RoleNotFound:
-                    await AuditDeniedAsync(AuditAction.Delete, AuditReasonCode.NotFound, roleId, outcome.TargetName,
+                    await _auditWriter.AuditDeniedAsync(AuditCategory.Role, AuditAction.Delete,
+                        AuditReasonCode.NotFound, roleId, outcome.TargetName,
                         "Role not found.", cancellationToken);
                     return new AdminMutationResult(AdminMutationStatus.NotFound,
                         new ValidationErrorDictionary().AddError(string.Empty, "Role not found."));
 
                 case RoleDeleteOutcome.ProtectedRoleBlocked:
-                    await AuditDeniedAsync(AuditAction.Delete, AuditReasonCode.ProtectedResource, roleId,
+                    await _auditWriter.AuditDeniedAsync(AuditCategory.Role, AuditAction.Delete,
+                        AuditReasonCode.ProtectedResource, roleId,
                         outcome.TargetName,
                         "Cannot delete protected role.", cancellationToken);
                     return AdminMutationResult.DeniedResult(string.Empty, "You cannot delete this protected role.");
 
                 case RoleDeleteOutcome.ValidationFailed:
-                    await AuditDeniedAsync(AuditAction.Delete, AuditReasonCode.ValidationFailed, roleId,
+                    await _auditWriter.AuditDeniedAsync(AuditCategory.Role, AuditAction.Delete,
+                        AuditReasonCode.ValidationFailed, roleId,
                         outcome.TargetName,
                         "Failed to delete role.", cancellationToken);
                     return AdminMutationResult.ValidationFailure(string.Empty, "Failed to delete role.");
@@ -90,20 +96,9 @@ public class RoleService(
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(AuditAction.Delete, roleId, roleId, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Role, AuditAction.Delete, roleId, roleId, ex,
+                cancellationToken);
             throw;
         }
     }
-
-    private Task AuditDeniedAsync(AuditAction action, AuditReasonCode reasonCode, string? targetId, string? targetName,
-        string details, CancellationToken cancellationToken)
-        => _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.Role, action, AuditOutcome.Denied, reasonCode,
-            targetId, targetName, Details: details), cancellationToken);
-
-    private Task AuditFailedAsync(AuditAction action, string? targetId, string? targetName, Exception ex,
-        CancellationToken cancellationToken)
-        => _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.Role, action, AuditOutcome.Failed, AuditReasonCode.PersistenceFailure,
-            targetId, targetName, Details: $"Unexpected error ({ex.GetType().Name})"), cancellationToken);
 }

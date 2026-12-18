@@ -19,6 +19,7 @@ public partial class ClientCreateService(
     TimeProvider timeProvider) : IClientCreateService
 {
     public const string PresetPropertyKey = "admin:preset";
+    private const string FailureMarkerKey = "MarketConnect.Admin.Audit.ClientCreate.Failed";
     private readonly IAuditWriter _auditWriter = auditWriter;
     private readonly IClientConfigurationValidator _clientConfigurationValidator = clientConfigurationValidator;
 
@@ -51,11 +52,14 @@ public partial class ClientCreateService(
     {
         string targetId = input?.ClientId?.Trim() ?? string.Empty;
         string targetName = input?.ClientName?.Trim() ?? targetId;
-        return ExecuteAuditedAsync(
+        return _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
+            AuditAction.Create,
             targetId,
             targetName,
             () => CreateClientCoreAsync(input!, cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            FailureMarkerKey);
     }
 
     public Task<ClientCreateResult> CloneClientAsync(string sourceClientId, ClientCreateInputModel input,
@@ -63,11 +67,14 @@ public partial class ClientCreateService(
     {
         string targetId = input?.ClientId?.Trim() ?? string.Empty;
         string targetName = input?.ClientName?.Trim() ?? targetId;
-        return ExecuteAuditedAsync(
+        return _auditWriter.ExecuteAuditedAsync(
+            AuditCategory.Client,
+            AuditAction.Create,
             targetId,
             targetName,
             () => CloneClientCoreAsync(sourceClientId, input!, cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            FailureMarkerKey);
     }
 
     private async Task<ClientCreateResult> CloneClientCoreAsync(string sourceClientId, ClientCreateInputModel input,
@@ -252,70 +259,32 @@ public partial class ClientCreateService(
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
-            await AuditDeniedAsync(AuditReasonCode.NameCollision, clientId, clientName,
-                $"A client with ID '{clientId}' already exists.", cancellationToken);
+            await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.NameCollision,
+                clientId, clientName, $"A client with ID '{clientId}' already exists.", cancellationToken);
             return ClientCreateResult.Failed("ClientId", $"A client with ID '{clientId}' already exists.",
                 AdminMutationStatus.Conflict);
         }
         catch (Exception ex)
         {
-            await AuditFailedAsync(clientId, clientName, ex, cancellationToken);
+            await _auditWriter.AuditFailedAsync(AuditCategory.Client, AuditAction.Create, clientId, clientName, ex,
+                cancellationToken, FailureMarkerKey);
             throw;
         }
     }
-
-    private async Task<ClientCreateResult> ExecuteAuditedAsync(
-        string targetId,
-        string targetName,
-        Func<Task<ClientCreateResult>> operation,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception ex)
-        {
-            await AuditFailedAsync(targetId, targetName, ex, cancellationToken);
-            throw;
-        }
-    }
-
-    private async Task AuditFailedAsync(
-        string targetId,
-        string targetName,
-        Exception ex,
-        CancellationToken cancellationToken)
-    {
-        const string marker = "MarketConnect.Admin.Audit.ClientCreate.Failed";
-        if (ex.Data.Contains(marker))
-            return;
-
-        ex.Data[marker] = true;
-        await _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.Client, AuditAction.Create, AuditOutcome.Failed, AuditReasonCode.PersistenceFailure,
-            targetId, targetName,
-            Details: $"Unexpected error ({ex.GetType().Name})"), cancellationToken);
-    }
-
-    private Task AuditDeniedAsync(AuditReasonCode reasonCode, string targetId, string targetName, string details,
-        CancellationToken cancellationToken)
-        => _auditWriter.WriteAsync(new AdminAuditEvent(
-            AuditCategory.Client, AuditAction.Create, AuditOutcome.Denied, reasonCode,
-            targetId, targetName, Details: details), cancellationToken);
 
     private async Task<ClientCreateResult> DenySourceClientNotFoundAsync(
         string sourceClientId, string? clientId, string? clientName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditReasonCode.NotFound, clientId ?? string.Empty, clientName ?? string.Empty,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.NotFound,
+            clientId ?? string.Empty, clientName ?? string.Empty,
             $"Source client '{sourceClientId}' was not found.", cancellationToken);
         return ClientCreateResult.Failed("Source client not found.");
     }
 
     private async Task<ClientCreateResult> DenyClientIdInUseAsync(string clientId, string clientName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditReasonCode.NameCollision, clientId, clientName,
-            $"A client with ID '{clientId}' already exists.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.NameCollision,
+            clientId, clientName, $"A client with ID '{clientId}' already exists.", cancellationToken);
         return ClientCreateResult.Failed("ClientId", $"A client with ID '{clientId}' already exists.",
             AdminMutationStatus.Conflict);
     }
@@ -323,23 +292,24 @@ public partial class ClientCreateService(
     private async Task<ClientCreateResult> DenyInvalidClientConfigurationAsync(
         string clientId, string clientName, string? errorMessage, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditReasonCode.ValidationFailed, clientId, clientName,
-            errorMessage ?? "Invalid client configuration.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.ValidationFailed,
+            clientId, clientName, errorMessage ?? "Invalid client configuration.", cancellationToken);
         return ClientCreateResult.Failed(errorMessage ?? "Invalid client configuration.");
     }
 
     private async Task<ClientCreateResult> DenyClientCreationValidationFailureAsync(
         string? clientId, string? clientName, ValidationErrorDictionary errors, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditReasonCode.ValidationFailed, clientId ?? string.Empty, clientName ?? string.Empty,
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.ValidationFailed,
+            clientId ?? string.Empty, clientName ?? string.Empty,
             "Client creation validation failed.", cancellationToken);
         return ClientCreateResult.Failed(errors);
     }
 
     private async Task<ClientCreateResult> DenyMissingOpenIdAsync(string clientId, string clientName, CancellationToken cancellationToken)
     {
-        await AuditDeniedAsync(AuditReasonCode.ValidationFailed, clientId, clientName,
-            "Client creation requires the 'openid' identity resource.", cancellationToken);
+        await _auditWriter.AuditDeniedAsync(AuditCategory.Client, AuditAction.Create, AuditReasonCode.ValidationFailed,
+            clientId, clientName, "Client creation requires the 'openid' identity resource.", cancellationToken);
         return ClientCreateResult.Failed(
             "AllowedScopes",
             "The required 'openid' identity resource is not configured.");
