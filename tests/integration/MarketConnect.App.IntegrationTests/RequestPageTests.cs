@@ -609,7 +609,7 @@ public sealed partial class RequestPageTests(RequestSite site)
         Assert.Contains("<strong>Expires in 23 hours</strong>", block);
         Assert.Contains($"href=\"/Requests/Details/{expiring.Id}\">Your request for {s.Ladder.Title}</a>", block);
         Assert.Contains($"action=\"/Requests/Details/{expiring.Id}?handler=KeepOpen\"", block);
-        Assert.Contains("<button type=\"submit\">Keep open</button>", block);
+        Assert.Contains($"<button type=\"submit\" aria-label=\"Keep open request for {s.Ladder.Title}\">Keep open</button>", block);
         Assert.DoesNotContain(later.Id.ToString(), block);
         Assert.DoesNotContain(asSharer.Id.ToString(), block);
 

@@ -165,7 +165,7 @@ public sealed class ListingDeletionTests(RequestSite site)
         var reason = $"You can delete this after “Garden share” is returned (due {RequestDisplay.Date(c.DueOn)}).";
 
         var mine = WebUtility.HtmlDecode(await sarah.GetStringAsync("/Listings/Mine"));
-        Assert.Contains($"<button type=\"button\" disabled aria-describedby=\"delete-reason-{id}\">Delete listing</button>", mine);
+        Assert.Contains($"<button type=\"button\" disabled aria-describedby=\"delete-reason-{id}\" aria-label=\"Delete listing Garden share\">Delete listing</button>", mine);
         Assert.Contains(reason, mine);
         Assert.DoesNotContain($"confirmDelete={id}", mine);
 
