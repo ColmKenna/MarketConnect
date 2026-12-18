@@ -107,6 +107,115 @@ public class RolesPageModelTests
     }
 
     [Fact]
+    public async Task IndexModel_OnPostDeleteAsync_LastItemOnPageTwo_ClampsPageNumberToTotalPages()
+    {
+        var page2 = Pagination.From(2, 10);
+        _roleServiceMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-11"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.Success());
+        _roleServiceMock.Setup(s => s.GetRolesAsync(new ListQuery("ops", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<RoleListItem>
+            {
+                Items = Array.Empty<RoleListItem>(),
+                TotalCount = 10,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        (PageContext pageContext, TempDataDictionary tempData) = CreatePageContext();
+        var model = new IndexModel(_roleServiceMock.Object, _options)
+        {
+            PageContext = pageContext,
+            TempData = tempData,
+            Filter = "ops",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("role-11", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("ops", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+        Assert.Equal("Role successfully deleted.", model.StatusMessage);
+    }
+
+    [Fact]
+    public async Task IndexModel_OnPostDeleteAsync_ItemsRemainOnPageTwo_KeepsPageNumber()
+    {
+        var page2 = Pagination.From(2, 10);
+        _roleServiceMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-11"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.Success());
+        _roleServiceMock.Setup(s => s.GetRolesAsync(new ListQuery("ops", page2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<RoleListItem>
+            {
+                Items = new[] { new RoleListItem { Id = RoleId.Create("role-12"), Name = "Ops 12", IsProtected = false } },
+                TotalCount = 11,
+                PageNumber = 2,
+                PageSize = 10
+            });
+
+        (PageContext pageContext, TempDataDictionary tempData) = CreatePageContext();
+        var model = new IndexModel(_roleServiceMock.Object, _options)
+        {
+            PageContext = pageContext,
+            TempData = tempData,
+            Filter = "ops",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("role-11", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("ops", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+    }
+
+    [Fact]
+    public async Task IndexModel_OnPostDeleteAsync_FailureOnPageTwo_PreservesFilterAndPageWithoutRequerying()
+    {
+        _roleServiceMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("sysadmin"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.DeniedResult(string.Empty, "Cannot delete protected role."));
+
+        (PageContext pageContext, TempDataDictionary tempData) = CreatePageContext();
+        var model = new IndexModel(_roleServiceMock.Object, _options)
+        {
+            PageContext = pageContext,
+            TempData = tempData,
+            Filter = "sys",
+            PageNumber = 2
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("sysadmin", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("sys", redirect.RouteValues!["Filter"]);
+        Assert.Equal(2, redirect.RouteValues["PageNumber"]);
+        _roleServiceMock.Verify(s => s.GetRolesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task IndexModel_OnPostDeleteAsync_PageNumberBelowOne_NormalizesToFirstPage()
+    {
+        _roleServiceMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.Success());
+
+        (PageContext pageContext, TempDataDictionary tempData) = CreatePageContext();
+        var model = new IndexModel(_roleServiceMock.Object, _options)
+        {
+            PageContext = pageContext,
+            TempData = tempData,
+            Filter = "role",
+            PageNumber = 0
+        };
+
+        IActionResult result = await model.OnPostDeleteAsync("role-1", CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("role", redirect.RouteValues!["Filter"]);
+        Assert.Equal(1, redirect.RouteValues["PageNumber"]);
+        _roleServiceMock.Verify(s => s.GetRolesAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task CreateModel_OnPostAsync_InvalidModelState_ReturnsPage()
     {
         (PageContext pageContext, TempDataDictionary tempData) = CreatePageContext();
