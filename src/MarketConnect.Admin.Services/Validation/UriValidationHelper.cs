@@ -43,4 +43,42 @@ public static class UriValidationHelper
         normalizedOrigin = parsed.GetLeftPart(UriPartial.Authority);
         return normalizedOrigin.Length <= maxLength;
     }
+
+    public static List<string> TrimDistinct(IEnumerable<string>? values) =>
+        values?
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList() ?? [];
+
+    // Origins are compared case-insensitively after normalization; the first invalid origin stops the check.
+    public static List<string> NormalizeCorsOrigins(
+        IEnumerable<string>? origins,
+        int maxLength,
+        ValidationErrorDictionary errors,
+        string errorKey,
+        Func<string, string> formatError)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        ArgumentNullException.ThrowIfNull(formatError);
+
+        var normalizedOrigins = new List<string>();
+        IEnumerable<string> trimmedOrigins = origins?
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Select(origin => origin.Trim()) ?? [];
+
+        foreach (string origin in trimmedOrigins)
+        {
+            if (!TryNormalizeCorsOrigin(origin, maxLength, out string normalizedOrigin))
+            {
+                errors.AddError(errorKey, formatError(origin));
+                break;
+            }
+
+            if (!normalizedOrigins.Contains(normalizedOrigin, StringComparer.OrdinalIgnoreCase))
+                normalizedOrigins.Add(normalizedOrigin);
+        }
+
+        return normalizedOrigins;
+    }
 }
