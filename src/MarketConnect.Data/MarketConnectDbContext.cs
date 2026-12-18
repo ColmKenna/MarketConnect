@@ -45,6 +45,9 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
         builder.Entity<ReviewAudit>();
         var activity = builder.Entity<ActivityEntry>();
         activity.HasIndex(x => new { x.OwnerId, x.Id });
+        activity.HasIndex(x => new { x.OwnerId, x.Id }, "IX_ActivityEntry_OwnerId_Id_Unseen")
+            .HasFilter("[Seen] = 0")
+            .IncludeProperties(x => new { x.Target, x.TargetId, x.Summary });
         activity.HasIndex(x => new { x.CaseId, x.Event }).IsUnique();
         activity.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.OwnerId);
 
