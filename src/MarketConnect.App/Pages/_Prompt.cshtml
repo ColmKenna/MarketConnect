@@ -4,6 +4,6 @@
     <form method="post" asp-page="/Location" asp-page-handler="Dismiss">
         <a asp-page="/Profile" asp-route-id="@Model.Id">Set your default search locality</a>
         <input type="hidden" name="back" value="@(Context.Request.Path + Context.Request.QueryString)" />
-        <button>Dismiss</button>
+        <button aria-label="@ActionLabels.For("Dismiss", "default search locality prompt")">Dismiss</button>
     </form>
 }

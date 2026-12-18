@@ -52,6 +52,7 @@
                         <button
                             type="button"
                             class="action-link action-link-danger"
+                            aria-label="@ActionLabels.For("Delete", $"identity resource {resource.Name}")"
                             data-action="delete-resource"
                             data-delete-name="@resource.Name"
                             data-reference-count="@resource.ClientReferenceCount"

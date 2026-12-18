@@ -45,7 +45,8 @@
                             class="status-badge @(apiResource.Enabled ? "enabled" : "disabled")">@(apiResource.Enabled ? "Enabled" : "Disabled")</span>
                     </ck-responsive-col>
                     <ck-responsive-col class="actions-cell">
-                        <a asp-page="./Editor" asp-route-name="@apiResource.Name" class="action-link">Manage &rarr;</a>
+                        <a asp-page="./Editor" asp-route-name="@apiResource.Name" class="action-link"
+                           aria-label="@ActionLabels.For("Manage", $"API resource {apiResource.Name}")">Manage <span aria-hidden="true">&rarr;</span></a>
                     </ck-responsive-col>
                 </ck-responsive-row>
             }

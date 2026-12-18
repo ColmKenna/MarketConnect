@@ -81,7 +81,8 @@
                                   asp-route-role="@role">
                                 <input type="hidden" name="role" value="@role"/>
                                 <button type="submit" class="btn-sm btn-secondary" data-action="remove-role"
-                                        data-role="@role" disabled="@lockedRole">
+                                        data-role="@role" disabled="@lockedRole"
+                                        aria-label="@ActionLabels.For("Remove", $"role {role}")">
                                     Remove
                                 </button>
                                 @if (lockedRole)
@@ -131,7 +132,8 @@
                                   class="claim-row-action">
                                 <input type="hidden" name="claimType" value="@claim.Type"/>
                                 <input type="hidden" name="claimValue" value="@claim.Value"/>
-                                <button type="submit" class="btn-sm btn-secondary" data-action="remove-claim">Remove
+                                <button type="submit" class="btn-sm btn-secondary" data-action="remove-claim"
+                                        aria-label="@ActionLabels.For("Remove", $"claim {claim.Type} = {claim.Value}")">Remove
                                 </button>
                             </form>
                         </li>

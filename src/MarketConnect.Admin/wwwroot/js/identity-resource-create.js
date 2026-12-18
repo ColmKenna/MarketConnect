@@ -65,9 +65,17 @@ function updateClaimsDisplay(claims) {
     }
 }
 
-document.querySelectorAll('.preset-card').forEach(card => {
+const presetCards = document.querySelectorAll('.preset-card');
+presetCards.forEach(card => {
     card.addEventListener('click', function () {
-        document.querySelectorAll('.preset-card').forEach(item => item.classList.remove('active'));
-        this.classList.add('active');
+        if (typeof syncPresetSelection === 'function') {
+            syncPresetSelection(presetCards, this);
+        } else {
+            presetCards.forEach(item => {
+                const selected = item === this;
+                item.classList.toggle('active', selected);
+                item.setAttribute('aria-pressed', String(selected));
+            });
+        }
     });
 });

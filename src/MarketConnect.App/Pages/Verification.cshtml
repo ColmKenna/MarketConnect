@@ -70,7 +70,7 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
             <form method="post" asp-page-handler="Withdraw"><input type="hidden" name="id" value="@c.Id" /><button>Withdraw @c.Kind</button></form>
         }
         else { <p>@c.Closed?.ToString("u", System.Globalization.CultureInfo.InvariantCulture) @c.Reason @c.Note</p> }
-        @if (c.State == Outcome.Rejected) { <a href="#@c.Kind">Submit fresh evidence</a> }
+        @if (c.State == Outcome.Rejected) { <a href="#@c.Kind" aria-label="@ActionLabels.For("Submit fresh evidence", $"for {c.Kind} check ({RequestDisplay.IrishTime(c.Received)})")">Submit fresh evidence</a> }
     </article>
 }
 <script>

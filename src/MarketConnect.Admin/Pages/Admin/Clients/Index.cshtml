@@ -38,8 +38,8 @@
                             class="status-badge @(clientItem.Enabled ? "enabled" : "disabled")">@(clientItem.Enabled ? "Enabled" : "Disabled")</span>
                     </ck-responsive-col>
                     <ck-responsive-col class="actions-cell">
-                        <a asp-page="./Details" asp-route-id="@clientItem.ClientId" class="action-link">Manage
-                            &rarr;</a>
+                        <a asp-page="./Details" asp-route-id="@clientItem.ClientId" class="action-link"
+                           aria-label="@ActionLabels.For("Manage", $"client {clientItem.ClientId}")">Manage <span aria-hidden="true">&rarr;</span></a>
                     </ck-responsive-col>
                 </ck-responsive-row>
             }

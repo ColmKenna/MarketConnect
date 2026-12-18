@@ -145,6 +145,7 @@ function initializeScopeDeletionDialog() {
             dialog.querySelector('#delete-scope-modal-blocked-count').textContent = referenceCount;
             dialog.querySelector('#delete-scope-modal-message').hidden = isReferenced;
             dialog.querySelector('#delete-scope-modal-blocked-message').hidden = !isReferenced;
+            dialog.setAttribute('aria-describedby', isReferenced ? 'delete-scope-modal-blocked-message' : 'delete-scope-modal-message');
             dialog.querySelector('#delete-scope-modal-confirm').disabled = isReferenced;
 
             dialog.showModal();
@@ -155,6 +156,18 @@ function initializeScopeDeletionDialog() {
 function initializeDialogCloseButtons() {
     document.querySelectorAll('[data-action="close-modal"]').forEach(button => {
         button.addEventListener('click', () => button.closest('dialog').close());
+    });
+}
+
+function syncPresetSelection(cards, isSelected) {
+    const predicate = typeof isSelected === 'function'
+        ? isSelected
+        : card => card === isSelected;
+
+    cards.forEach(card => {
+        const selected = Boolean(predicate(card));
+        card.classList.toggle('active', selected);
+        card.setAttribute('aria-pressed', String(selected));
     });
 }
 

@@ -48,6 +48,7 @@
                         <button
                             type="button"
                             class="action-link action-link-danger"
+                            aria-label="@ActionLabels.For("Delete", $"API scope {apiScope.Name}")"
                             data-action="delete-scope"
                             data-delete-name="@apiScope.Name"
                             data-reference-count="@apiScope.ClientReferenceCount">
