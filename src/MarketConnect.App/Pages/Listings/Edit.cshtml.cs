@@ -124,7 +124,8 @@ public sealed class EditModel(MarketConnectDbContext db, SharingProfiles profile
                     Input.Apply(draft);
                     Preview = new OfferView(draft, Today, null, null, Preview: true)
                     {
-                        Reputation = await reviews.SummaryForAsync(owner.Id, ct)
+                        Reputation = await reviews.SummaryForAsync(owner.Id, ct),
+                        HeadingLevel = 3
                     };
                     Confirmation = _review.Protect(content);
                     return Page();

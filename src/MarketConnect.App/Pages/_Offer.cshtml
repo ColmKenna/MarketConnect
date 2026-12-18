@@ -5,22 +5,30 @@
     var pickup = Localities.Get(offer.PickupId);
     var home = Localities.Get(Model.Viewer?.ResidentialLocalityId);
     var ownerHome = Localities.Get(offer.Owner.ResidentialLocalityId);
+    var shownPhotos = offer.Photos.Take(Model.Detail ? offer.Photos.Count : 1).ToList();
+    Func<object?, Microsoft.AspNetCore.Html.IHtmlContent> heading = @<text>@if (Model.Detail || Model.Preview || offer.Paused) { @offer.Title } else { <a asp-page="/Listings/Details" asp-route-id="@offer.Id" asp-route-origin="@Model.Origin?.Id" asp-route-back="@(Context.Request.Path + Context.Request.QueryString)">@offer.Title</a> }</text>;
 }
 <article>
     <strong>@offer.Kind · @(offer.Paused || !Model.Held ? offer.Status(Model.Today)
         : Model.OnLoanUntil is { } back ? $"On loan · back by {RequestDisplay.Date(back)}" : "Held for an exchange")</strong>
-    <h2>
-        @if (Model.Detail || Model.Preview || offer.Paused) { @offer.Title }
-        else
-        {
-            <a asp-page="/Listings/Details" asp-route-id="@offer.Id" asp-route-origin="@Model.Origin?.Id"
-               asp-route-back="@(Context.Request.Path + Context.Request.QueryString)">@offer.Title</a>
-        }
-    </h2>
-    @if (offer.Photos.Count == 0) { <p class="placeholder">No photograph</p> }
-    @foreach (var photo in offer.Photos.Take(Model.Detail ? offer.Photos.Count : 1))
+    @switch (Model.HeadingLevel)
     {
-        <img src="@Url.Page("/Listings/Photo", new { id = photo.Id })" alt="@offer.Title" loading="lazy" />
+        case 1:
+            <h1>@heading(null)</h1>
+            break;
+        case 3:
+            <h3>@heading(null)</h3>
+            break;
+        default:
+            <h2>@heading(null)</h2>
+            break;
+    }
+    @if (offer.Photos.Count == 0) { <p class="placeholder">No photograph</p> }
+    @for (var i = 0; i < shownPhotos.Count; i++)
+    {
+        var photo = shownPhotos[i];
+        var alt = offer.Photos.Count > 1 ? $"Photo {i + 1} of {offer.Photos.Count} for {offer.Title}" : offer.Title;
+        <img src="@Url.Page("/Listings/Photo", new { id = photo.Id })" alt="@alt" loading="lazy" />
     }
     <p>@(Model.Detail || offer.Description.Length <= 140 ? offer.Description : offer.Description[..140] + "…")</p>
     <p>Pickup · @pickup?.Name @if (Model.Origin != null) { <strong>@pickup?.From(Model.Origin)</strong> }</p>

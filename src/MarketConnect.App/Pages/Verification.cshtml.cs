@@ -46,9 +46,10 @@ public sealed class VerificationModel(SharingProfiles profiles, VerificationWork
         catch (InvalidDataException ex) { return Back(ex.Message); }
     }
 
-    public async Task<IActionResult> OnPostWithdrawAsync(Guid id, CancellationToken ct)
+    public async Task<IActionResult> OnPostWithdrawAsync(Guid id, bool confirm, CancellationToken ct)
     {
         if (await profiles.EnsureAsync(User, ct) is not { } owner) return Forbid();
+        if (!ModelState.IsValid || !confirm) return Back("Confirm withdrawal first.");
         return Back(await workflow.Withdraw(owner.Id, id) ? "Withdrawn. Evidence deleted." : "Check the latest status below.");
     }
 

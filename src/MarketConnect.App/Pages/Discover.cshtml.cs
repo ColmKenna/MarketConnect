@@ -45,7 +45,8 @@ public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles,
             {
                 Reputation = summaries.GetValueOrDefault(x.OwnerId),
                 Held = loans.ContainsKey(x.Id),
-                OnLoanUntil = loans.TryGetValue(x.Id, out var due) ? due : null
+                OnLoanUntil = loans.TryGetValue(x.Id, out var due) ? due : null,
+                HeadingLevel = 3
             }).ToList();
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))

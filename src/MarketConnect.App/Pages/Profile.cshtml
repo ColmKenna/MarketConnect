@@ -113,7 +113,7 @@ else if (Model.Profile is { } profile)
     var holds = await DiscoveryService.HoldsAsync(profileId, HttpContext.RequestAborted);
     @foreach (var offer in await DiscoveryService.ProfileOffersAsync(profileId, HttpContext.RequestAborted))
     {
-        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = holds.ContainsKey(offer.Id), OnLoanUntil = holds.GetValueOrDefault(offer.Id), Reputation = Model.Reviews?.Summary }" />
+        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = holds.ContainsKey(offer.Id), OnLoanUntil = holds.GetValueOrDefault(offer.Id), Reputation = Model.Reviews?.Summary, HeadingLevel = 3 }" />
     }
     @if (Model.IsOwner)
     {

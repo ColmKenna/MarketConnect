@@ -24,6 +24,6 @@ public sealed class DetailsModel(Discovery discovery, SharingProfiles profiles, 
         var reputation = reviews == null ? null : await reviews.SummaryForAsync(offer.OwnerId, ct);
         var viewer = User.Identity?.IsAuthenticated == true ? await profiles.EnsureAsync(User, ct) : null;
         Result = new(offer, discovery.Today, Localities.Get(origin ?? viewer?.LocalityId), viewer, Detail: true)
-            { Held = Hold != null, OnLoanUntil = Hold is { OnLoan: true } ? Hold.ExpectedBack : null, Reputation = reputation };
+            { Held = Hold != null, OnLoanUntil = Hold is { OnLoan: true } ? Hold.ExpectedBack : null, Reputation = reputation, HeadingLevel = 1 };
     }
 }
