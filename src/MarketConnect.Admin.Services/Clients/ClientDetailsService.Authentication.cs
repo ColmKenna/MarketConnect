@@ -1,10 +1,8 @@
-using System.Data;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace MarketConnect.Admin.Services.Clients;
@@ -71,40 +69,27 @@ public partial class ClientDetailsService
         if (settings.Errors.HasErrors)
             return await DenyAuthenticationValidationFailureAsync(clientId, settings.Errors, cancellationToken);
 
-        var outcome = AdminMutationResult.NotFoundResult();
+        AdminMutationResult outcome;
         string targetName = clientId;
         try
         {
-            IExecutionStrategy strategy = _configurationDbContext.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                _configurationDbContext.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await _configurationDbContext.Database.BeginTransactionAsync(
-                        IsolationLevel.Serializable, cancellationToken);
-                Client? client = await LoadCompleteClientAsync(clientId, false, cancellationToken);
-                if (client is null)
+            outcome = await ExecuteInSerializableClientTransactionAsync(
+                ct => LoadCompleteClientAsync(clientId, false, ct),
+                AdminMutationResult.NotFoundResult(),
+                async (client, ct) =>
                 {
-                    outcome = AdminMutationResult.NotFoundResult();
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    targetName = client.ClientName ?? clientId;
+                    string? validationError =
+                        await ValidateClientAsync(ProposeAuthenticationChange(client, settings), ct);
+                    if (validationError is not null)
+                        return TransactionMutationResult<AdminMutationResult>.Rollback(
+                            AdminMutationResult.ValidationFailure("Input.GrantTypes", validationError));
 
-                targetName = client.ClientName ?? clientId;
-                string? validationError =
-                    await ValidateClientAsync(ProposeAuthenticationChange(client, settings), cancellationToken);
-                if (validationError is not null)
-                {
-                    outcome = AdminMutationResult.ValidationFailure("Input.GrantTypes", validationError);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
-
-                ApplyAuthenticationSettings(client, settings);
-                await _configurationDbContext.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                outcome = AdminMutationResult.Success();
-            });
+                    ApplyAuthenticationSettings(client, settings);
+                    return TransactionMutationResult<AdminMutationResult>.Commit(AdminMutationResult.Success());
+                },
+                cancellationToken,
+                () => targetName = clientId);
         }
         catch (Exception ex)
         {

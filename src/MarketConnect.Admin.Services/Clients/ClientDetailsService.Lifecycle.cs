@@ -1,11 +1,9 @@
-using System.Data;
 using System.Globalization;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace MarketConnect.Admin.Services.Clients;
@@ -153,50 +151,34 @@ public partial class ClientDetailsService
             return false;
 
         string targetName = clientId;
-        bool found = false;
-        bool enabled = false;
         DateTimeOffset now = _timeProvider.GetUtcNow();
         try
         {
-            IExecutionStrategy strategy = _configurationDbContext.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                _configurationDbContext.ChangeTracker.Clear();
-                found = false;
-                await using IDbContextTransaction transaction =
-                    await _configurationDbContext.Database.BeginTransactionAsync(
-                        IsolationLevel.Serializable, cancellationToken);
-
-                Client? client = await _configurationDbContext.Clients
-                    .Include(c => c.Properties)
-                    .FirstOrDefaultAsync(c => c.ClientId == clientId, cancellationToken);
-                if (client is null)
+            (bool found, bool enabled) = await ExecuteInSerializableClientTransactionAsync(
+                ct => LoadClientWithPropertiesAsync(clientId, ct),
+                (Found: false, Enabled: false),
+                client =>
                 {
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    targetName = client.ClientName ?? clientId;
+                    client.Enabled = !client.Enabled;
 
-                found = true;
-                targetName = client.ClientName ?? clientId;
-                client.Enabled = !client.Enabled;
-                enabled = client.Enabled;
-
-                ClientProperty? disabledAtProperty =
-                    client.Properties.FirstOrDefault(p => p.Key == DisabledAtPropertyKey);
-                if (client.Enabled)
-                {
-                    if (disabledAtProperty is not null) client.Properties.Remove(disabledAtProperty);
-                }
-                else if (disabledAtProperty is null)
-                    client.Properties.Add(new ClientProperty
+                    ClientProperty? disabledAtProperty =
+                        client.Properties.FirstOrDefault(p => p.Key == DisabledAtPropertyKey);
+                    if (client.Enabled)
                     {
-                        Key = DisabledAtPropertyKey,
-                        Value = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)
-                    });
+                        if (disabledAtProperty is not null) client.Properties.Remove(disabledAtProperty);
+                    }
+                    else if (disabledAtProperty is null)
+                        client.Properties.Add(new ClientProperty
+                        {
+                            Key = DisabledAtPropertyKey,
+                            Value = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)
+                        });
 
-                await _configurationDbContext.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-            });
+                    return TransactionMutationResult<(bool Found, bool Enabled)>.Commit((true, client.Enabled));
+                },
+                cancellationToken,
+                () => targetName = clientId);
 
             if (!found)
                 return await DenyToggleStatusNotFoundAsync(clientId, cancellationToken);
@@ -238,47 +220,31 @@ public partial class ClientDetailsService
             return await DenyDeleteClientNotFoundAsync(clientId, cancellationToken);
 
         string clientName = clientId;
-        var outcome = ClientDeleteResult.Failed(
-            "Client not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound);
         DateTimeOffset now = _timeProvider.GetUtcNow();
         try
         {
-            IExecutionStrategy strategy = _configurationDbContext.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                _configurationDbContext.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await _configurationDbContext.Database.BeginTransactionAsync(
-                        IsolationLevel.Serializable, cancellationToken);
-
-                Client? client = await _configurationDbContext.Clients
-                    .Include(c => c.Properties)
-                    .FirstOrDefaultAsync(c => c.ClientId == clientId, cancellationToken);
-                if (client is null)
+            ClientDeleteResult outcome = await ExecuteInSerializableClientTransactionAsync(
+                ct => LoadClientWithPropertiesAsync(clientId, ct),
+                ClientDeleteResult.Failed(
+                    "Client not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound),
+                client =>
                 {
-                    outcome = ClientDeleteResult.Failed(
-                        "Client not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    clientName = client.ClientName ?? client.ClientId;
+                    (bool canDelete, string? deleteBlockReason) = EvaluateDeleteEligibility(client, now);
+                    if (!canDelete)
+                    {
+                        AuditReasonCode reasonCode = client.Enabled
+                            ? AuditReasonCode.ClientEnabled
+                            : AuditReasonCode.RetentionPeriod;
+                        return TransactionMutationResult<ClientDeleteResult>.Rollback(
+                            ClientDeleteResult.Failed(deleteBlockReason!, reasonCode));
+                    }
 
-                clientName = client.ClientName ?? client.ClientId;
-                (bool canDelete, string? deleteBlockReason) = EvaluateDeleteEligibility(client, now);
-                if (!canDelete)
-                {
-                    AuditReasonCode reasonCode = client.Enabled
-                        ? AuditReasonCode.ClientEnabled
-                        : AuditReasonCode.RetentionPeriod;
-                    outcome = ClientDeleteResult.Failed(deleteBlockReason!, reasonCode);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
-
-                _configurationDbContext.Clients.Remove(client);
-                await _configurationDbContext.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                outcome = ClientDeleteResult.Succeeded();
-            });
+                    _configurationDbContext.Clients.Remove(client);
+                    return TransactionMutationResult<ClientDeleteResult>.Commit(ClientDeleteResult.Succeeded());
+                },
+                cancellationToken,
+                () => clientName = clientId);
 
             if (!outcome.Success)
                 return await DenyDeleteClientFailedAsync(clientId, clientName, outcome, cancellationToken);

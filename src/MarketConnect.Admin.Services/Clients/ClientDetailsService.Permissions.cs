@@ -1,11 +1,9 @@
-using System.Data;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace MarketConnect.Admin.Services.Clients;
@@ -73,74 +71,55 @@ public partial class ClientDetailsService
         if (requestedScopes.Any(scope => scope.Length > ValidationConstants.MaxScopeNameLength))
             return await DenyPermissionsScopeTooLongAsync(clientId, cancellationToken);
 
-        var outcome = AdminMutationResult.NotFoundResult();
+        AdminMutationResult outcome;
         string targetName = clientId;
         try
         {
-            IExecutionStrategy strategy = _configurationDbContext.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                _configurationDbContext.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await _configurationDbContext.Database.BeginTransactionAsync(
-                        IsolationLevel.Serializable, cancellationToken);
-                Client? client = await LoadCompleteClientAsync(clientId, false, cancellationToken);
-                if (client is null)
+            outcome = await ExecuteInSerializableClientTransactionAsync(
+                ct => LoadCompleteClientAsync(clientId, false, ct),
+                AdminMutationResult.NotFoundResult(),
+                async (client, ct) =>
                 {
-                    outcome = AdminMutationResult.NotFoundResult();
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    targetName = client.ClientName ?? clientId;
+                    var identityScopeSet = new HashSet<string>(
+                        await _configurationDbContext.IdentityResources.AsNoTracking()
+                            .Select(resource => resource.Name).ToListAsync(ct),
+                        StringComparer.Ordinal);
+                    var apiScopeSet = new HashSet<string>(
+                        await _configurationDbContext.ApiScopes.AsNoTracking()
+                            .Select(scope => scope.Name).ToListAsync(ct),
+                        StringComparer.Ordinal);
+                    var unknownScopes = requestedScopes
+                        .Where(scope => !identityScopeSet.Contains(scope) && !apiScopeSet.Contains(scope))
+                        .ToList();
+                    if (unknownScopes.Count > 0)
+                        return TransactionMutationResult<AdminMutationResult>.Rollback(
+                            AdminMutationResult.ValidationFailure(
+                                "Input.AllowedScopes",
+                                $"Unknown scope(s): {string.Join(", ", unknownScopes)}."));
 
-                targetName = client.ClientName ?? clientId;
-                var identityScopeSet = new HashSet<string>(
-                    await _configurationDbContext.IdentityResources.AsNoTracking()
-                        .Select(resource => resource.Name).ToListAsync(cancellationToken),
-                    StringComparer.Ordinal);
-                var apiScopeSet = new HashSet<string>(
-                    await _configurationDbContext.ApiScopes.AsNoTracking()
-                        .Select(scope => scope.Name).ToListAsync(cancellationToken),
-                    StringComparer.Ordinal);
-                var unknownScopes = requestedScopes
-                    .Where(scope => !identityScopeSet.Contains(scope) && !apiScopeSet.Contains(scope))
-                    .ToList();
-                if (unknownScopes.Count > 0)
-                {
-                    outcome = AdminMutationResult.ValidationFailure(
-                        "Input.AllowedScopes",
-                        $"Unknown scope(s): {string.Join(", ", unknownScopes)}.");
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    bool isInteractive = IsInteractiveClient(client);
+                    List<string> finalScopes = isInteractive
+                        ? requestedScopes.Union(new[] { "openid" }, StringComparer.Ordinal).ToList()
+                        : requestedScopes.Where(scope => !identityScopeSet.Contains(scope)).ToList();
+                    if (isInteractive && !identityScopeSet.Contains("openid"))
+                        return TransactionMutationResult<AdminMutationResult>.Rollback(
+                            AdminMutationResult.ValidationFailure(
+                                "Input.AllowedScopes",
+                                "The required 'openid' identity resource is not configured."));
 
-                bool isInteractive = IsInteractiveClient(client);
-                List<string> finalScopes = isInteractive
-                    ? requestedScopes.Union(new[] { "openid" }, StringComparer.Ordinal).ToList()
-                    : requestedScopes.Where(scope => !identityScopeSet.Contains(scope)).ToList();
-                if (isInteractive && !identityScopeSet.Contains("openid"))
-                {
-                    outcome = AdminMutationResult.ValidationFailure(
-                        "Input.AllowedScopes",
-                        "The required 'openid' identity resource is not configured.");
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
+                    Duende.IdentityServer.Models.Client proposed = client.ToModel();
+                    proposed.AllowedScopes = finalScopes;
+                    string? validationError = await ValidateClientAsync(proposed, ct);
+                    if (validationError is not null)
+                        return TransactionMutationResult<AdminMutationResult>.Rollback(
+                            AdminMutationResult.ValidationFailure("Input.AllowedScopes", validationError));
 
-                Duende.IdentityServer.Models.Client proposed = client.ToModel();
-                proposed.AllowedScopes = finalScopes;
-                string? validationError = await ValidateClientAsync(proposed, cancellationToken);
-                if (validationError is not null)
-                {
-                    outcome = AdminMutationResult.ValidationFailure("Input.AllowedScopes", validationError);
-                    await transaction.RollbackAsync(cancellationToken);
-                    return;
-                }
-
-                ReplaceCollection(client.AllowedScopes, finalScopes, scope => new ClientScope { Scope = scope });
-                await _configurationDbContext.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                outcome = AdminMutationResult.Success();
-            });
+                    ReplaceCollection(client.AllowedScopes, finalScopes, scope => new ClientScope { Scope = scope });
+                    return TransactionMutationResult<AdminMutationResult>.Commit(AdminMutationResult.Success());
+                },
+                cancellationToken,
+                () => targetName = clientId);
         }
         catch (Exception ex)
         {
