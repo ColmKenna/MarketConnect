@@ -30,13 +30,14 @@ public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles,
             if (!Request.Query.ContainsKey(nameof(AreaName))) AreaName = Localities.Get(Viewer?.LocalityId)?.Name;
             if (AreaName == null && !Request.Query.ContainsKey(nameof(AreaName))) return;
             var origin = Localities.Find(AreaName);
-            if (origin == null || !ModelState.IsValid || !Radii.Contains(Radius) || Batch is < 1 or > 10000
-                || Keyword?.Length > 100)
+            var fieldErrors = ValidateFilters(origin);
+            if (fieldErrors.Count > 0 || !ModelState.IsValid)
             {
+                ModelState.AddFieldErrors(fieldErrors);
                 Error = "Choose a recognised town and county and check the filters.";
                 return;
             }
-            await LoadResultsAsync(origin, ct);
+            await LoadResultsAsync(origin!, ct);
         }
         catch (Exception ex) when (ProfilePrivacy.IsStorageFailure(ex))
         {
@@ -44,6 +45,25 @@ public sealed class DiscoverModel(Discovery discovery, SharingProfiles profiles,
             Error = "Search is temporarily unavailable. Try again with the same choices.";
         }
     }
+
+    private List<FieldError> ValidateFilters(Locality? origin)
+    {
+        List<FieldError> errors = [];
+        if (origin == null)
+            errors.Add(new(nameof(AreaName), "Select a recognised town and county."));
+        if (Keyword?.Length > 100)
+            errors.Add(new(nameof(Keyword), "Keep the search keyword to 100 characters or fewer."));
+        if ((Kind is { } kind && !Enum.IsDefined(kind)) || HasModelStateError(nameof(Kind)))
+            errors.Add(new(nameof(Kind), "Select a valid listing kind."));
+        if (!Radii.Contains(Radius) || HasModelStateError(nameof(Radius)))
+            errors.Add(new(nameof(Radius), "Select a valid search radius."));
+        if (Batch is < 1 or > 10000 || HasModelStateError(nameof(Batch)))
+            errors.Add(new("", "Choose a valid results page."));
+        return errors;
+    }
+
+    private bool HasModelStateError(string key) =>
+        ModelState.TryGetValue(key, out var entry) && entry.Errors.Count > 0;
 
     private async Task LoadResultsAsync(Locality origin, CancellationToken ct)
     {

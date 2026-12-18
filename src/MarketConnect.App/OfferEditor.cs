@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Data;
 using MarketConnect.Domain;
 using SkiaSharp;
 
@@ -15,17 +16,27 @@ public sealed class OfferEditor
     public Guid[] PhotoIds { get; set; } = [];
     public static string[] Units => ["kg", "litres", "individual items", "bunches"];
 
-    public IEnumerable<string> Errors(OfferKind kind, DateOnly today)
+    public IEnumerable<string> Errors(OfferKind kind, DateOnly today) =>
+        FieldErrors(kind, today).Select(e => e.Message).Distinct();
+
+    public IEnumerable<FieldError> FieldErrors(OfferKind kind, DateOnly today)
     {
-        if (ContactDetails.AppearIn(Title) || ContactDetails.AppearIn(Description))
-            yield return "Remove email addresses and telephone numbers from the title and description.";
-        if (Localities.Find(Pickup) == null) yield return "Select a recognised pickup town and county.";
-        if (kind == OfferKind.Item && PhotoIds.Length == 0) yield return "Add at least one item photograph.";
+        const string contactMessage = "Remove email addresses and telephone numbers from the title and description.";
+        if (ContactDetails.AppearIn(Title))
+            yield return new FieldError(nameof(Title), contactMessage);
+        if (ContactDetails.AppearIn(Description))
+            yield return new FieldError(nameof(Description), contactMessage);
+        if (Localities.Find(Pickup) == null)
+            yield return new FieldError(nameof(Pickup), "Select a recognised pickup town and county.");
+        if (kind == OfferKind.Item && PhotoIds.Length == 0)
+            yield return new FieldError("", "Add at least one item photograph.");
         if (kind != OfferKind.Produce) yield break;
-        if (!Units.Contains(Unit)) yield return "Select a quantity unit.";
+        if (!Units.Contains(Unit))
+            yield return new FieldError(nameof(Unit), "Select a quantity unit.");
         if (Quantity is not { } quantity || !ExchangeRules.ValidQuantity(quantity, Unit))
-            yield return "Enter a positive quantity with up to three decimals. Use whole items and bunches.";
-        if (SpoilBy == null || SpoilBy < today) yield return "Choose today or a later spoil-by date.";
+            yield return new FieldError(nameof(Quantity), "Enter a positive quantity with up to three decimals. Use whole items and bunches.");
+        if (SpoilBy == null || SpoilBy < today)
+            yield return new FieldError(nameof(SpoilBy), "Choose today or a later spoil-by date.");
     }
 
     public bool RequiresPreview(Listing prior, IReadOnlyList<Guid>? priorPhotoIds = null) => prior.Title != Title || prior.Description != Description

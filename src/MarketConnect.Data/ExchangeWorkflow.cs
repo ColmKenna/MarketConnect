@@ -54,8 +54,12 @@ public enum ExchangeActionOutcome { Done, NotFound, Invalid, Ended, NoLongerActi
 
 public sealed record ExchangeActionResult(ExchangeActionOutcome Outcome, IReadOnlyList<string> Errors)
 {
+    public IReadOnlyList<FieldError> FieldErrors { get; init; } = [];
+
     public static ExchangeActionResult Of(ExchangeActionOutcome outcome) => new(outcome, []);
     public static ExchangeActionResult Invalid(IReadOnlyList<string> errors) => new(ExchangeActionOutcome.Invalid, errors);
+    public static ExchangeActionResult Invalid(IReadOnlyList<FieldError> fieldErrors) =>
+        new(ExchangeActionOutcome.Invalid, fieldErrors.Select(e => e.Message).ToList()) { FieldErrors = fieldErrors };
 }
 
 public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProvider time)
@@ -119,28 +123,32 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     // Proposed terms must fit the listing. When changing agreed terms, an unchanged handover date may be in the past,
     // so a return date can still be moved after the handover.
     public static IReadOnlyList<string> ValidateTerms(TermsInput input, OfferKind kind, decimal? listedQuantity,
+        string? unit, DateOnly today, DateOnly? agreedHandover) =>
+        ValidateTermsFields(input, kind, listedQuantity, unit, today, agreedHandover).Select(e => e.Message).ToList();
+
+    public static IReadOnlyList<FieldError> ValidateTermsFields(TermsInput input, OfferKind kind, decimal? listedQuantity,
         string? unit, DateOnly today, DateOnly? agreedHandover)
     {
-        List<string> errors = [];
-        if (input.HandoverOn is not { } handover) errors.Add("Choose a handover date.");
+        List<FieldError> errors = [];
+        if (input.HandoverOn is not { } handover) errors.Add(new(nameof(TermsInput.HandoverOn), "Choose a handover date."));
         else if (handover != agreedHandover)
         {
-            if (handover < today) errors.Add("Choose today or a later handover date.");
+            if (handover < today) errors.Add(new(nameof(TermsInput.HandoverOn), "Choose today or a later handover date."));
             else if (handover > today.AddDays(ExchangeRules.HandoverLatestDays))
-                errors.Add($"Choose a handover date within the next {ExchangeRules.HandoverLatestDays} days.");
+                errors.Add(new(nameof(TermsInput.HandoverOn), $"Choose a handover date within the next {ExchangeRules.HandoverLatestDays} days."));
         }
 
         if (kind == OfferKind.Item)
         {
-            if (input.ReturnBy is not { } returnBy) errors.Add("Choose a return-by date.");
+            if (input.ReturnBy is not { } returnBy) errors.Add(new(nameof(TermsInput.ReturnBy), "Choose a return-by date."));
             else if (input.HandoverOn is { } start && returnBy < start)
-                errors.Add("The return-by date must be on or after the handover date.");
+                errors.Add(new(nameof(TermsInput.ReturnBy), "The return-by date must be on or after the handover date."));
         }
         else if (QuantityError(input.Quantity, listedQuantity, unit) is { } quantityError)
-            errors.Add(quantityError);
+            errors.Add(new(nameof(TermsInput.Quantity), quantityError));
 
         if ((input.InReturn?.Trim().Length ?? 0) > ExchangeRules.InReturnMaxLength)
-            errors.Add($"Keep what you offer in return to {ExchangeRules.InReturnMaxLength} characters or fewer.");
+            errors.Add(new(nameof(TermsInput.InReturn), $"Keep what you offer in return to {ExchangeRules.InReturnMaxLength} characters or fewer."));
         return errors;
     }
 
@@ -156,23 +164,29 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
             : "Use up to three decimal places for the quantity.";
     }
 
-    public static IReadOnlyList<string> ValidateMessage(string? body)
+    public static IReadOnlyList<string> ValidateMessage(string? body) =>
+        ValidateMessageFields(body).Select(e => e.Message).ToList();
+
+    public static IReadOnlyList<FieldError> ValidateMessageFields(string? body)
     {
         var text = body?.Trim() ?? "";
-        if (text.Length == 0) return ["Write a message."];
+        if (text.Length == 0) return [new("Body", "Write a message.")];
         return text.Length > ExchangeRules.MessageMaxLength
-            ? [$"Keep your message to {ExchangeRules.MessageMaxLength:N0} characters or fewer."]
+            ? [new("Body", $"Keep your message to {ExchangeRules.MessageMaxLength:N0} characters or fewer.")]
             : [];
     }
 
     // Ending a negotiation needs no reason. Cancelling agreed terms does, because the other party is told why.
-    public static IReadOnlyList<string> ValidateEnd(ExchangeState state, ExchangeEndReason? reason, string? detail)
+    public static IReadOnlyList<string> ValidateEnd(ExchangeState state, ExchangeEndReason? reason, string? detail) =>
+        ValidateEndFields(state, reason, detail).Select(e => e.Message).ToList();
+
+    public static IReadOnlyList<FieldError> ValidateEndFields(ExchangeState state, ExchangeEndReason? reason, string? detail)
     {
-        List<string> errors = [];
-        if (reason is { } chosen && !Enum.IsDefined(chosen)) errors.Add("Choose a reason from the list.");
-        else if (reason is null && state == ExchangeState.Agreed) errors.Add("Choose a reason for cancelling.");
+        List<FieldError> errors = [];
+        if (reason is { } chosen && !Enum.IsDefined(chosen)) errors.Add(new("EndReason", "Choose a reason from the list."));
+        else if (reason is null && state == ExchangeState.Agreed) errors.Add(new("EndReason", "Choose a reason for cancelling."));
         if ((detail?.Trim().Length ?? 0) > ExchangeRules.EndDetailMaxLength)
-            errors.Add($"Keep the detail to {ExchangeRules.EndDetailMaxLength} characters or fewer.");
+            errors.Add(new("EndDetail", $"Keep the detail to {ExchangeRules.EndDetailMaxLength} characters or fewer."));
         return errors;
     }
 
@@ -191,7 +205,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                 var exchange = acting.Exchange;
                 if (exchange.State == ExchangeState.OnLoan) return ExchangeActionResult.Of(ExchangeActionOutcome.OnLoan);
                 if (exchange.Version != exchangeVersion) return ExchangeActionResult.Of(ExchangeActionOutcome.Changed);
-                if (ValidateEnd(exchange.State, reason, detail) is { Count: > 0 } errors)
+                if (ValidateEndFields(exchange.State, reason, detail) is { Count: > 0 } errors)
                     return ExchangeActionResult.Invalid(errors);
 
                 var now = Now;
@@ -355,7 +369,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
             if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
 
-            if (ValidateMessage(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
+            if (ValidateMessageFields(body) is { Count: > 0 } errors) return ExchangeActionResult.Invalid(errors);
             db.ExchangeMessages.Add(new ExchangeMessage
                 { ExchangeId = exchangeId, AuthorId = memberId, Body = body!.Trim(), SentAt = Now });
             // One unseen message alert per recipient and exchange: a newer message replaces it, so it moves to the top.
@@ -385,7 +399,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                     .Select(l => new { l.Kind, l.Quantity, l.Unit }).SingleAsync(ct);
                 var agreedHandover = await db.TermsProposals.Where(p => p.Id == exchange.AgreedProposalId)
                     .Select(p => (DateOnly?)p.HandoverOn).SingleOrDefaultAsync(ct);
-                var errors = ValidateTerms(input, listing.Kind, listing.Quantity, listing.Unit,
+                var errors = ValidateTermsFields(input, listing.Kind, listing.Quantity, listing.Unit,
                     ListingVisibility.Today(time), agreedHandover);
                 if (errors.Count > 0) return ExchangeActionResult.Invalid(errors);
 

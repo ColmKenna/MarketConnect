@@ -11,7 +11,12 @@ public enum SubmitOutcome { Created, Invalid, Unavailable, Changed, Ineligible, 
 
 public sealed record SubmitResult(SubmitOutcome Outcome, Guid? RequestId, IReadOnlyList<string> Errors)
 {
+    public IReadOnlyList<FieldError> FieldErrors { get; init; } = [];
+
     public static SubmitResult Of(SubmitOutcome outcome, Guid? requestId = null) => new(outcome, requestId, []);
+
+    public static SubmitResult Invalid(IReadOnlyList<FieldError> fieldErrors) =>
+        new(SubmitOutcome.Invalid, null, fieldErrors.Select(e => e.Message).ToList()) { FieldErrors = fieldErrors };
 }
 
 // Init-only properties, not a positional record, so EF can filter and order on the projection.
@@ -86,26 +91,29 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
             db.Add(Alert(request.SeekerId, ActivityTarget.Request, request.Id, $"“{title}” was updated: {string.Join(", ", fields)}", now, seen: false));
     }
 
-    public static IReadOnlyList<string> Validate(RequestInput input, DateOnly today)
+    public static IReadOnlyList<string> Validate(RequestInput input, DateOnly today) =>
+        ValidateFields(input, today).Select(e => e.Message).ToList();
+
+    public static IReadOnlyList<FieldError> ValidateFields(RequestInput input, DateOnly today)
     {
-        List<string> errors = [];
+        List<FieldError> errors = [];
         var purpose = input.Purpose?.Trim() ?? "";
         if (purpose.Length < RequestRules.PurposeMinLength)
-            errors.Add($"Describe what you need it for in at least {RequestRules.PurposeMinLength} characters.");
+            errors.Add(new(nameof(RequestInput.Purpose), $"Describe what you need it for in at least {RequestRules.PurposeMinLength} characters."));
         else if (purpose.Length > RequestRules.PurposeMaxLength)
-            errors.Add($"Keep the purpose to {RequestRules.PurposeMaxLength} characters or fewer.");
+            errors.Add(new(nameof(RequestInput.Purpose), $"Keep the purpose to {RequestRules.PurposeMaxLength} characters or fewer."));
         if (ContactDetails.AppearIn(purpose))
-            errors.Add("Remove email addresses and telephone numbers. Contact details are shared after acceptance.");
+            errors.Add(new(nameof(RequestInput.Purpose), "Remove email addresses and telephone numbers. Contact details are shared after acceptance."));
 
-        if (input.From is not { } from) errors.Add("Choose a start date.");
-        else if (from < today) errors.Add("Choose today or a later start date.");
+        if (input.From is not { } from) errors.Add(new(nameof(RequestInput.From), "Choose a start date."));
+        else if (from < today) errors.Add(new(nameof(RequestInput.From), "Choose today or a later start date."));
         else if (from > today.AddDays(RequestRules.LatestStartDays))
-            errors.Add($"Choose a start date within the next {RequestRules.LatestStartDays} days.");
+            errors.Add(new(nameof(RequestInput.From), $"Choose a start date within the next {RequestRules.LatestStartDays} days."));
         if (input.From is { } start && input.Until < start)
-            errors.Add("The end date must be on or after the start date.");
+            errors.Add(new(nameof(RequestInput.Until), "The end date must be on or after the start date."));
 
         if (!RequestRules.WindowDays.Contains(input.WindowDays))
-            errors.Add($"Choose an expiry window of {string.Join(", ", RequestRules.WindowDays)} days.");
+            errors.Add(new(nameof(RequestInput.WindowDays), $"Choose an expiry window of {string.Join(", ", RequestRules.WindowDays)} days."));
         return errors;
     }
 
@@ -113,8 +121,8 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
         RequestInput input, CancellationToken ct = default)
     {
         var today = ListingVisibility.Today(time);
-        var errors = Validate(input, today);
-        if (errors.Count > 0) return new SubmitResult(SubmitOutcome.Invalid, null, errors);
+        var errors = ValidateFields(input, today);
+        if (errors.Count > 0) return SubmitResult.Invalid(errors);
 
         try
         {

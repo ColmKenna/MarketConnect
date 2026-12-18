@@ -16,7 +16,7 @@
         @if (Model.FailedAction == ExchangeAction.Propose)
         {
             if (Model.SaveFailed) { <p role="alert">We couldn't save that. Try again.</p> }
-            <div asp-validation-summary="ModelOnly" role="alert"></div>
+            <partial name="_ValidationAlert" model="ValidationSummary.All" />
         }
         <input type="hidden" asp-for="Version" />
         <label asp-for="HandoverOn">Handover on <span class="required" aria-hidden="true">*</span></label>

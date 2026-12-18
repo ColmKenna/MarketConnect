@@ -79,7 +79,9 @@ public sealed class RequestModel(SharingProfiles profiles, Discovery discovery, 
                 Notice = "This listing was updated. Check the details and submit again.";
                 return Page();
             default:
-                foreach (var error in result.Errors) ModelState.AddModelError("", error);
+                ModelState.AddFieldErrors(result.FieldErrors.Count > 0
+                    ? result.FieldErrors
+                    : result.Errors.Select(error => new FieldError("", error)));
                 await LoadAsync(id, seeker, ct);
                 return Page();
         }
