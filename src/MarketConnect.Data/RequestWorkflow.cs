@@ -1,4 +1,3 @@
-using System.Data;
 using MarketConnect.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -60,16 +59,6 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
 
     public DateTimeOffset Now => time.GetUtcNow();
 
-    private Task<T> AtomicAsync<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-    {
-        db.ChangeTracker.Clear();
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-        var result = await work();
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
-        return result;
-    });
-
     private static ActivityEntry Alert(Guid ownerId, ActivityTarget target, Guid targetId, string summary,
         DateTimeOffset at, bool seen) => new()
     {
@@ -129,7 +118,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
 
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var seeker = await db.Profiles.AsNoTracking().Where(p => p.Id == seekerId)
                     .Select(p => new { p.ProfileName, p.Suspended }).SingleOrDefaultAsync(ct);
@@ -224,7 +213,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var request = await LockRequestAsync(requestId, ct);
                 if (request == null || request.SharerId != sharerId) return RequestActionOutcome.NotFound;
@@ -252,7 +241,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var request = await LockRequestAsync(requestId, ct);
                 if (request == null || request.SharerId != sharerId) return new RequestActionResult(RequestActionOutcome.NotFound);
@@ -315,7 +304,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var request = await LockRequestAsync(requestId, ct);
                 if (request == null || request.SeekerId != seekerId) return RequestActionOutcome.NotFound;
@@ -352,7 +341,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
                 || db.Profiles.Any(p => p.Id == r.SeekerId && p.Suspended)))
             .OrderBy(r => r.ExpiresAt).Select(r => r.Id).Take(SweepBatch).ToListAsync(ct);
         foreach (var id in due)
-            await AtomicAsync(async () =>
+            await db.AtomicAsync(async () =>
             {
                 var request = await LockRequestAsync(id, ct);
                 if (request is not { State: RequestState.Open }) return false;
@@ -383,7 +372,7 @@ public sealed class RequestWorkflow(MarketConnectDbContext db, TimeProvider time
             .Where(r => r.State == RequestState.Open && (r.SeekerId == memberId || r.SharerId == memberId))
             .Select(r => r.Id).ToListAsync(ct);
         foreach (var id in ids)
-            await AtomicAsync(async () =>
+            await db.AtomicAsync(async () =>
                 await LockRequestAsync(id, ct) is { State: RequestState.Open } request && await TryCloseAsync(request, ct));
     }
 

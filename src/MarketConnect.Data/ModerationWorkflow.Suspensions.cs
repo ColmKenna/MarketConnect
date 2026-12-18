@@ -42,7 +42,7 @@ public sealed partial class ModerationWorkflow
         string? reason, ICounterpartySuspensionNotifier notifier, CancellationToken ct = default)
     {
         if (ValidateReason(reason) is not { } text) return false;
-        var suspensionId = await AtomicAsync<Guid?>(async () =>
+        var suspensionId = await db.AtomicAsync<Guid?>(async () =>
         {
             var item = caseId is Guid id ? await LockEscalationAsync(actor, issuer, memberId, id, ct) : null;
             if (caseId.HasValue && item == null) return null;
@@ -76,7 +76,7 @@ public sealed partial class ModerationWorkflow
     }
 
     public Task<bool> ReinstateMemberAsync(string actor, string issuer, Guid memberId, Guid suspensionId,
-        string? note, CancellationToken ct = default) => AtomicAsync(async () =>
+        string? note, CancellationToken ct = default) => db.AtomicAsync(async () =>
     {
         var text = note?.Trim();
         if (text?.Length > 500) return false;
@@ -105,7 +105,7 @@ public sealed partial class ModerationWorkflow
     });
 
     public Task<bool> ResolveEscalationAsync(string actor, string issuer, Guid memberId, Guid caseId,
-        EscalationDecision decision, string? reason, CancellationToken ct = default) => AtomicAsync(async () =>
+        EscalationDecision decision, string? reason, CancellationToken ct = default) => db.AtomicAsync(async () =>
     {
         if (!Enum.IsDefined(decision) || ValidateReason(reason) is not { } text) return false;
         var item = await LockEscalationAsync(actor, issuer, memberId, caseId, ct);

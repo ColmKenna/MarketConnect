@@ -1,4 +1,3 @@
-using System.Data;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -184,7 +183,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting)
                     return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
@@ -242,7 +241,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     {
         var ids = await WindDownFor(memberId).Select(e => e.Id).ToListAsync(ct);
         foreach (var id in ids)
-            await AtomicAsync(async () =>
+            await db.AtomicAsync(async () =>
             {
                 if (await ActAsync(memberId, id, ct, windDown: true) is not { Refusal: null } acting) return false;
                 var exchange = acting.Exchange;
@@ -275,7 +274,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         var ids = await Closable()
             .Where(e => e.SeekerId == memberId || e.SharerId == memberId)
             .Select(e => e.Id).ToListAsync(ct);
-        foreach (var id in ids) await AtomicAsync(() => CloseLockedAsync(id, ct));
+        foreach (var id in ids) await db.AtomicAsync(() => CloseLockedAsync(id, ct));
     }
 
     // Closes active exchanges that the suspension notifier missed, and those whose listing was removed or hidden.
@@ -288,7 +287,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
                         || db.Listings.Any(l => l.Id == e.ListingId &&
                                                 (l.ModerationStatus != ListingModerationStatus.None || l.SuspensionHidden)))
             .OrderBy(e => e.OpenedAt).Select(e => e.Id).Take(SweepBatch).ToListAsync(ct);
-        foreach (var id in ids) await AtomicAsync(() => CloseLockedAsync(id, ct));
+        foreach (var id in ids) await db.AtomicAsync(() => CloseLockedAsync(id, ct));
         await RemindOutstandingAsync(ct);
         await SweepLoansAsync(ct);
     }
@@ -350,7 +349,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     public async Task<ExchangeActionResult> SendMessageAsync(Guid memberId, Guid exchangeId, string? body,
         CancellationToken ct = default)
     {
-        return await AtomicAsync(async () =>
+        return await db.AtomicAsync(async () =>
         {
             if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting)
                 return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
@@ -374,7 +373,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 if (await ActAsync(memberId, exchangeId, ct) is not { } acting) return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);
                 if (acting.Refusal is { } refusal) return ExchangeActionResult.Of(refusal);
@@ -462,7 +461,7 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var exchangeId = await db.TermsProposals.Where(p => p.Id == proposalId)
                     .Select(p => (Guid?)p.ExchangeId).SingleOrDefaultAsync(ct);
@@ -514,16 +513,6 @@ public sealed partial class ExchangeWorkflow(MarketConnectDbContext db, TimeProv
         var actor = parties.SingleOrDefault(p => p.Id == memberId)?.ProfileName ?? ExchangeRules.FormerMember;
         return new Acting(exchange, counterparty, actor, listing.Title, listing.Kind, refusal);
     }
-
-    private Task<T> AtomicAsync<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-    {
-        db.ChangeTracker.Clear();
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-        var result = await work();
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
-        return result;
-    });
 
     private ActivityEntry Alert(Guid ownerId, Guid exchangeId, string summary, bool seen) => new()
     {

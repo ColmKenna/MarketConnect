@@ -1,4 +1,3 @@
-using System.Data;
 using MarketConnect.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -19,16 +18,6 @@ public sealed partial class ModerationWorkflow(
     private const string ConversationUnavailable = "This conversation could not be found.";
 
     private DateTimeOffset RetainCaseUntil =>Now.AddYears(Math.Max(1, _options.CaseRetentionYears));
-
-    private Task<T> AtomicAsync<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-    {
-        db.ChangeTracker.Clear();
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-        var result = await work();
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
-        return result;
-    });
 
     private Task<ModerationCase?> LockCaseAsync(Guid caseId, CancellationToken ct) =>
         db.ModerationCases
@@ -92,7 +81,7 @@ public sealed partial class ModerationWorkflow(
             ? Task.FromResult(false)
             : db.ModeratorGrants.FromSql($"SELECT * FROM ModeratorGrants WITH (HOLDLOCK) WHERE StaffId = {actor}").AnyAsync();
 
-    public Task<bool> PermissionAsync(string admin, string target, bool grant) => AtomicAsync(async () =>
+    public Task<bool> PermissionAsync(string admin, string target, bool grant) => db.AtomicAsync(async () =>
     {
         if (string.IsNullOrWhiteSpace(admin) || string.IsNullOrWhiteSpace(target)) return false;
 
@@ -144,7 +133,7 @@ public sealed partial class ModerationWorkflow(
         {
             try
             {
-                return await AtomicAsync(() =>
+                return await db.AtomicAsync(() =>
                     SubmitReportOnceAsync(reporterProfileId, subjectKind, subjectId, reason, trimmedDetail, ct));
             }
             catch (DbUpdateConcurrencyException)
@@ -279,7 +268,7 @@ public sealed partial class ModerationWorkflow(
     }
 
     public Task<List<ModerationQueueItem>?> GetQueueAsync(string actor, string issuer, CancellationToken ct = default) =>
-        AtomicAsync<List<ModerationQueueItem>?>(async () =>
+        db.AtomicAsync<List<ModerationQueueItem>?>(async () =>
         {
             if (!await IsModeratorAsync(actor))
             {
@@ -312,7 +301,7 @@ public sealed partial class ModerationWorkflow(
     {
         try
         {
-            return await AtomicAsync<ModerationCaseDetail?>(async () =>
+            return await db.AtomicAsync<ModerationCaseDetail?>(async () =>
             {
                 if (!await IsModeratorAsync(actor))
                 {
@@ -355,7 +344,7 @@ public sealed partial class ModerationWorkflow(
     // Renders the case for its claimant. For a conversation case this is also the gate on private content: the
     // messages and terms are included only after this Moderator opened them for this case, and each render is audited.
     public Task<ModerationCaseDetail?> GetCaseDetailAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default) =>
-        AtomicAsync<ModerationCaseDetail?>(async () =>
+        db.AtomicAsync<ModerationCaseDetail?>(async () =>
         {
             if (!await IsModeratorAsync(actor))
             {
@@ -382,18 +371,23 @@ public sealed partial class ModerationWorkflow(
             return await BuildCaseDetailAsync(item, viewer: actor, ct);
         });
 
-    public async Task<bool> RenewClaimAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default)
+    private async Task<bool> ExecuteClaimedCaseAsync(
+        string actor,
+        string issuer,
+        Guid caseId,
+        Guid claimToken,
+        string actionName,
+        bool allowResubmission,
+        Func<ModerationCase, Task<bool>> work,
+        CancellationToken ct)
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Renew", allowResubmission: true, ct);
+                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, actionName, allowResubmission, ct);
                 if (item == null) return false;
-                item.ClaimUntil = Now.AddMinutes(15);
-                item.UpdatedAt = Now;
-                Audit(actor, "Renew", item.Id, item.SubjectOwnerId);
-                return true;
+                return await work(item);
             });
         }
         catch (DbUpdateConcurrencyException)
@@ -402,25 +396,23 @@ public sealed partial class ModerationWorkflow(
         }
     }
 
-    public async Task<bool> ReleaseClaimAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default)
-    {
-        try
+    public Task<bool> RenewClaimAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default) =>
+        ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "Renew", allowResubmission: true, item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Release", allowResubmission: true, ct);
-                if (item == null) return false;
-                ClearClaim(item);
-                item.UpdatedAt = Now;
-                Audit(actor, "Release", item.Id, item.SubjectOwnerId);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
+            item.ClaimUntil = Now.AddMinutes(15);
+            item.UpdatedAt = Now;
+            Audit(actor, "Renew", item.Id, item.SubjectOwnerId);
+            return Task.FromResult(true);
+        }, ct);
+
+    public Task<bool> ReleaseClaimAsync(string actor, string issuer, Guid caseId, Guid claimToken, CancellationToken ct = default) =>
+        ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "Release", allowResubmission: true, item =>
         {
-            return false;
-        }
-    }
+            ClearClaim(item);
+            item.UpdatedAt = Now;
+            Audit(actor, "Release", item.Id, item.SubjectOwnerId);
+            return Task.FromResult(true);
+        }, ct);
 
     public async Task<bool> AssignSeverityAsync(
         string actor,
@@ -432,24 +424,14 @@ public sealed partial class ModerationWorkflow(
     {
         if (!Enum.IsDefined(severity)) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "AssignSeverity", allowResubmission: true, item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "AssignSeverity", allowResubmission: true, ct);
-                if (item == null) return false;
-
-                item.Severity = severity;
-                item.ClaimUntil = Now.AddMinutes(15);
-                item.UpdatedAt = Now;
-                Audit(actor, $"Severity {severity}", item.Id, item.SubjectOwnerId);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            item.Severity = severity;
+            item.ClaimUntil = Now.AddMinutes(15);
+            item.UpdatedAt = Now;
+            Audit(actor, $"Severity {severity}", item.Id, item.SubjectOwnerId);
+            return Task.FromResult(true);
+        }, ct);
     }
 
     public async Task<bool> DismissCaseAsync(
@@ -463,32 +445,22 @@ public sealed partial class ModerationWorkflow(
         string? trimmedReason = ValidateReason(reason);
         if (trimmedReason == null) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "Dismiss", allowResubmission: false, item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Dismiss", allowResubmission: false, ct);
-                if (item == null) return false;
+            item.State = ModerationCaseState.Dismissed;
+            item.ResolvedAt = Now;
+            item.ResolvedBy = actor;
+            item.ResolutionReason = trimmedReason;
+            item.RetainUntilUtc = RetainCaseUntil;
+            item.UpdatedAt = Now;
+            ClearClaim(item);
 
-                item.State = ModerationCaseState.Dismissed;
-                item.ResolvedAt = Now;
-                item.ResolvedBy = actor;
-                item.ResolutionReason = trimmedReason;
-                item.RetainUntilUtc = RetainCaseUntil;
-                item.UpdatedAt = Now;
-                ClearClaim(item);
+            foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
+                Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, "Your report was reviewed and dismissed.");
 
-                foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
-                    Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, "Your report was reviewed and dismissed.");
-
-                Audit(actor, "Dismissed", item.Id, item.SubjectOwnerId, trimmedReason);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            Audit(actor, "Dismissed", item.Id, item.SubjectOwnerId, trimmedReason);
+            return Task.FromResult(true);
+        }, ct);
     }
 
     public async Task<bool> UpholdListingAsync(
@@ -503,50 +475,42 @@ public sealed partial class ModerationWorkflow(
         string? trimmedReason = ValidateReason(reason);
         if (trimmedReason == null) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "UpholdListing", allowResubmission: false, async item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "UpholdListing", allowResubmission: false, ct);
-                if (item == null || item.SubjectKind != ReportSubjectKind.Listing) return false;
+            if (item.SubjectKind != ReportSubjectKind.Listing) return false;
 
-                Listing? listing = await db.Listings.SingleOrDefaultAsync(x => x.Id == item.SubjectId, ct);
-                if (listing == null) return false;
+            Listing? listing = await db.Listings.SingleOrDefaultAsync(x => x.Id == item.SubjectId, ct);
+            if (listing == null) return false;
 
-                listing.ModerationStatus = permanent
-                    ? ListingModerationStatus.ModerationRemoved
-                    : ListingModerationStatus.SoftRemoved;
-                listing.ModerationReason = trimmedReason;
-                listing.Version = Guid.NewGuid();
+            listing.ModerationStatus = permanent
+                ? ListingModerationStatus.ModerationRemoved
+                : ListingModerationStatus.SoftRemoved;
+            listing.ModerationReason = trimmedReason;
+            listing.Version = Guid.NewGuid();
 
-                item.State = permanent ? ModerationCaseState.UpheldRemoved : ModerationCaseState.UpheldSoftRemoved;
-                item.ResolvedAt = Now;
-                item.ResolvedBy = actor;
-                item.ResolutionReason = trimmedReason;
-                item.RetainUntilUtc = RetainCaseUntil;
-                item.UpdatedAt = Now;
-                ClearClaim(item);
+            item.State = permanent ? ModerationCaseState.UpheldRemoved : ModerationCaseState.UpheldSoftRemoved;
+            item.ResolvedAt = Now;
+            item.ResolvedBy = actor;
+            item.ResolutionReason = trimmedReason;
+            item.RetainUntilUtc = RetainCaseUntil;
+            item.UpdatedAt = Now;
+            ClearClaim(item);
 
-                Notify(
-                    listing.OwnerId,
-                    permanent ? ActivityTarget.ListingRemoval : ActivityTarget.ListingResubmit,
-                    listing.Id,
-                    permanent ? $"Listing removed: {trimmedReason}" : $"Listing hidden pending revision: {trimmedReason}");
+            Notify(
+                listing.OwnerId,
+                permanent ? ActivityTarget.ListingRemoval : ActivityTarget.ListingResubmit,
+                listing.Id,
+                permanent ? $"Listing removed: {trimmedReason}" : $"Listing hidden pending revision: {trimmedReason}");
 
-                string reporterOutcome = permanent
-                    ? "Your report was upheld and the listing was removed."
-                    : "Your report was upheld and the listing was hidden until the Sharer revises it.";
-                foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
-                    Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, reporterOutcome);
+            string reporterOutcome = permanent
+                ? "Your report was upheld and the listing was removed."
+                : "Your report was upheld and the listing was hidden until the Sharer revises it.";
+            foreach (Guid reporterId in item.Reports.Select(r => r.ReporterProfileId).Distinct())
+                Notify(reporterId, ActivityTarget.ReportOutcome, item.Id, reporterOutcome);
 
-                Audit(actor, permanent ? "Upheld permanent listing removal" : "Upheld soft listing removal", item.Id, listing.OwnerId, trimmedReason);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            Audit(actor, permanent ? "Upheld permanent listing removal" : "Upheld soft listing removal", item.Id, listing.OwnerId, trimmedReason);
+            return true;
+        }, ct);
     }
 
     private Task<bool> HasActiveListingCaseAsync(Guid listingId, CancellationToken ct)
@@ -566,7 +530,7 @@ public sealed partial class ModerationWorkflow(
         Action<Listing, List<ListingPhoto>> applyEdits,
         IReadOnlyList<Guid> keepPhotoIds,
         CancellationToken ct = default) =>
-        AtomicAsync(async () =>
+        db.AtomicAsync(async () =>
         {
             SharingProfile? owner = await db.Profiles.SingleOrDefaultAsync(x => x.Id == ownerProfileId, ct);
             if (owner == null || owner.Suspended) return false;
@@ -691,49 +655,41 @@ public sealed partial class ModerationWorkflow(
         string? trimmedReason = approve ? "Resubmission approved" : ValidateReason(reason);
         if (trimmedReason == null) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "ReviewResubmission", allowResubmission: true, async item =>
         {
-            return await AtomicAsync(async () =>
+            if (item.State != ModerationCaseState.PendingResubmissionReview || item.SubjectKind != ReportSubjectKind.Listing)
+                return false;
+
+            Listing? listing = await db.Listings.SingleOrDefaultAsync(x => x.Id == item.SubjectId, ct);
+            if (listing == null) return false;
+
+            if (approve)
             {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "ReviewResubmission", allowResubmission: true, ct);
-                if (item == null || item.State != ModerationCaseState.PendingResubmissionReview || item.SubjectKind != ReportSubjectKind.Listing)
-                    return false;
+                listing.ModerationStatus = ListingModerationStatus.None;
+                listing.ModerationReason = null;
+                listing.Version = Guid.NewGuid();
+                item.State = ModerationCaseState.ResubmissionApproved;
+                Notify(listing.OwnerId, ActivityTarget.Listing, listing.Id, "Your revised listing was approved and restored.");
+                Audit(actor, "Approved listing resubmission", item.Id, listing.OwnerId);
+            }
+            else
+            {
+                listing.ModerationStatus = ListingModerationStatus.ModerationRemoved;
+                listing.ModerationReason = trimmedReason;
+                listing.Version = Guid.NewGuid();
+                item.State = ModerationCaseState.UpheldRemoved;
+                Notify(listing.OwnerId, ActivityTarget.ListingRemoval, listing.Id, $"Listing permanently removed: {trimmedReason}");
+                Audit(actor, "Rejected listing resubmission", item.Id, listing.OwnerId, trimmedReason);
+            }
 
-                Listing? listing = await db.Listings.SingleOrDefaultAsync(x => x.Id == item.SubjectId, ct);
-                if (listing == null) return false;
-
-                if (approve)
-                {
-                    listing.ModerationStatus = ListingModerationStatus.None;
-                    listing.ModerationReason = null;
-                    listing.Version = Guid.NewGuid();
-                    item.State = ModerationCaseState.ResubmissionApproved;
-                    Notify(listing.OwnerId, ActivityTarget.Listing, listing.Id, "Your revised listing was approved and restored.");
-                    Audit(actor, "Approved listing resubmission", item.Id, listing.OwnerId);
-                }
-                else
-                {
-                    listing.ModerationStatus = ListingModerationStatus.ModerationRemoved;
-                    listing.ModerationReason = trimmedReason;
-                    listing.Version = Guid.NewGuid();
-                    item.State = ModerationCaseState.UpheldRemoved;
-                    Notify(listing.OwnerId, ActivityTarget.ListingRemoval, listing.Id, $"Listing permanently removed: {trimmedReason}");
-                    Audit(actor, "Rejected listing resubmission", item.Id, listing.OwnerId, trimmedReason);
-                }
-
-                item.ResolvedAt = Now;
-                item.ResolvedBy = actor;
-                item.ResolutionReason = trimmedReason;
-                item.RetainUntilUtc = RetainCaseUntil;
-                item.UpdatedAt = Now;
-                ClearClaim(item);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            item.ResolvedAt = Now;
+            item.ResolvedBy = actor;
+            item.ResolutionReason = trimmedReason;
+            item.RetainUntilUtc = RetainCaseUntil;
+            item.UpdatedAt = Now;
+            ClearClaim(item);
+            return true;
+        }, ct);
     }
 
     public async Task<bool> IssueWarningAsync(
@@ -747,22 +703,15 @@ public sealed partial class ModerationWorkflow(
         string? trimmedReason = ValidateReason(reason);
         if (trimmedReason == null) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "IssueWarning", allowResubmission: false, item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "IssueWarning", allowResubmission: false, ct);
-                if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
+            if (item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation))
+                return Task.FromResult(false);
 
-                FinaliseMemberCase(item, actor, trimmedReason, ModerationCaseState.UpheldWarned);
-                Audit(actor, "Issued formal warning", item.Id, item.SubjectOwnerId, trimmedReason);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            FinaliseMemberCase(item, actor, trimmedReason, ModerationCaseState.UpheldWarned);
+            Audit(actor, "Issued formal warning", item.Id, item.SubjectOwnerId, trimmedReason);
+            return Task.FromResult(true);
+        }, ct);
     }
 
     public async Task<bool> EscalateCaseAsync(
@@ -776,26 +725,19 @@ public sealed partial class ModerationWorkflow(
         string? trimmedNote = ValidateReason(escalationNote);
         if (trimmedNote == null) return false;
 
-        try
+        return await ExecuteClaimedCaseAsync(actor, issuer, caseId, claimToken, "Escalate", allowResubmission: false, item =>
         {
-            return await AtomicAsync(async () =>
-            {
-                ModerationCase? item = await ValidateClaimedOpenCaseAsync(actor, issuer, caseId, claimToken, "Escalate", allowResubmission: false, ct);
-                if (item == null || item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation)) return false;
+            if (item.SubjectKind is not (ReportSubjectKind.Profile or ReportSubjectKind.Conversation))
+                return Task.FromResult(false);
 
-                item.State = ModerationCaseState.Escalated;
-                item.EscalationNote = trimmedNote;
-                item.UpdatedAt = Now;
-                ClearClaim(item);
+            item.State = ModerationCaseState.Escalated;
+            item.EscalationNote = trimmedNote;
+            item.UpdatedAt = Now;
+            ClearClaim(item);
 
-                Audit(actor, "Escalated to Administrator", item.Id, item.SubjectOwnerId, trimmedNote);
-                return true;
-            });
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return false;
-        }
+            Audit(actor, "Escalated to Administrator", item.Id, item.SubjectOwnerId, trimmedNote);
+            return Task.FromResult(true);
+        }, ct);
     }
 
     public async Task<ModerationHistoryPage?> GetCaseHistoryAsync(

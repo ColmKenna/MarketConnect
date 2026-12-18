@@ -1,4 +1,3 @@
-using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using MarketConnect.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -17,16 +16,6 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         db.Set<ActivityEntry>().Where(x => x.OwnerId == owner).OrderByDescending(x => x.Id);
 
     // All changes to a Member's cases lock the profile first, including across hosts.
-    private Task<T> AtomicAsync<T>(Func<Task<T>> work) => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-    {
-        db.ChangeTracker.Clear();
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-        var result = await work();
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
-        return result;
-    });
-
     private Task<SharingProfile> Lock(Guid owner) => db.Profiles
         .FromSql($"SELECT * FROM Profiles WITH (UPDLOCK) WHERE Id = {owner}").SingleAsync();
 
@@ -50,7 +39,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         var nameCorrectionBefore = await LatestNameCorrectionIdAsync(subject);
         if (!await current()) return "Refresh and try again.";
 
-        return await AtomicAsync<string?>(async () =>
+        return await db.AtomicAsync<string?>(async () =>
         {
             var p = await Lock(owner);
             if (await LatestNameCorrectionIdAsync(p.Subject) != nameCorrectionBefore)
@@ -86,7 +75,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         }, item);
     }
 
-    public Task<bool> Withdraw(Guid owner, Guid id) => AtomicAsync(async () =>
+    public Task<bool> Withdraw(Guid owner, Guid id) => db.AtomicAsync(async () =>
     {
         var p = await Lock(owner);
         var item = await Cases.SingleOrDefaultAsync(x => x.Id == id && x.OwnerId == owner && x.State == Outcome.Pending);
@@ -96,7 +85,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
     });
 
     public Task<bool> Residence(Guid owner, int locality, bool move, Guid? expectedPending, DateTimeOffset? expectedApproval)
-        => AtomicAsync(async () =>
+        => db.AtomicAsync(async () =>
     {
         var p = await Lock(owner);
         if (p.ResidenceLocked != move) return false;
@@ -114,7 +103,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         return true;
     });
 
-    public Task<bool> CorrectName(Guid owner, Func<Task<bool>> updateIdentity) => AtomicAsync(async () =>
+    public Task<bool> CorrectName(Guid owner, Func<Task<bool>> updateIdentity) => db.AtomicAsync(async () =>
     {
         var p = await Lock(owner);
         if (p.IsVerified || p.IdentityApproved != null || p.AddressApproved != null || !await updateIdentity()) return false;
@@ -130,7 +119,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         var waiting = await Cases.Where(x => !x.Alerted && x.State == Outcome.Pending && x.Received < cutoff)
             .Select(x => new { x.OwnerId, x.Id }).ToListAsync();
         foreach (var key in waiting)
-            await AtomicAsync(async () =>
+            await db.AtomicAsync(async () =>
             {
                 await Lock(key.OwnerId);
                 var item = await Cases.SingleAsync(x => x.Id == key.Id);
@@ -141,7 +130,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
             });
     }
 
-    public Task<bool> Permission(string admin, string target, bool grant) => AtomicAsync(async () =>
+    public Task<bool> Permission(string admin, string target, bool grant) => db.AtomicAsync(async () =>
     {
         if (admin == target) { Audit(admin, "Denied self assignment"); return false; }
         var existing = await db.Set<ReviewerGrant>().FindAsync(target);
@@ -160,7 +149,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
     private Task<bool> Allowed(string actor) => db.Set<ReviewerGrant>()
         .FromSql($"SELECT * FROM ReviewerGrant WITH (HOLDLOCK) WHERE StaffId = {actor}").AnyAsync();
 
-    public Task<List<VerificationCase>?> Queue(string actor, string issuer) => AtomicAsync<List<VerificationCase>?>(async () =>
+    public Task<List<VerificationCase>?> Queue(string actor, string issuer) => db.AtomicAsync<List<VerificationCase>?>(async () =>
     {
         if (!await Allowed(actor)) { Audit(actor, "Denied queue"); return null; }
         return await Cases.AsNoTracking().Where(x => x.State == Outcome.Pending && db.Profiles.Any(p =>
@@ -177,7 +166,7 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
 
     public Task<ReviewResult?> Review(string actor, string issuer, Guid id, Guid? token, ReviewAction action,
         string? reason = null, string? note = null, int position = 0, bool confirmed = false)
-        => AtomicAsync<ReviewResult?>(async () =>
+        => db.AtomicAsync<ReviewResult?>(async () =>
     {
         if (!await Allowed(actor)) { Audit(actor, $"Denied {action}"); return null; }
         var owner = await Cases.Where(x => x.Id == id).Select(x => (Guid?)x.OwnerId).SingleOrDefaultAsync();

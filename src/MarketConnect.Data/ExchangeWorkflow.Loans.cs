@@ -89,7 +89,7 @@ public sealed partial class ExchangeWorkflow
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 if (await ActAsync(memberId, exchangeId, ct, windDown: true) is not { } acting || acting.IsSharer != sharerActs)
                     return ExchangeActionResult.Of(ExchangeActionOutcome.NotFound);

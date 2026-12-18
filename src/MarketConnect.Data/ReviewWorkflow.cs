@@ -1,4 +1,3 @@
-using System.Data;
 using MarketConnect.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -195,7 +194,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
     {
         try
         {
-            return await AtomicAsync(async () =>
+            return await db.AtomicAsync(async () =>
             {
                 var exchange = await db.Exchanges
                     .FromSql($"SELECT * FROM Exchanges WITH (UPDLOCK) WHERE Id = {exchangeId}")
@@ -435,7 +434,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         {
             try
             {
-                await AtomicAsync(() => RemindLockedAsync(exchangeId, ct), ct);
+                await db.AtomicAsync(() => RemindLockedAsync(exchangeId, ct), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -522,7 +521,7 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         {
             try
             {
-                await AtomicAsync(() => ReleaseLockedAsync(exchangeId, ct), ct);
+                await db.AtomicAsync(() => ReleaseLockedAsync(exchangeId, ct), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -557,15 +556,4 @@ public sealed class ReviewWorkflow(MarketConnectDbContext db, TimeProvider time,
         exchange.ReviewsReleasedAt = now;
         return true;
     }
-
-    private Task<T> AtomicAsync<T>(Func<Task<T>> work, CancellationToken ct) =>
-        db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-        {
-            db.ChangeTracker.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-            var result = await work();
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return result;
-        });
 }
