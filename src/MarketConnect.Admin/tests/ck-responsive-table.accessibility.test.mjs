@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {JSDOM} from 'jsdom';
 
@@ -128,7 +129,7 @@ test('ck-responsive-table omits caption element when caption attribute is absent
 });
 
 async function collectCshtmlFiles(dirUrl) {
-    const dirPath = dirUrl.pathname;
+    const dirPath = fileURLToPath(dirUrl);
     const entries = await readdir(dirPath, {withFileTypes: true});
     const files = [];
     for (const entry of entries) {
@@ -154,7 +155,7 @@ test('every Admin Razor page using ck-responsive-table provides a non-empty capt
             const attrs = match[1];
             const captionMatch = attrs.match(/\bcaption="([^"]+)"/);
             assert.ok(captionMatch && captionMatch[1].trim().length > 0,
-                `${path.relative(projectRoot.pathname, pagePath)} must declare a non-empty caption on <ck-responsive-table>`);
+                `${path.relative(fileURLToPath(projectRoot), pagePath)} must declare a non-empty caption on <ck-responsive-table>`);
         }
     }
 

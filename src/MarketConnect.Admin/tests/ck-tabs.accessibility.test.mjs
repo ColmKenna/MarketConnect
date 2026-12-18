@@ -129,6 +129,8 @@ test('admin.js does not inject height-equalization styles into ck-tabs shadow DO
         dom.window.document.addEventListener('DOMContentLoaded', resolve, {once: true});
     });
     dom.window.eval(adminScript);
+    // jsdom may already have fired DOMContentLoaded by now, so dispatch it to run admin.js initialisation.
+    dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
     await ready;
     await new Promise(resolve => dom.window.setTimeout(resolve, 0));
 
