@@ -37,26 +37,40 @@ public sealed class VerificationWorkflow(MarketConnectDbContext db, TimeProvider
         db.Add(new ActivityEntry { OwnerId = owner, Event = notice, CaseId = item?.Id,
             Kind = item?.Kind ?? CheckType.Address, At = Now, Seen = notice is Notice.Submitted or Notice.Withdrawn });
 
-    public Task<string?> Submit(Guid owner, CheckType kind, int? residence, IReadOnlyList<byte[]> pages,
-        Func<Task<bool>> current) => AtomicAsync<string?>(async () =>
+    private Task<long?> LatestNameCorrectionIdAsync(string subject) => db.Set<ReviewAudit>().AsNoTracking()
+        .Where(x => x.Actor == subject && x.Action == "Corrected registered name")
+        .MaxAsync(x => (long?)x.Id);
+
+    public async Task<string?> Submit(Guid owner, CheckType kind, int? residence, IReadOnlyList<byte[]> pages,
+        Func<Task<bool>> current)
     {
-        var p = await Lock(owner);
-        if (!Enum.IsDefined(kind) || pages.Count == 0 || !await current()) return "Refresh and try again.";
-        if (kind == CheckType.Address && (residence == null || p.ResidentialLocalityId != residence))
-            return "Confirm your current residential locality first.";
-        if (kind == CheckType.Identity ? p.IdentityApproved != null : p.AddressApproved != null && !p.PreviousAddress)
-            return "Already verified.";
-        var history = Cases.Where(x => x.OwnerId == owner && x.Kind == kind);
-        if (await history.AnyAsync(x => x.State == Outcome.Pending)) return "Already pending. Check your receipt below.";
-        if (kind == CheckType.Address) p.ResidenceLocked = true;
-        var item = new VerificationCase { OwnerId = owner, Kind = kind, Received = Now, Repeat = await history.AnyAsync() };
-        db.Add(item);
-        for (int i = 0; i < pages.Count; i++)
-            db.Add(new EvidencePage { CaseId = item.Id, Position = i, Image = pages[i] });
-        Notify(owner, Notice.Submitted, item);
-        Audit(p.Subject, "Submitted", item);
-        return null;
-    });
+        if (!Enum.IsDefined(kind) || pages.Count == 0) return "Refresh and try again.";
+        var subject = await db.Profiles.AsNoTracking()
+            .Where(x => x.Id == owner).Select(x => x.Subject).SingleAsync();
+        var nameCorrectionBefore = await LatestNameCorrectionIdAsync(subject);
+        if (!await current()) return "Refresh and try again.";
+
+        return await AtomicAsync<string?>(async () =>
+        {
+            var p = await Lock(owner);
+            if (await LatestNameCorrectionIdAsync(p.Subject) != nameCorrectionBefore)
+                return "Refresh and try again.";
+            if (kind == CheckType.Address && (residence == null || p.ResidentialLocalityId != residence))
+                return "Confirm your current residential locality first.";
+            if (kind == CheckType.Identity ? p.IdentityApproved != null : p.AddressApproved != null && !p.PreviousAddress)
+                return "Already verified.";
+            var history = Cases.Where(x => x.OwnerId == owner && x.Kind == kind);
+            if (await history.AnyAsync(x => x.State == Outcome.Pending)) return "Already pending. Check your receipt below.";
+            if (kind == CheckType.Address) p.ResidenceLocked = true;
+            var item = new VerificationCase { OwnerId = owner, Kind = kind, Received = Now, Repeat = await history.AnyAsync() };
+            db.Add(item);
+            for (int i = 0; i < pages.Count; i++)
+                db.Add(new EvidencePage { CaseId = item.Id, Position = i, Image = pages[i] });
+            Notify(owner, Notice.Submitted, item);
+            Audit(p.Subject, "Submitted", item);
+            return null;
+        });
+    }
 
     private async Task Close(VerificationCase item, string actor, Outcome state)
     {
