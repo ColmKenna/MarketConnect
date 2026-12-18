@@ -16,7 +16,7 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218004845_AddUnseenActivityFilteredIndex";
+    public override string LastMigrationId => "20261218010326_ListingsSearchFilteredCoveringIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -293,7 +293,10 @@ partial class MarketConnectDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("OwnerId");
 
-                b.HasIndex("PickupId", "Paused", "ModerationStatus", "SuspensionHidden", "SpoilBy");
+                var index = b.HasIndex("PickupId", "SpoilBy")
+                    .HasFilter("[CollectedAt] IS NULL AND [DeletedAt] IS NULL AND [Paused] = 0 AND [ModerationStatus] = 0 AND [SuspensionHidden] = 0");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "OwnerId", "Kind", "Version", "CollectedAt", "DeletedAt" });
 
                 b.ToTable("Listings");
             });

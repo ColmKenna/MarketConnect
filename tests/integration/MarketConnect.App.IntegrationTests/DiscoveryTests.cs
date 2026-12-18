@@ -1,5 +1,8 @@
 using System.Data.Common;
+using System.Data.SqlTypes;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using MarketConnect.App.Pages;
 using MarketConnect.App.Pages.Listings;
 using MarketConnect.Data;
@@ -9,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -805,5 +809,281 @@ public sealed class DiscoveryTests(ProfileDatabase database) : IClassFixture<Pro
             Assert.Equal(otherListingId, raced.ListingId);
             Assert.Equal(jpegRaced, raced.Jpeg);
         }
+    }
+
+    [Fact]
+    public async Task FilteredCoveringIndexEliminatesClosedRowReadsAndKeyLookupsForDiscoverSearch()
+    {
+        await using var db = database.Open("DiscoveryFilteredIndexTests");
+        await db.Database.MigrateAsync();
+
+        // 1. Verify sys.indexes and sys.index_columns contain the filtered covering index and dropped the old index.
+        await using (var metaConn = new SqlConnection(db.Database.GetConnectionString()))
+        {
+            await metaConn.OpenAsync();
+            await using var indexCmd = metaConn.CreateCommand();
+            indexCmd.CommandText = """
+                SELECT i.name, i.has_filter, i.filter_definition
+                FROM sys.indexes i
+                WHERE i.object_id = OBJECT_ID('dbo.Listings') AND i.name IS NOT NULL
+                """;
+            var indexes = new Dictionary<string, (bool HasFilter, string? Filter)>(StringComparer.OrdinalIgnoreCase);
+            await using (var reader = await indexCmd.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                    indexes[reader.GetString(0)] = (reader.GetBoolean(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+            }
+
+            Assert.DoesNotContain("IX_Listings_PickupId_Paused_ModerationStatus_SuspensionHidden_SpoilBy", indexes.Keys);
+            Assert.Contains("IX_Listings_OwnerId", indexes.Keys);
+            Assert.True(indexes.TryGetValue("IX_Listings_PickupId_SpoilBy", out var filtered));
+            Assert.True(filtered.HasFilter);
+            Assert.NotNull(filtered.Filter);
+            Assert.Contains("CollectedAt", filtered.Filter);
+            Assert.Contains("DeletedAt", filtered.Filter);
+            Assert.Contains("Paused", filtered.Filter);
+            Assert.Contains("ModerationStatus", filtered.Filter);
+            Assert.Contains("SuspensionHidden", filtered.Filter);
+
+            await using var colsCmd = metaConn.CreateCommand();
+            colsCmd.CommandText = """
+                SELECT c.name, ic.is_included_column
+                FROM sys.index_columns ic
+                JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+                JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                WHERE i.object_id = OBJECT_ID('dbo.Listings') AND i.name = 'IX_Listings_PickupId_SpoilBy'
+                ORDER BY ic.is_included_column, ic.key_ordinal, ic.index_column_id
+                """;
+            var keyCols = new List<string>();
+            var includedCols = new List<string>();
+            await using (var reader = await colsCmd.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.GetBoolean(1)) includedCols.Add(reader.GetString(0));
+                    else keyCols.Add(reader.GetString(0));
+                }
+            }
+
+            Assert.Equal(["PickupId", "SpoilBy"], keyCols);
+            Assert.Equal(["CollectedAt", "DeletedAt", "Kind", "OwnerId", "Version"], includedCols.OrderBy(x => x).ToArray());
+        }
+
+        // 2. Seed a locality with thousands of collected and soft-deleted rows alongside a small set of active listings.
+        var profiles = new SharingProfiles(db);
+        var owner = (await profiles.EnsureAsync(Member("idx-owner"), default))!;
+        var seeker = (await profiles.EnsureAsync(Member("idx-seeker"), default))!;
+        var suspendedOwner = (await profiles.EnsureAsync(Member("idx-suspended"), default))!;
+        suspendedOwner.Suspended = true;
+        await db.SaveChangesAsync();
+
+        var discovery = new Discovery(db, clock);
+        var today = discovery.Today;
+        var futureSpoil = today.AddDays(5);
+        var now = clock.GetUtcNow();
+
+        async Task SeedClosedListingsAsync(int collectedCount, int deletedCount)
+        {
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO Listings (Id, OwnerId, Kind, Title, Description, PickupId, Quantity, Unit, SpoilBy, Paused, CollectedAt, DeletedAt, ModerationStatus, SuspensionHidden, Version)
+                SELECT NEWID(), {owner.Id}, 1, CONCAT('Heirloom collected ', value), 'Historical collected produce', {Home.Id}, 2.000, 'kg', {futureSpoil}, 0, {now}, NULL, 0, 0, NEWID()
+                FROM GENERATE_SERIES(1, {collectedCount});
+
+                INSERT INTO Listings (Id, OwnerId, Kind, Title, Description, PickupId, Quantity, Unit, SpoilBy, Paused, CollectedAt, DeletedAt, ModerationStatus, SuspensionHidden, Version)
+                SELECT NEWID(), {owner.Id}, 0, CONCAT('Heirloom deleted ', value), 'Historical soft-deleted item', {Home.Id}, NULL, NULL, NULL, 0, NULL, {now}, 0, 0, NEWID()
+                FROM GENERATE_SERIES(1, {deletedCount});
+
+                UPDATE STATISTICS Listings WITH FULLSCAN;
+                """);
+        }
+
+        await SeedClosedListingsAsync(2000, 2000);
+
+        var activeProduce = Enumerable.Range(0, 15).Select(i => new Listing
+        {
+            Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Produce, PickupId = Home.Id,
+            Title = i < 2 ? $"Heirloom apples {i}" : $"Garden apples {i}",
+            Description = "Fresh local produce", Quantity = 2, Unit = "kg", SpoilBy = futureSpoil
+        }).ToList();
+
+        var activeItems = Enumerable.Range(0, 9).Select(i => new Listing
+        {
+            Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Item, PickupId = Home.Id,
+            Title = $"Hand tool {i}",
+            Description = i == 0 ? "Heirloom garden trowel" : "Sturdy shed tool"
+        }).ToList();
+
+        var onLoanItem = new Listing
+        {
+            Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Item, PickupId = Home.Id,
+            Title = "Extension ladder", Description = "Currently out on loan"
+        };
+
+        var excludedListings = new[]
+        {
+            new Listing { Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Produce, PickupId = Home.Id, Title = "Heirloom paused", Description = "Paused", Quantity = 1, Unit = "kg", SpoilBy = futureSpoil, Paused = true },
+            new Listing { Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Produce, PickupId = Home.Id, Title = "Heirloom expired", Description = "Expired", Quantity = 1, Unit = "kg", SpoilBy = today.AddDays(-1) },
+            new Listing { Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Item, PickupId = Home.Id, Title = "Heirloom moderated", Description = "Removed", ModerationStatus = ListingModerationStatus.SoftRemoved },
+            new Listing { Id = Guid.NewGuid(), OwnerId = owner.Id, Kind = OfferKind.Item, PickupId = Home.Id, Title = "Heirloom hidden", Description = "Hidden", SuspensionHidden = true },
+            new Listing { Id = Guid.NewGuid(), OwnerId = suspendedOwner.Id, Kind = OfferKind.Item, PickupId = Home.Id, Title = "Heirloom suspended", Description = "Suspended owner" }
+        };
+
+        db.Listings.AddRange(activeProduce);
+        db.Listings.AddRange(activeItems);
+        db.Listings.Add(onLoanItem);
+        db.Listings.AddRange(excludedListings);
+        await db.SaveChangesAsync();
+
+        var loanRequest = new ListingRequest
+        {
+            ListingId = onLoanItem.Id, SeekerId = seeker.Id, SharerId = owner.Id,
+            Purpose = "Borrowing for hedge trimming", From = today, Until = today.AddDays(3),
+            WindowDays = 7, CreatedAt = now, ExpiresAt = now.AddDays(7),
+            State = RequestState.Accepted, ListingVersion = onLoanItem.Version
+        };
+        db.ListingRequests.Add(loanRequest);
+        db.Exchanges.Add(new Exchange
+        {
+            RequestId = loanRequest.Id, ListingId = onLoanItem.Id, SeekerId = seeker.Id, SharerId = owner.Id,
+            State = ExchangeState.OnLoan, OpenedAt = now, LoanStartedAt = now, DueOn = today.AddDays(3)
+        });
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync("UPDATE STATISTICS Listings WITH FULLSCAN;");
+
+        // 3. Verify identical /Discover SearchAsync results across Kind, AvailableNow, Keyword, and pagination.
+        static Guid[] SqlOrdered(IEnumerable<Listing> items) =>
+            items.Select(x => x.Id).OrderBy(id => new SqlGuid(id)).ToArray();
+
+        var expectedSearchableIds = SqlOrdered(activeProduce.Concat(activeItems).Append(onLoanItem));
+        var expectedAvailableNowIds = SqlOrdered(activeProduce.Concat(activeItems));
+        var expectedKeywordIds = SqlOrdered(activeProduce.Take(2).Append(activeItems[0]));
+
+        var page1 = await discovery.SearchAsync(Home, 5, null, null, 0, default);
+        var page2 = await discovery.SearchAsync(Home, 5, null, null, 21, default);
+        Assert.Equal(21, page1.Count);
+        Assert.Equal(4, page2.Count);
+        Assert.Equal(expectedSearchableIds, page1.Concat(page2).Select(x => x.Id).ToArray());
+
+        var produceResults = await discovery.SearchAsync(Home, 5, OfferKind.Produce, null, 0, default);
+        Assert.Equal(SqlOrdered(activeProduce), produceResults.Select(x => x.Id).ToArray());
+
+        var itemResults = await discovery.SearchAsync(Home, 5, OfferKind.Item, null, 0, default);
+        Assert.Equal(SqlOrdered(activeItems.Append(onLoanItem)), itemResults.Select(x => x.Id).ToArray());
+
+        var availablePage1 = await discovery.SearchAsync(Home, 5, null, null, 0, default, availableNow: true);
+        var availablePage2 = await discovery.SearchAsync(Home, 5, null, null, 21, default, availableNow: true);
+        Assert.Equal(expectedAvailableNowIds, availablePage1.Concat(availablePage2).Select(x => x.Id).ToArray());
+
+        var availableItems = await discovery.SearchAsync(Home, 5, OfferKind.Item, null, 0, default, availableNow: true);
+        Assert.Equal(SqlOrdered(activeItems), availableItems.Select(x => x.Id).ToArray());
+
+        var keywordResults = await discovery.SearchAsync(Home, 5, null, "heirloom", 0, default);
+        Assert.Equal(expectedKeywordIds, keywordResults.Select(x => x.Id).ToArray());
+
+        // 4. Verify SHOWPLAN_XML (zero key lookups, uses filtered covering index) and SET STATISTICS IO ON (logical reads don't scale with closed rows).
+        async Task<(string PlanXml, int ListingsLogicalReads)> MeasurePagingQueryAsync(OfferKind? kind, bool availableNow)
+        {
+            var query = discovery.Nearby(Home, 5, kind, null, availableNow)
+                .Skip(0).Take(21)
+                .Select(x => new { x.Id, x.Version });
+            await using var template = query.CreateDbCommand();
+
+            await using var conn = new SqlConnection(db.Database.GetConnectionString());
+            await conn.OpenAsync();
+
+            static void CopyParameters(DbCommand source, SqlCommand target)
+            {
+                foreach (DbParameter p in source.Parameters)
+                {
+                    var clone = target.CreateParameter();
+                    clone.ParameterName = p.ParameterName;
+                    clone.Value = p.Value ?? DBNull.Value;
+                    clone.DbType = p.DbType;
+                    if (p.Size > 0) clone.Size = p.Size;
+                    target.Parameters.Add(clone);
+                }
+            }
+
+            // Capture ShowPlanXML (via SET STATISTICS XML ON) and logical reads (via SET STATISTICS IO ON)
+            // using the exact parameterized sp_executesql command EF Core executes.
+            string? planXml = null;
+            var ioMessages = new List<string>();
+            conn.InfoMessage += (_, e) => ioMessages.Add(e.Message);
+            await using (var onCmd = new SqlCommand("SET STATISTICS XML ON; SET STATISTICS IO ON;", conn))
+                await onCmd.ExecuteNonQueryAsync();
+            try
+            {
+                await using var execCmd = new SqlCommand(template.CommandText, conn);
+                CopyParameters(template, execCmd);
+                await using var reader = await execCmd.ExecuteReaderAsync();
+                do
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.FieldCount == 1 && !reader.IsDBNull(0) && reader.GetValue(0) is string s && s.Contains("<ShowPlanXML", StringComparison.Ordinal))
+                            planXml = s;
+                    }
+                }
+                while (await reader.NextResultAsync());
+            }
+            finally
+            {
+                await using var offCmd = new SqlCommand("SET STATISTICS XML OFF; SET STATISTICS IO OFF;", conn);
+                await offCmd.ExecuteNonQueryAsync();
+            }
+
+            Assert.NotNull(planXml);
+            var allIo = string.Join("\n", ioMessages);
+            var listingsIo = Regex.Match(allIo, @"Table 'Listings'\.\s*Scan count \d+,\s*logical reads (\d+)");
+            Assert.True(listingsIo.Success, $"Expected Listings STATISTICS IO output, got: [{allIo}]");
+            return (planXml, int.Parse(listingsIo.Groups[1].Value));
+        }
+
+        static void AssertCoveredWithoutKeyLookups(string planXml)
+        {
+            var doc = XDocument.Parse(planXml);
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var listingObjects = doc.Descendants(ns + "Object")
+                .Where(o => string.Equals((string?)o.Attribute("Table"), "[Listings]", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            Assert.NotEmpty(listingObjects);
+            Assert.Contains(listingObjects, o =>
+                string.Equals((string?)o.Attribute("Index"), "[IX_Listings_PickupId_SpoilBy]", StringComparison.OrdinalIgnoreCase));
+
+            var keyLookupsOnListings = doc.Descendants(ns + "RelOp")
+                .Where(op =>
+                    string.Equals((string?)op.Attribute("PhysicalOp"), "Key Lookup", StringComparison.OrdinalIgnoreCase) &&
+                    op.Descendants(ns + "Object").Any(o =>
+                        string.Equals((string?)o.Attribute("Table"), "[Listings]", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            Assert.Empty(keyLookupsOnListings);
+
+            var indexScanLookups = doc.Descendants(ns + "IndexScan")
+                .Where(scan =>
+                    ((string?)scan.Attribute("Lookup") is "true" or "1") &&
+                    scan.Descendants(ns + "Object").Any(o =>
+                        string.Equals((string?)o.Attribute("Table"), "[Listings]", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            Assert.Empty(indexScanLookups);
+        }
+
+        var (basePlan, baseReads) = await MeasurePagingQueryAsync(null, availableNow: false);
+        AssertCoveredWithoutKeyLookups(basePlan);
+        Assert.InRange(baseReads, 1, 10);
+
+        var (kindPlan, kindReads) = await MeasurePagingQueryAsync(OfferKind.Produce, availableNow: false);
+        AssertCoveredWithoutKeyLookups(kindPlan);
+        Assert.InRange(kindReads, 1, 10);
+
+        var (availPlan, availReads) = await MeasurePagingQueryAsync(null, availableNow: true);
+        AssertCoveredWithoutKeyLookups(availPlan);
+        Assert.InRange(availReads, 1, 10);
+
+        // Seed 4,000 more closed/deleted rows and confirm logical reads do not scale with closed listings.
+        await SeedClosedListingsAsync(2000, 2000);
+        var (afterMoreClosedPlan, afterMoreClosedReads) = await MeasurePagingQueryAsync(null, availableNow: false);
+        AssertCoveredWithoutKeyLookups(afterMoreClosedPlan);
+        Assert.Equal(baseReads, afterMoreClosedReads);
     }
 }

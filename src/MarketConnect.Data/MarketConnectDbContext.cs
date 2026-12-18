@@ -53,7 +53,10 @@ public sealed class MarketConnectDbContext(DbContextOptions<MarketConnectDbConte
 
         var offers = builder.Entity<Listing>();
         offers.Property(x => x.Quantity).HasPrecision(12, 3);
-        offers.HasIndex(x => new { x.PickupId, x.Paused, x.ModerationStatus, x.SuspensionHidden, x.SpoilBy });
+        // Include CollectedAt and DeletedAt so SQL Server can cover IS NULL filter predicates without key lookups.
+        offers.HasIndex(x => new { x.PickupId, x.SpoilBy })
+            .HasFilter("[CollectedAt] IS NULL AND [DeletedAt] IS NULL AND [Paused] = 0 AND [ModerationStatus] = 0 AND [SuspensionHidden] = 0")
+            .IncludeProperties(x => new { x.OwnerId, x.Kind, x.Version, x.CollectedAt, x.DeletedAt });
         var photos = builder.Entity<ListingPhoto>();
         photos.HasOne<SharingProfile>().WithMany().HasForeignKey(x => x.OwnerId);
         photos.HasOne(x => x.Listing).WithMany(x => x.Photos)
