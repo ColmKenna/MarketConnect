@@ -16,13 +16,24 @@ public class ApiScopeEditorService(
 
     public Task<AdminMutationResult> CreateAsync(CreateApiScopeCommand command,
         CancellationToken cancellationToken = default) =>
-        CreateAsync(command.Name.Value, command.DisplayName, command.Description, cancellationToken);
+        ExecuteAuditedAsync(
+            AuditAction.Create,
+            command.Name.Value ?? string.Empty,
+            command.DisplayName ?? command.Name.Value ?? string.Empty,
+            () => CreateCoreAsync(command.Name.Value ?? string.Empty, command.DisplayName, command.Description,
+                cancellationToken),
+            cancellationToken);
 
     public Task<bool> UpdateBasicsAsync(UpdateApiScopeBasicsCommand command,
         CancellationToken cancellationToken = default) =>
-        UpdateBasicsAsync(command.Name.Value, command.DisplayName, command.Description, command.Enabled,
-            command.Required,
-            command.Emphasize, command.ShowInDiscoveryDocument, cancellationToken);
+        ExecuteAuditedAsync(
+            AuditAction.Update,
+            command.Name.Value ?? string.Empty,
+            command.DisplayName ?? command.Name.Value ?? string.Empty,
+            () => UpdateBasicsCoreAsync(command.Name.Value ?? string.Empty, command.DisplayName, command.Description,
+                command.Enabled, command.Required, command.Emphasize, command.ShowInDiscoveryDocument,
+                cancellationToken),
+            cancellationToken);
 
     public async Task<ApiScopeEditorModel?> GetForEditAsync(ScopeName name,
         CancellationToken cancellationToken = default)
@@ -30,18 +41,6 @@ public class ApiScopeEditorService(
         ApiScope? entity = await LoadScopeAsync(name.Value, true, cancellationToken);
         return entity is null ? null : MapToEditorModel(entity);
     }
-
-    public Task<AdminMutationResult> CreateAsync(
-        string name,
-        string? displayName,
-        string? description,
-        CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
-            AuditAction.Create,
-            name ?? string.Empty,
-            displayName ?? name ?? string.Empty,
-            () => CreateCoreAsync(name ?? string.Empty, displayName, description, cancellationToken),
-            cancellationToken);
 
     private async Task<AdminMutationResult> CreateCoreAsync(
         string name,
@@ -118,23 +117,6 @@ public class ApiScopeEditorService(
         return AdminMutationResult.ValidationFailure(string.Empty,
             "Scope name contains invalid characters. Spaces are not allowed.");
     }
-
-    public Task<bool> UpdateBasicsAsync(
-        string name,
-        string? displayName,
-        string? description,
-        bool enabled,
-        bool required,
-        bool emphasize,
-        bool showInDiscoveryDocument,
-        CancellationToken cancellationToken = default) =>
-        ExecuteAuditedAsync(
-            AuditAction.Update,
-            name ?? string.Empty,
-            displayName ?? name ?? string.Empty,
-            () => UpdateBasicsCoreAsync(name ?? string.Empty, displayName, description, enabled, required, emphasize,
-                showInDiscoveryDocument, cancellationToken),
-            cancellationToken);
 
     private async Task<bool> UpdateBasicsCoreAsync(
         string name,

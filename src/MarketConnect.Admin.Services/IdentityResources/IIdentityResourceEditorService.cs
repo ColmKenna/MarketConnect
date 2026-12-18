@@ -33,24 +33,17 @@ public sealed record UpdateIdentityResourceBasicsCommand(
 /// </remarks>
 public interface IIdentityResourceEditorService
 {
-    Task<AdminMutationResult> CreateAsync(CreateIdentityResourceCommand command,
-        CancellationToken cancellationToken = default);
-
-    Task<IdentityResourceEditResult> UpdateBasicsAsync(UpdateIdentityResourceBasicsCommand command,
-        CancellationToken cancellationToken = default);
-
     /// <summary>
     ///     Creates a new Identity Resource. Returns failure if a scope or identity resource with the same name already exists.
     /// </summary>
-    Task<AdminMutationResult> CreateAsync(
-        string name,
-        string? displayName,
-        string? description,
-        bool enabled,
-        bool required,
-        bool emphasize,
-        bool showInDiscoveryDocument,
-        List<string> userClaims,
+    Task<AdminMutationResult> CreateAsync(CreateIdentityResourceCommand command,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Updates the display name, description, and flags of an existing identity resource.
+    ///     Refused when the resource is protected.
+    /// </summary>
+    Task<IdentityResourceEditResult> UpdateBasicsAsync(UpdateIdentityResourceBasicsCommand command,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -58,20 +51,6 @@ public interface IIdentityResourceEditorService
     ///     does not resolve to an existing identity resource.
     /// </summary>
     Task<IdentityResourceEditorModel?> GetForEditAsync(ScopeName name, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    ///     Updates the display name, description, and flags of an existing identity resource.
-    ///     Refused when the resource is protected.
-    /// </summary>
-    Task<IdentityResourceEditResult> UpdateBasicsAsync(
-        string name,
-        string? displayName,
-        string? description,
-        bool enabled,
-        bool required,
-        bool emphasize,
-        bool showInDiscoveryDocument,
-        CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Adds a user claim type to the resource. Adding a claim type that already exists is a no-op.
