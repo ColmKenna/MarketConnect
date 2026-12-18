@@ -52,7 +52,7 @@ app.Use(async (context, next) =>
 {
     // Check the matched page, including anonymous browsing routes, before binding any posted data.
     var page = context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.RazorPages.PageActionDescriptor>();
-    if (page?.ViewEnginePath is not ("/Logout" or "/Suspended") &&
+    if (page?.ViewEnginePath is not ("/Logout" or "/Suspended" or "/Listings/Photo") &&
         MemberAuthentication.TryGetSession(context.User, out var session))
     {
         var db = context.RequestServices.GetRequiredService<MarketConnectDbContext>();

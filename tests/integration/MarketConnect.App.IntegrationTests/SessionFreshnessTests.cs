@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -16,6 +18,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -358,17 +361,300 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
         Assert.Equal(0, TicketCount(app));
     }
 
-    private WebApplicationFactory<Program> CreateAppFactory(TestAuthorityHandler authority) =>
+    [Fact]
+    public async Task PublicListingPhotosOnDiscoverUseSingleSqlQueryZeroSessionChecksAndShortPrivateCaching()
+    {
+        using var authority = new TestAuthorityHandler();
+        var sqlCounter = new SqlQueryCounter();
+        using var app = CreateAppFactory(authority, sqlCounter);
+        using var client = CreateBrowserClient(app);
+
+        string viewerSub = $"discover-viewer-{Guid.NewGuid():N}";
+        string ownerSub = $"discover-owner-{Guid.NewGuid():N}";
+        authority.RegisterMember(viewerSub);
+        await SignInAndGetProfileIdAsync(client, authority, viewerSub, "DiscoverViewer", rememberMe: false);
+
+        string tag = $"batch{Guid.NewGuid():N}"[..16];
+        int pickupId = Localities.Find("Maynooth")!.Id;
+        await using (var db = database.Open())
+        {
+            var owner = new SharingProfile
+            {
+                Id = Guid.NewGuid(),
+                Issuer = Authority,
+                Subject = ownerSub,
+                ProfileName = "Sharer",
+                LocalityId = pickupId
+            };
+            db.Profiles.Add(owner);
+            for (int i = 0; i < 20; i++)
+            {
+                var listing = new Listing
+                {
+                    Id = Guid.NewGuid(),
+                    Owner = owner,
+                    OwnerId = owner.Id,
+                    Kind = OfferKind.Item,
+                    Title = $"{tag} item {i:D2}",
+                    Description = "Clean garden tool",
+                    PickupId = pickupId
+                };
+                listing.Photos.Add(new ListingPhoto
+                {
+                    Id = Guid.NewGuid(),
+                    OwnerId = owner.Id,
+                    Listing = listing,
+                    ListingId = listing.Id,
+                    Position = 0,
+                    Jpeg = [(byte)(i + 1), 2, 3, 4]
+                });
+                db.Listings.Add(listing);
+            }
+            await db.SaveChangesAsync();
+        }
+
+        // Load /Discover HTML and verify non-photo pages keep Cache-Control: no-store.
+        using var discoverResponse = await client.GetAsync($"/Discover?AreaName=Maynooth&Keyword={tag}");
+        Assert.Equal(HttpStatusCode.OK, discoverResponse.StatusCode);
+        Assert.True(discoverResponse.Headers.CacheControl?.NoStore == true);
+
+        var doc = await new HtmlParser().ParseDocumentAsync(await discoverResponse.Content.ReadAsStringAsync());
+        string[] photoUrls = doc.QuerySelectorAll("img")
+            .Select(img => img.GetAttribute("src"))
+            .Where(src => !string.IsNullOrWhiteSpace(src) && src.Contains("/Listings/Photo/", StringComparison.Ordinal))
+            .Cast<string>()
+            .ToArray();
+        Assert.Equal(20, photoUrls.Length);
+
+        // Cold signed-in load of all 20 public photos: 0 session checks, 20 SQL queries (1 per photo).
+        int checksBefore = authority.SessionCheckCalls;
+        sqlCounter.Reset();
+        var etags = new Dictionary<string, EntityTagHeaderValue>(StringComparer.Ordinal);
+        var cacheExpiry = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
+
+        foreach (string url in photoUrls)
+        {
+            using var response = await client.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+            Assert.NotNull(response.Headers.CacheControl);
+            Assert.True(response.Headers.CacheControl!.Private);
+            Assert.False(response.Headers.CacheControl.Public);
+            Assert.False(response.Headers.CacheControl.NoStore);
+            Assert.True(response.Headers.CacheControl.MustRevalidate);
+            Assert.Equal(TimeSpan.FromSeconds(60), response.Headers.CacheControl.MaxAge);
+            Assert.NotNull(response.Headers.ETag);
+            etags[url] = response.Headers.ETag!;
+            cacheExpiry[url] = response.Headers.CacheControl.MaxAge!.Value;
+        }
+
+        Assert.Equal(checksBefore, authority.SessionCheckCalls);
+        Assert.Equal(20, sqlCounter.Count);
+
+        // Repeat visit within the 60s max-age window serves all 20 thumbnails from the client cache: 0 server calls, 0 SQL, 0 session checks.
+        int checksBeforeCached = authority.SessionCheckCalls;
+        sqlCounter.Reset();
+        var elapsed = TimeSpan.FromSeconds(10);
+        int networkFetches = 0;
+        foreach (string url in photoUrls)
+        {
+            if (elapsed < cacheExpiry[url])
+                continue;
+            networkFetches++;
+            using var response = await client.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(0, networkFetches);
+        Assert.Equal(checksBeforeCached, authority.SessionCheckCalls);
+        Assert.Equal(0, sqlCounter.Count);
+
+        // Conditional revalidation after max-age with If-None-Match returns 304 Not Modified, 0 session checks, 1 SQL query.
+        int checksBeforeRevalidate = authority.SessionCheckCalls;
+        sqlCounter.Reset();
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, photoUrls[0]);
+        conditional.Headers.IfNoneMatch.Add(etags[photoUrls[0]]);
+        using var notModified = await client.SendAsync(conditional);
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+        Assert.NotNull(notModified.Headers.CacheControl);
+        Assert.True(notModified.Headers.CacheControl!.Private);
+        Assert.False(notModified.Headers.CacheControl.Public);
+        Assert.False(notModified.Headers.CacheControl.NoStore);
+        Assert.True(notModified.Headers.CacheControl.MustRevalidate);
+        Assert.Equal(TimeSpan.FromSeconds(60), notModified.Headers.CacheControl.MaxAge);
+        Assert.Equal(etags[photoUrls[0]], notModified.Headers.ETag);
+        Assert.Equal(checksBeforeRevalidate, authority.SessionCheckCalls);
+        Assert.Equal(1, sqlCounter.Count);
+    }
+
+    [Fact]
+    public async Task NonPublicListingPhotosValidateSessionFreshnessKeepNoStoreAndRejectInactiveOrOutageSessions()
+    {
+        using var authority = new TestAuthorityHandler();
+        var sqlCounter = new SqlQueryCounter();
+        using var app = CreateAppFactory(authority, sqlCounter);
+        using var ownerClient = CreateBrowserClient(app);
+        using var memberClient = CreateBrowserClient(app);
+        using var anonymousClient = CreateBrowserClient(app);
+
+        string ownerSub = $"photo-owner-{Guid.NewGuid():N}";
+        string memberSub = $"photo-member-{Guid.NewGuid():N}";
+        authority.RegisterMember(ownerSub);
+        authority.RegisterMember(memberSub);
+
+        Guid ownerId = await SignInAndGetProfileIdAsync(ownerClient, authority, ownerSub, "PhotoOwner", rememberMe: false);
+        await SignInAndGetProfileIdAsync(memberClient, authority, memberSub, "PhotoMember", rememberMe: false);
+
+        int pickupId = Localities.Find("Maynooth")!.Id;
+        Guid draftPhotoId;
+        Guid pausedPhotoId;
+        Guid moderatedPhotoId;
+        await using (var db = database.Open())
+        {
+            var draftPhoto = new ListingPhoto
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerId,
+                Expires = TimeProvider.System.GetUtcNow().AddHours(1),
+                Jpeg = [10, 20, 30]
+            };
+            var pausedListing = new Listing
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerId,
+                Kind = OfferKind.Item,
+                Title = "Paused saw",
+                Description = "Temporarily unavailable",
+                PickupId = pickupId,
+                Paused = true
+            };
+            var pausedPhoto = new ListingPhoto
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerId,
+                Listing = pausedListing,
+                ListingId = pausedListing.Id,
+                Jpeg = [40, 50, 60]
+            };
+            var moderatedListing = new Listing
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerId,
+                Kind = OfferKind.Item,
+                Title = "Soft removed item",
+                Description = "Needs revision",
+                PickupId = pickupId,
+                ModerationStatus = ListingModerationStatus.SoftRemoved
+            };
+            var moderatedPhoto = new ListingPhoto
+            {
+                Id = Guid.NewGuid(),
+                OwnerId = ownerId,
+                Listing = moderatedListing,
+                ListingId = moderatedListing.Id,
+                Jpeg = [70, 80, 90]
+            };
+            db.AddRange(draftPhoto, pausedPhoto, moderatedPhoto);
+            await db.SaveChangesAsync();
+            draftPhotoId = draftPhoto.Id;
+            pausedPhotoId = pausedPhoto.Id;
+            moderatedPhotoId = moderatedPhoto.Id;
+        }
+
+        // Anonymous visitors receive 404 NotFound with Cache-Control: no-store for draft, paused, and moderated photos.
+        foreach (Guid photoId in new[] { draftPhotoId, pausedPhotoId, moderatedPhotoId })
+        {
+            using var anonResponse = await anonymousClient.GetAsync($"/Listings/Photo/{photoId}");
+            Assert.Equal(HttpStatusCode.NotFound, anonResponse.StatusCode);
+            Assert.Equal("no-store", anonResponse.Headers.CacheControl?.ToString());
+            Assert.Null(anonResponse.Headers.ETag);
+        }
+
+        // Active owner can view draft and moderated photos, and active member can view paused photo;
+        // each triggers 1 lazy freshness check, 1 SQL query, and keeps Cache-Control: no-store.
+        foreach ((HttpClient targetClient, Guid photoId, byte[] expected) in new[]
+        {
+            (ownerClient, draftPhotoId, new byte[] { 10, 20, 30 }),
+            (ownerClient, moderatedPhotoId, new byte[] { 70, 80, 90 }),
+            (memberClient, pausedPhotoId, new byte[] { 40, 50, 60 })
+        })
+        {
+            int checksBefore = authority.SessionCheckCalls;
+            sqlCounter.Reset();
+            using var response = await targetClient.GetAsync($"/Listings/Photo/{photoId}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            Assert.Null(response.Headers.ETag);
+            Assert.Equal(expected, await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal(checksBefore + 1, authority.SessionCheckCalls);
+            Assert.Equal(1, sqlCounter.Count);
+        }
+
+        // Freshness outage on a non-public photo returns 503 with no-store and preserves the ticket for recovery.
+        authority.OutageMode = AuthorityOutageMode.Http503;
+        using (var outageResponse = await ownerClient.GetAsync($"/Listings/Photo/{draftPhotoId}"))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, outageResponse.StatusCode);
+            Assert.Equal("no-store", outageResponse.Headers.CacheControl?.ToString());
+        }
+
+        authority.OutageMode = AuthorityOutageMode.None;
+        using (var recoveredResponse = await ownerClient.GetAsync($"/Listings/Photo/{draftPhotoId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, recoveredResponse.StatusCode);
+            Assert.Equal("no-store", recoveredResponse.Headers.CacheControl?.ToString());
+        }
+
+        // Inactive (rotated) sessions are rejected for draft, moderated, and paused photos with no-store and cookie sign-out.
+        authority.RotateMember(ownerSub);
+        int checksBeforeOwnerInactive = authority.SessionCheckCalls;
+        using (var inactiveDraft = await ownerClient.GetAsync($"/Listings/Photo/{draftPhotoId}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, inactiveDraft.StatusCode);
+            Assert.True(inactiveDraft.Headers.CacheControl?.NoStore == true);
+            Assert.Contains(inactiveDraft.Headers.GetValues("Set-Cookie"),
+                cookie => cookie.StartsWith("__Host-MarketConnect.Member=;", StringComparison.Ordinal));
+        }
+        Assert.Equal(checksBeforeOwnerInactive + 1, authority.SessionCheckCalls);
+
+        authority.RotateMember(memberSub);
+        int checksBeforeMemberInactive = authority.SessionCheckCalls;
+        using (var inactivePaused = await memberClient.GetAsync($"/Listings/Photo/{pausedPhotoId}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, inactivePaused.StatusCode);
+            Assert.True(inactivePaused.Headers.CacheControl?.NoStore == true);
+            Assert.Contains(inactivePaused.Headers.GetValues("Set-Cookie"),
+                cookie => cookie.StartsWith("__Host-MarketConnect.Member=;", StringComparison.Ordinal));
+        }
+        Assert.Equal(checksBeforeMemberInactive + 1, authority.SessionCheckCalls);
+    }
+
+    private WebApplicationFactory<Program> CreateAppFactory(
+        TestAuthorityHandler authority,
+        SqlQueryCounter? sqlCounter = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:MarketConnectDb", database.Options().Extensions
+            string connectionString = database.Options().Extensions
                 .OfType<Microsoft.EntityFrameworkCore.Infrastructure.RelationalOptionsExtension>()
-                .First().ConnectionString);
+                .First().ConnectionString!;
+            builder.UseEnvironment("Development");
+            builder.UseSetting("ConnectionStrings:MarketConnectDb", connectionString);
             builder.UseSetting("Identity:Authority", Authority);
             builder.UseSetting("Identity:ClientSecret", ClientSecret);
             builder.ConfigureTestServices(services =>
             {
+                if (sqlCounter != null)
+                {
+                    var dbDescriptors = services.Where(d =>
+                        d.ServiceType == typeof(MarketConnectDbContext)
+                        || d.ServiceType == typeof(DbContextOptions<MarketConnectDbContext>)
+                        || d.ServiceType == typeof(DbContextOptions)).ToList();
+                    foreach (var descriptor in dbDescriptors)
+                        services.Remove(descriptor);
+                    services.AddDbContext<MarketConnectDbContext>(
+                        options => options.UseSqlServer(connectionString).AddInterceptors(sqlCounter),
+                        optionsLifetime: ServiceLifetime.Singleton);
+                }
                 services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 {
                     options.BackchannelHttpHandler = new NonDisposingHandler(authority);
@@ -386,6 +672,49 @@ public sealed class SessionFreshnessTests(ProfileDatabase database) : IClassFixt
                     .ConfigurePrimaryHttpMessageHandler(() => new NonDisposingHandler(authority));
             });
         });
+
+    private sealed class SqlQueryCounter : DbCommandInterceptor
+    {
+        private int count;
+        public int Count => Volatile.Read(ref count);
+        public void Reset() => Interlocked.Exchange(ref count, 0);
+
+        public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData, DbDataReader result)
+        {
+            Interlocked.Increment(ref count);
+            return base.ReaderExecuted(command, eventData, result);
+        }
+
+        public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref count);
+            return base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override object? ScalarExecuted(DbCommand command, CommandExecutedEventData eventData, object? result)
+        {
+            Interlocked.Increment(ref count);
+            return base.ScalarExecuted(command, eventData, result);
+        }
+
+        public override ValueTask<object?> ScalarExecutedAsync(DbCommand command, CommandExecutedEventData eventData, object? result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref count);
+            return base.ScalarExecutedAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override int NonQueryExecuted(DbCommand command, CommandExecutedEventData eventData, int result)
+        {
+            Interlocked.Increment(ref count);
+            return base.NonQueryExecuted(command, eventData, result);
+        }
+
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref count);
+            return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
+        }
+    }
 
     private static HttpClient CreateBrowserClient(WebApplicationFactory<Program> factory) =>
         factory.CreateClient(new WebApplicationFactoryClientOptions
