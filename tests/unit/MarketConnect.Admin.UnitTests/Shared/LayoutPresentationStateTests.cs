@@ -18,6 +18,12 @@ public class LayoutPresentationStateTests
     [InlineData("/admin/clients/index", "/Admin/Clients", true)]
     [InlineData("/Admin/Index", "/Admin/Clients", false)]
     [InlineData("", "/Admin/Clients", false)]
+    [InlineData("/Admin/Moderators", "/Admin/Moderators", true)]
+    [InlineData("/Admin/Reviewers", "/Admin/Reviewers", true)]
+    [InlineData("/Admin/Suspensions/Index", "/Admin/Suspensions", true)]
+    [InlineData("/Admin/Suspensions/History", "/Admin/Suspensions", true)]
+    [InlineData("/Admin/Suspensions/Member", "/Admin/Suspensions", true)]
+    [InlineData("/Admin/Suspensions/Index", "/Admin/Moderators", false)]
     public void IsActiveSection_MatchesOnSegmentBoundaries(string currentPage, string prefix, bool expected)
     {
         var nav = new AdminNavigationState(currentPage);

@@ -1,9 +1,18 @@
 @page
 @model MarketConnect.Admin.Pages.Admin.Suspensions.IndexModel
-@{ ViewData["Title"] = "Member suspensions"; }
-<h1>Member suspensions</h1>
+@{
+    ViewData["Title"] = "Member suspensions";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Admin", "/Admin/Index"),
+        new("Suspensions")
+    };
+}
+
+<page-header title="Member suspensions" sub="Review escalated moderation cases and manage member account suspensions.">
+    <a class="btn-secondary" asp-page="History">Suspension history</a>
+</page-header>
 @if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
-<a asp-page="History">Suspension history</a>
 <h2>Escalated cases</h2>
 @if (Model.Queue.Count == 0) { <p>No escalations need your review.</p> }
 @foreach (var entry in Model.Queue)

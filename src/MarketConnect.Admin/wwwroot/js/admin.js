@@ -20,6 +20,10 @@ function initializeSidebar() {
     const sidebar = document.getElementById('sidebar');
     document.documentElement.classList.remove('sidebar-collapsed-preload');
 
+    if (!sidebar || !burger) {
+        return {burger: null};
+    }
+
     function isMobileViewport() {
         return window.innerWidth <= MOBILE_BREAKPOINT;
     }

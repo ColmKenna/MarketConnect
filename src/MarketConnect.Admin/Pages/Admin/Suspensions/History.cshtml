@@ -1,8 +1,18 @@
 @page
 @model MarketConnect.Admin.Pages.Admin.Suspensions.HistoryModel
-@{ ViewData["Title"] = "Suspension history"; }
-<a asp-page="Index">Back to suspensions</a>
-<h1>Suspension history</h1>
+@{
+    ViewData["Title"] = "Suspension history";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Admin", "/Admin/Index"),
+        new("Suspensions", "/Admin/Suspensions/Index"),
+        new("History")
+    };
+}
+
+<page-header title="Suspension history">
+    <partial name="_BackLink" model='new BackLinkModel("./Index", "Back to suspensions")' />
+</page-header>
 @if (Model.Rows.Count == 0) { <p>No suspensions recorded.</p> }
 @foreach (var row in Model.Rows)
 {

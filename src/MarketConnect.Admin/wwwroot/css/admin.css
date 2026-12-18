@@ -253,6 +253,10 @@ body.collapsed .header {
     margin-left: var(--sidebar-w-collapsed);
 }
 
+body.no-sidebar .header {
+    margin-left: 0;
+}
+
 .burger {
     background: none;
     border: 0;
@@ -444,6 +448,10 @@ body.collapsed .header {
 
 body.collapsed .main {
     margin-left: var(--sidebar-w-collapsed);
+}
+
+body.no-sidebar .main {
+    margin-left: 0;
 }
 
 .page-title {

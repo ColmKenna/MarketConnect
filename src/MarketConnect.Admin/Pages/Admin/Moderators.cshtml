@@ -1,8 +1,15 @@
 @page
 @model MarketConnect.Admin.Pages.Admin.ModeratorsModel
-@{ ViewData["Title"] = "Moderators"; }
-<h1>Moderators</h1>
-<p>Grant access only to staff authorised to triage and resolve community moderation reports.</p>
+@{
+    ViewData["Title"] = "Moderators";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Admin", "/Admin/Index"),
+        new("Moderators")
+    };
+}
+
+<page-header title="Moderators" sub="Grant access only to staff authorised to triage and resolve community moderation reports." />
 @if (Model.Status != null) { <p role="status">@Model.Status</p> }
 <form method="post">
     <label>Staff username <input required name="staff" /></label>

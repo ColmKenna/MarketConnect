@@ -1,7 +1,13 @@
 @page
 @using MarketConnect.Domain
 @model MarketConnect.Admin.Pages.Moderation.IndexModel
-@{ ViewData["Title"] = "Moderation queue"; }
+@{
+    ViewData["Title"] = "Moderation queue";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Moderation")
+    };
+}
 
 <h1>Moderation queue</h1>
 <p><a asp-page="History">View 7-year case history</a></p>

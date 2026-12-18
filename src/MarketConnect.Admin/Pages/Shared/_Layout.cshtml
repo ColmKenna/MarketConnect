@@ -9,7 +9,8 @@
     @await RenderSectionAsync("Styles", false)
 </head>
 <body class="public-page">
-<main class="public-container">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+<main class="public-container" id="main-content" tabindex="-1">
     @RenderBody()
 </main>
 <partial name="_LiveRegions" />
