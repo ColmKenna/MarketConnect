@@ -1,7 +1,13 @@
+using System.Security.Claims;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Pages.Admin.Users;
 using MarketConnect.Admin.Services.Users;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
 using Moq;
 
 namespace MarketConnect.Admin.Tests.Users;
@@ -82,7 +88,7 @@ public class UsersIndexPageModelTests
     public async Task OnPostUnlockAsync_ValidUserId_UnlocksUserAndRedirectsToPage()
     {
         var mock = new Mock<IUserListService>();
-        mock.Setup(s => s.UnlockUserAsync(UserId.Create("u1"), It.IsAny<CancellationToken>()))
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.Succeeded);
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
@@ -91,14 +97,15 @@ public class UsersIndexPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.NotNull(model.StatusMessage);
-        mock.Verify(s => s.UnlockUserAsync(UserId.Create("u1"), It.IsAny<CancellationToken>()), Times.Once);
+        mock.Verify(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]
     public async Task OnPostUnlockAsync_InvalidUserId_ReturnsNotFound()
     {
         var mock = new Mock<IUserListService>();
-        mock.Setup(s => s.UnlockUserAsync(UserId.Create("invalid"), It.IsAny<CancellationToken>()))
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("invalid"), null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.NotFound);
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
@@ -112,7 +119,7 @@ public class UsersIndexPageModelTests
     public async Task OnPostUnlockAsync_IdentityOperationFails_ShowsOperatorErrorAndRedirects()
     {
         var mock = new Mock<IUserListService>();
-        mock.Setup(s => s.UnlockUserAsync(UserId.Create("u1"), It.IsAny<CancellationToken>()))
+        mock.Setup(s => s.UnlockUserAsync(new UserActionContext(UserId.Create("u1"), null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserUnlockResult(
                 UserUnlockStatus.Failed,
                 new[] { "The lockout state could not be updated." }));
@@ -123,5 +130,38 @@ public class UsersIndexPageModelTests
 
         Assert.IsType<RedirectToPageResult>(result);
         Assert.Contains("could not be updated", model.StatusMessage);
+    }
+
+    [Fact]
+    public async Task OnPostUnlockAsync_SelfActionBlocked_PassesActingUserAndShowsError()
+    {
+        var mock = new Mock<IUserListService>();
+        mock.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("admin"), UserId.Create("admin")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.SelfActionBlocked);
+
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                new[] { new Claim(ClaimTypes.NameIdentifier, "admin") }, "test"))
+        };
+        var modelState = new ModelStateDictionary();
+        var actionContext = new ActionContext(httpContext, new RouteData(), new PageActionDescriptor(), modelState);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            PageContext = new PageContext(actionContext)
+            {
+                ViewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), modelState)
+            }
+        };
+
+        IActionResult result = await model.OnPostUnlockAsync("admin", CancellationToken.None);
+
+        Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("You cannot unlock your own account.", model.StatusMessage);
+        mock.Verify(s => s.UnlockUserAsync(
+            new UserActionContext(UserId.Create("admin"), UserId.Create("admin")),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

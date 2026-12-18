@@ -61,9 +61,17 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
         if (!HasUserId)
             return NotFound();
 
-        UserUnlockResult result = await _userDetailsService.UnlockUserAsync(TargetUserId, cancellationToken);
+        UserUnlockResult result = await _userDetailsService.UnlockUserAsync(Context, cancellationToken);
         if (result.Status == UserUnlockStatus.NotFound)
             return NotFound();
+
+        if (result.Status == UserUnlockStatus.SelfActionBlocked)
+        {
+            ErrorMessage = result.Errors.Count == 0
+                ? "You cannot unlock your own account."
+                : string.Join(" ", result.Errors);
+            return RedirectToUserTab("overview");
+        }
 
         if (result.Status == UserUnlockStatus.Failed)
         {

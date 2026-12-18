@@ -109,7 +109,8 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 userManager.Object,
                 sp.GetRequiredService<RoleManager<IdentityRole>>());
 
-            UserUnlockOutcome outcome = await store.UnlockUserAsync(UserId.Create(user.Id));
+            UserUnlockOutcome outcome =
+                await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin")));
 
             Assert.Equal(UserUnlockStatus.Failed, outcome.Result.Status);
             Assert.Equal("Lockout state update failed.", Assert.Single(outcome.Result.Errors));
@@ -139,10 +140,37 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 userManager.Object,
                 sp.GetRequiredService<RoleManager<IdentityRole>>());
 
-            UserUnlockOutcome outcome = await store.UnlockUserAsync(UserId.Create(user.Id));
+            UserUnlockOutcome outcome =
+                await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin")));
 
             Assert.Equal(UserUnlockStatus.Failed, outcome.Result.Status);
             Assert.Equal("Access-failure reset failed.", Assert.Single(outcome.Result.Errors));
+        });
+    }
+
+    [Fact]
+    public async Task UnlockUserAsync_SelfUnlock_ReturnsSelfActionBlockedWithoutMutatingLockout()
+    {
+        ApplicationUser user = MakeUser(Guid.NewGuid().ToString("N"), "self-unlock");
+        Mock<UserManager<ApplicationUser>> userManager = CreateUserManager();
+        userManager.Setup(manager => manager.FindByIdAsync(user.Id)).ReturnsAsync(user);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            var store = new EfIdentityUserAdministrationStore(
+                sp.GetRequiredService<ApplicationDbContext>(),
+                userManager.Object,
+                sp.GetRequiredService<RoleManager<IdentityRole>>());
+
+            UserUnlockOutcome outcome =
+                await store.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
+
+            Assert.Equal(UserUnlockStatus.SelfActionBlocked, outcome.Result.Status);
+            Assert.Equal(user.UserName, outcome.TargetName);
+            userManager.Verify(manager => manager.SetLockoutEndDateAsync(It.IsAny<ApplicationUser>(), It.IsAny<DateTimeOffset?>()),
+                Times.Never);
+            userManager.Verify(manager => manager.ResetAccessFailedCountAsync(It.IsAny<ApplicationUser>()),
+                Times.Never);
         });
     }
 
@@ -159,7 +187,8 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 userManager.Object,
                 sp.GetRequiredService<RoleManager<IdentityRole>>());
 
-            UserUnlockOutcome outcome = await store.UnlockUserAsync(UserId.Create("missing-user"));
+            UserUnlockOutcome outcome =
+                await store.UnlockUserAsync(new UserActionContext(UserId.Create("missing-user"), UserId.Create("admin")));
 
             Assert.Equal(UserUnlockStatus.NotFound, outcome.Result.Status);
             Assert.Equal("missing-user", outcome.TargetName);

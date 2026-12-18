@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using MarketConnect.Admin.Configuration;
 using MarketConnect.Admin.Services;
 using MarketConnect.Admin.Services.Users;
@@ -26,6 +27,13 @@ public class IndexModel : PageModel
 
     [TempData] public string? StatusMessage { get; set; }
 
+    private string? CurrentUserId => HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+                                     ?? HttpContext?.User?.FindFirstValue("sub");
+
+    private UserId? CurrentUser => CurrentUserId is { } currentUserId
+        ? UserId.Create(currentUserId)
+        : null;
+
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
         var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
@@ -39,9 +47,19 @@ public class IndexModel : PageModel
         if (string.IsNullOrWhiteSpace(id))
             return NotFound();
 
-        UserUnlockResult result = await _userListService.UnlockUserAsync(UserId.Create(id), cancellationToken);
+        UserUnlockResult result =
+            await _userListService.UnlockUserAsync(new UserActionContext(UserId.Create(id), CurrentUser),
+                cancellationToken);
         if (result.Status == UserUnlockStatus.NotFound)
             return NotFound();
+
+        if (result.Status == UserUnlockStatus.SelfActionBlocked)
+        {
+            StatusMessage = result.Errors.Count == 0
+                ? "You cannot unlock your own account."
+                : string.Join(" ", result.Errors);
+            return RedirectToPage(new { Filter, PageNumber });
+        }
 
         if (result.Status == UserUnlockStatus.Failed)
         {
