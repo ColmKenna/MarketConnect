@@ -1,12 +1,38 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readdir, readFile} from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {JSDOM} from 'jsdom';
 
 const projectRoot = new URL('../', import.meta.url);
 
 async function readProjectFile(relativePath) {
     return readFile(new URL(relativePath, projectRoot), 'utf8');
+}
+
+function getShadowCssText(tabs) {
+    const styleEl = tabs.shadowRoot.querySelector('style');
+    return styleEl
+        ? styleEl.textContent
+        : Array.from(tabs.shadowRoot.adoptedStyleSheets || [])
+            .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+            .join('\n');
+}
+
+async function collectCshtmlFiles(dirUrl) {
+    const dirPath = fileURLToPath(dirUrl);
+    const entries = await readdir(dirPath, {withFileTypes: true});
+    const files = [];
+    for (const entry of entries) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+            files.push(...await collectCshtmlFiles(new URL(`${entry.name}/`, dirUrl)));
+        } else if (entry.name.endsWith('.cshtml')) {
+            files.push(fullPath);
+        }
+    }
+    return files;
 }
 
 async function createTabsDom(markup) {
@@ -86,34 +112,127 @@ test('ck-tabs sets roving tabindex on initial render and after click or keyboard
     assert.deepEqual(getButtons().map(b => b.getAttribute('aria-selected')), ['false', 'true', 'false']);
 });
 
-test('ck-tabs exposes keyboard-focusable panel-content and natural reflow CSS', async () => {
+test('ck-tabs omits unconditional tabindex="0" on .panel-content and keeps focus order direct for interactive panels', async () => {
     const dom = await createTabsDom(`
-        <ck-tabs id="client-auth-tabs">
-            <ck-tab label="Authentication" active><p>Form</p></ck-tab>
-            <ck-tab label="URIs"><p>URIs</p></ck-tab>
+        <ck-tabs id="client-auth-tabs" aria-label="Client authentication tabs" mobile-breakpoint="768px">
+            <ck-tab label="Authentication" active>
+                <label><input type="checkbox" id="pkce"> Require PKCE</label>
+            </ck-tab>
+            <ck-tab label="Static Notice">
+                <p>No interactive controls here.</p>
+            </ck-tab>
         </ck-tabs>
     `);
 
     const tabs = dom.window.document.getElementById('client-auth-tabs');
+    const panels = Array.from(tabs.shadowRoot.querySelectorAll('.panel'));
     const panelContents = Array.from(tabs.shadowRoot.querySelectorAll('.panel-content'));
+    assert.equal(panels.length, 2);
     assert.equal(panelContents.length, 2);
+
+    // .panel-content must never receive an unconditional tabindex="0" focus stop
     for (const content of panelContents) {
-        assert.equal(content.getAttribute('tabindex'), '0');
+        assert.equal(content.hasAttribute('tabindex'), false);
     }
 
-    const styleEl = tabs.shadowRoot.querySelector('style');
-    const cssText = styleEl
-        ? styleEl.textContent
-        : Array.from(tabs.shadowRoot.adoptedStyleSheets || [])
-            .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
-            .join('\n');
-    assert.ok(cssText.length > 0, 'Expected shadow DOM styles to be present');
-    assert.doesNotMatch(cssText, /height:\s*450px/);
-    assert.doesNotMatch(cssText, /overflow-x:\s*overlay/);
-    assert.match(cssText, /flex-wrap:\s*wrap/);
-    assert.match(cssText, /height:\s*var\(--tab-panel-height,\s*auto\)/);
-    assert.match(cssText, /overflow:\s*var\(--tab-panel-overflow,\s*visible\)/);
-    assert.match(cssText, /width:\s*100%/);
+    // Panel with interactive controls must not introduce an intermediate wrapper focus stop
+    assert.equal(panels[0].hasAttribute('tabindex'), false);
+
+    // Static panel without focusable descendants makes role="tabpanel" focusable
+    assert.equal(panels[1].getAttribute('role'), 'tabpanel');
+    assert.equal(panels[1].getAttribute('tabindex'), '0');
+
+    // Shadow parts are exposed for external styling hooks
+    assert.equal(tabs.shadowRoot.querySelector('.tab-headings').getAttribute('part'), 'tab-headings');
+    const buttons = Array.from(tabs.shadowRoot.querySelectorAll('.tab-heading'));
+    assert.equal(buttons[0].getAttribute('part'), 'tab-heading tab-heading-active');
+    assert.equal(buttons[1].getAttribute('part'), 'tab-heading');
+    assert.equal(panels[0].getAttribute('part'), 'panel');
+    assert.equal(panelContents[0].getAttribute('part'), 'panel-content');
+
+    // Switching tabs updates active part hook
+    buttons[1].click();
+    assert.equal(buttons[0].getAttribute('part'), 'tab-heading');
+    assert.equal(buttons[1].getAttribute('part'), 'tab-heading tab-heading-active');
+});
+
+test('ck-tabs supports responsive padding custom properties, natural reflow CSS, and mobile-breakpoint', async () => {
+    const dom = await createTabsDom(`
+        <ck-tabs id="default-tabs" aria-label="Default breakpoint tabs">
+            <ck-tab label="One" active><button type="button">Action</button></ck-tab>
+        </ck-tabs>
+        <ck-tabs id="admin-tabs" aria-label="Admin breakpoint tabs" mobile-breakpoint="768px">
+            <ck-tab label="One" active><button type="button">Action</button></ck-tab>
+        </ck-tabs>
+        <ck-tabs id="invalid-tabs" aria-label="Invalid breakpoint tabs" mobile-breakpoint="bad-value">
+            <ck-tab label="One" active><button type="button">Action</button></ck-tab>
+        </ck-tabs>
+    `);
+
+    const defaultTabs = dom.window.document.getElementById('default-tabs');
+    const adminTabs = dom.window.document.getElementById('admin-tabs');
+    const invalidTabs = dom.window.document.getElementById('invalid-tabs');
+
+    const defaultCss = getShadowCssText(defaultTabs);
+    assert.ok(defaultCss.length > 0, 'Expected shadow DOM styles to be present');
+    assert.doesNotMatch(defaultCss, /height:\s*450px/);
+    assert.doesNotMatch(defaultCss, /overflow-x:\s*overlay/);
+    assert.match(defaultCss, /flex-wrap:\s*wrap/);
+    assert.match(defaultCss, /height:\s*var\(--tab-panel-height,\s*auto\)/);
+    assert.match(defaultCss, /overflow:\s*var\(--tab-panel-overflow,\s*visible\)/);
+    assert.match(defaultCss, /width:\s*100%/);
+    assert.match(defaultCss, /padding:\s*var\(--tab-heading-padding,\s*20px 30px\)/);
+    assert.match(defaultCss, /padding:\s*var\(--tab-panel-padding,\s*20px 30px 30px\)/);
+    assert.match(defaultCss, /@media\s*\(max-width:\s*600px\)/);
+
+    const adminCss = getShadowCssText(adminTabs);
+    assert.match(adminCss, /@media\s*\(max-width:\s*768px\)/);
+
+    // Dynamic updates to mobile-breakpoint refresh the shadow stylesheet
+    adminTabs.setAttribute('mobile-breakpoint', '900px');
+    assert.match(getShadowCssText(adminTabs), /@media\s*\(max-width:\s*900px\)/);
+
+    // Invalid breakpoint values safely fall back to 600px
+    assert.match(getShadowCssText(invalidTabs), /@media\s*\(max-width:\s*600px\)/);
+});
+
+test('every Admin Razor page using ck-tabs specifies non-empty aria-label and mobile-breakpoint="768px"', async () => {
+    const pages = await collectCshtmlFiles(new URL('Pages/Admin/', projectRoot));
+    let tabsCount = 0;
+
+    for (const pagePath of pages) {
+        const markup = await readFile(pagePath, 'utf8');
+        const matches = [...markup.matchAll(/<ck-tabs\b([^>]*)>/g)];
+        for (const match of matches) {
+            tabsCount++;
+            const attrs = match[1];
+            const relPath = path.relative(fileURLToPath(projectRoot), pagePath);
+            const labelMatch = attrs.match(/\baria-label="([^"]+)"/);
+            assert.ok(labelMatch && labelMatch[1].trim().length > 0,
+                `${relPath} must declare a non-empty aria-label on <ck-tabs>`);
+            const bpMatch = attrs.match(/\bmobile-breakpoint="([^"]+)"/);
+            assert.equal(bpMatch?.[1], '768px',
+                `${relPath} must declare mobile-breakpoint="768px" on <ck-tabs>`);
+        }
+    }
+
+    assert.equal(tabsCount, 6, 'expected all six tabbed Admin pages to use <ck-tabs>');
+});
+
+test('admin.css sets compact mobile ck-tabs padding at 768px and Users/Details.cshtml omits duplicate .panel-padded', async () => {
+    const adminCss = await readProjectFile('wwwroot/css/admin.css');
+    const mobileBlockMatch = adminCss.match(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(mobileBlockMatch, 'expected @media (max-width: 768px) block in admin.css');
+    assert.match(mobileBlockMatch[0], /--tab-heading-padding:/);
+    assert.match(mobileBlockMatch[0], /--tab-panel-padding:/);
+
+    const userDetails = await readProjectFile('Pages/Admin/Users/Details.cshtml');
+    for (const id of ['tab-panel-overview', 'tab-panel-roles', 'tab-panel-claims', 'tab-panel-access', 'tab-panel-danger']) {
+        const divMatch = userDetails.match(new RegExp(`<div\\b[^>]*\\bid="${id}"[^>]*>`));
+        assert.ok(divMatch, `expected #${id} container in Users/Details.cshtml`);
+        assert.doesNotMatch(divMatch[0], /\bpanel-padded\b/, `#${id} must not apply duplicate .panel-padded spacing`);
+    }
+    assert.match(userDetails, /class="[^"]*\bpanel-danger\b[^"]*"\s+id="tab-panel-danger"/);
 });
 
 test('admin.js does not inject height-equalization styles into ck-tabs shadow DOM', async () => {

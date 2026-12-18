@@ -65,6 +65,21 @@ public class WebComponentLoadingTests
                     $"{Path.GetFileName(path)}: <ck-responsive-table> must specify a non-empty caption attribute");
             }
         }
+
+        if (usesTabs)
+        {
+            foreach (Match match in Regex.Matches(markup, @"<ck-tabs\b([^>]*)>"))
+            {
+                string attrs = match.Groups[1].Value;
+                Match ariaLabel = Regex.Match(attrs, @"\baria-label=""([^""]+)""");
+                Assert.True(ariaLabel.Success && !string.IsNullOrWhiteSpace(ariaLabel.Groups[1].Value),
+                    $"{Path.GetFileName(path)}: <ck-tabs> must specify a non-empty aria-label attribute");
+
+                Match mobileBreakpoint = Regex.Match(attrs, @"\bmobile-breakpoint=""([^""]+)""");
+                Assert.True(mobileBreakpoint.Success && mobileBreakpoint.Groups[1].Value == "768px",
+                    $"{Path.GetFileName(path)}: <ck-tabs> must specify mobile-breakpoint=\"768px\"");
+            }
+        }
     }
 
     private static async Task<(bool Table, bool Tabs, IDocument Document)> LoadAsync(string url)

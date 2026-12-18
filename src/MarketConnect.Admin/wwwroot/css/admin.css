@@ -505,8 +505,9 @@ body.collapsed .main {
    several places at once. Changing it means all of:
      - the three @media (max-width: 768px) blocks in this file
      - MOBILE_BREAKPOINT in wwwroot/js/admin.js
-     - mobile-breakpoint="768px" on eleven <ck-responsive-table> elements, which is not
-       droppable: the vendored component defaults to 600px, so each attribute is load-bearing. */
+     - mobile-breakpoint="768px" on eleven <ck-responsive-table> and six <ck-tabs> elements,
+       which is not droppable: the vendored components default to 600px, so each attribute
+       is load-bearing. */
 @media (max-width: 768px) {
     .sidebar {
         transform: translateX(-100%);
@@ -555,6 +556,11 @@ body.collapsed .main {
 
     .page-sub {
         font-size: 1.05rem;
+    }
+
+    ck-tabs {
+        --tab-heading-padding: 14px 16px;
+        --tab-panel-padding: 16px;
     }
 }
 
@@ -2297,6 +2303,10 @@ ck-responsive-col.actions-cell {
 
 .panel-danger {
     border-top: 3px solid var(--danger);
+}
+
+.user-detail-tab-panel.panel-danger {
+    padding-top: 20px;
 }
 
 .danger-section {

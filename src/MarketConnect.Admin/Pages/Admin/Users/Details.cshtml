@@ -19,9 +19,9 @@
 
 <partial name="_UserMessages" model="Model" />
 
-<ck-tabs id="user-details-tabs" class="user-details-tabs" aria-label="User detail workspace tabs">
+<ck-tabs id="user-details-tabs" class="user-details-tabs" aria-label="User detail workspace tabs" mobile-breakpoint="768px">
     <ck-tab label="Overview" data-tab="overview" active="@(Model.Tab == "overview" ? "active" : null)">
-        <div class="panel panel-padded" id="tab-panel-overview">
+        <div class="user-detail-tab-panel" id="tab-panel-overview">
             <h2 class="panel-title">Account
                 Overview</h2>
             <div class="field-group"><span class="field-label">Username:</span> <span
@@ -50,7 +50,7 @@
         </div>
     </ck-tab>
     <ck-tab label="Roles" data-tab="roles" active="@(Model.Tab == "roles" ? "active" : null)">
-        <div class="panel panel-padded" id="tab-panel-roles">
+        <div class="user-detail-tab-panel" id="tab-panel-roles">
             <h2 class="panel-title">Assigned
                 Roles</h2>
 
@@ -98,7 +98,7 @@
         </div>
     </ck-tab>
     <ck-tab label="Claims" data-tab="claims" active="@(Model.Tab == "claims" ? "active" : null)">
-        <div class="panel panel-padded" id="tab-panel-claims">
+        <div class="user-detail-tab-panel" id="tab-panel-claims">
             <h2 class="panel-title">Claims</h2>
 
             @if (Model.Account.Claims.Count == 0)
@@ -145,7 +145,7 @@
         </div>
     </ck-tab>
     <ck-tab label="Access & grants" data-tab="access" active="@(Model.Tab == "access" ? "active" : null)">
-        <div class="panel panel-padded" id="tab-panel-access">
+        <div class="user-detail-tab-panel" id="tab-panel-access">
             <h2 class="panel-title">Access & Active
                 Sessions</h2>
             <p class="text-muted user-detail-description">
@@ -165,7 +165,7 @@
         </div>
     </ck-tab>
     <ck-tab label="Danger Zone" data-tab="danger" active="@(Model.Tab == "danger" ? "active" : null)">
-        <div class="panel panel-padded panel-danger" id="tab-panel-danger">
+        <div class="user-detail-tab-panel panel-danger" id="tab-panel-danger">
             <h2 class="panel-title panel-title-danger">Danger
                 Zone</h2>
 

@@ -14,7 +14,7 @@
 
 <partial name="_ApiEditorHeader" model="Model" />
 
-<ck-tabs id="api-resource-editor-tabs" class="api-resource-editor-tabs" aria-label="API resource editor tabs">
+<ck-tabs id="api-resource-editor-tabs" class="api-resource-editor-tabs" aria-label="API resource editor tabs" mobile-breakpoint="768px">
     <ck-tab label="Basics" data-tab="basics" active="@(tab == "basics" ? "active" : null)">
         <form method="post" asp-page-handler="SaveBasics" class="editor-form">
             <input type="hidden" name="Name" value="@Model.Editor.Name"/>

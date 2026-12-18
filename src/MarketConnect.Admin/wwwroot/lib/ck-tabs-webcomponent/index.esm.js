@@ -1,3 +1,27 @@
+// Locally patched vendored copy of @colmkenna/ck-tabs.
+// Accessibility and responsive enhancements (mobile-breakpoint attribute,
+// --tab-heading-padding / --tab-panel-padding CSS custom properties, ::part hooks,
+// and conditional tabpanel focusability without unconditional tabindex="0" on
+// .panel-content) are maintained here and protected from being overwritten by
+// scripts/copy-ck-tabs.js until released upstream.
+const DEFAULT_MOBILE_BREAKPOINT = '600px';
+const VALID_BREAKPOINT_RE = /^\d+(?:\.\d+)?(?:px|rem|em|vw|ch)$/i;
+const FOCUSABLE_SELECTOR = [
+    'a[href]',
+    'area[href]',
+    'button:not([disabled])',
+    'input:not([disabled]):not([type="hidden"])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    'details',
+    'summary',
+    'iframe',
+    'audio[controls]',
+    'video[controls]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
 /**
  * Individual tab element that holds tab content and label
  */
@@ -43,7 +67,7 @@ class CKTab extends HTMLElement {
  */
 class CKTabs extends HTMLElement {
     static get observedAttributes() {
-        return ['aria-label'];
+        return ['aria-label', 'mobile-breakpoint'];
     }
     constructor() {
         super();
@@ -55,9 +79,22 @@ class CKTabs extends HTMLElement {
         this.setupEventListeners();
     }
     attributeChangedCallback(name, oldValue, newValue) {
-        if (name === 'aria-label' && oldValue !== newValue) {
+        if (oldValue === newValue) {
+            return;
+        }
+        if (name === 'aria-label') {
             this.syncTablistLabel();
         }
+        else if (name === 'mobile-breakpoint' && this.shadow?.querySelector('.tab-headings')) {
+            this.updateStyles();
+        }
+    }
+    getMobileBreakpoint() {
+        const raw = (this.getAttribute('mobile-breakpoint') || '').trim();
+        return VALID_BREAKPOINT_RE.test(raw) ? raw : DEFAULT_MOBILE_BREAKPOINT;
+    }
+    hasFocusableContent(tab) {
+        return Boolean(tab && tab.querySelector(FOCUSABLE_SELECTOR));
     }
     syncTablistLabel(tabHeadings = this.shadow?.querySelector('.tab-headings')) {
         if (!tabHeadings) {
@@ -72,10 +109,11 @@ class CKTabs extends HTMLElement {
         }
     }
     /**
-     * Creates and applies styles using Constructable Stylesheet Pattern with fallback
+     * Builds the shadow DOM CSS text using the configured mobile-breakpoint and CSS custom properties
      */
-    createStyles() {
-        const cssText = `
+    buildCssText() {
+        const breakpoint = this.getMobileBreakpoint();
+        return `
       .tab-headings {
         display: flex;
         flex-direction: row;
@@ -100,8 +138,8 @@ class CKTabs extends HTMLElement {
       }
 
       .tab-heading {
-        width: 100%;
-        padding: 20px 30px;
+        width: auto;
+        padding: var(--tab-heading-padding, 20px 30px);
         background: var(--tab-bg, #ffffff);
         cursor: pointer;
         font-weight: bold;
@@ -109,9 +147,10 @@ class CKTabs extends HTMLElement {
         color: var(--tab-text, #333333);
         transition: background 0.1s, color 0.1s;
         border: none;
+        border-bottom: none;
+        border-radius: 8px 8px 0 0;
         text-align: left;
         font-family: inherit;
-        border-bottom: 1px solid var(--tab-border, #e0e0e0);
         box-sizing: border-box;
       }
 
@@ -139,6 +178,9 @@ class CKTabs extends HTMLElement {
         display: none;
         background: var(--tab-content-bg, #ffffff);
         width: 100%;
+        order: 99;
+        border-bottom-left-radius: 8px;
+        border-bottom-right-radius: 8px;
         height: var(--tab-panel-height, auto);
         max-height: var(--tab-panel-max-height, none);
         overflow: var(--tab-panel-overflow, visible);
@@ -149,11 +191,16 @@ class CKTabs extends HTMLElement {
         display: block;
       }
 
+      .panel:focus-visible {
+        outline: 2px solid var(--focus-color, #007bff);
+        outline-offset: -2px;
+      }
+
       .panel-content {
         width: 100%;
         height: var(--tab-panel-content-height, 100%);
         max-height: var(--tab-panel-content-max-height, none);
-        padding: 20px 30px 30px;
+        padding: var(--tab-panel-padding, 20px 30px 30px);
         overflow-x: var(--tab-panel-overflow-x, visible);
         overflow-y: var(--tab-panel-overflow-y, visible);
         color: var(--tab-content-text, #333333);
@@ -209,28 +256,22 @@ class CKTabs extends HTMLElement {
         background: var(--primary-hover, #0056b3);
       }
 
-      /* Responsive design for desktop */
-      @media (min-width: 600px) {
+      /* Responsive design for mobile (matches <= mobile-breakpoint) */
+      @media (max-width: ${breakpoint}) {
         .tab-heading {
-          width: auto;
-          border-bottom: none;
-          border-radius: 8px 8px 0 0;
-        }
-
-        .tab-heading:hover {
-          background: var(--tab-hover-bg, #f5f5f5);
+          width: 100%;
+          border-bottom: 1px solid var(--tab-border, #e0e0e0);
+          border-radius: 0;
         }
 
         .tab-heading.active {
-          background: var(--primary-hover, #0056b3);
-          color: var(--text-light, #ffffff);
           border-bottom: 3px solid var(--primary-color, #007bff);
         }
 
         .panel {
-          order: 99;
-          border-bottom-left-radius: 8px;
-          border-bottom-right-radius: 8px;
+          order: 0;
+          border-bottom-left-radius: 0;
+          border-bottom-right-radius: 0;
         }
       }
 
@@ -252,6 +293,26 @@ class CKTabs extends HTMLElement {
         }
       }
     `;
+    }
+    /**
+     * Updates already-applied styles when mobile-breakpoint changes dynamically
+     */
+    updateStyles() {
+        const cssText = this.buildCssText();
+        if (this.styleSheet && 'replaceSync' in CSSStyleSheet.prototype) {
+            this.styleSheet.replaceSync(cssText);
+            return;
+        }
+        const styleEl = this.shadow?.querySelector('style');
+        if (styleEl) {
+            styleEl.textContent = cssText;
+        }
+    }
+    /**
+     * Creates and applies styles using Constructable Stylesheet Pattern with fallback
+     */
+    createStyles() {
+        const cssText = this.buildCssText();
         // Try to use Constructable Stylesheet Pattern for modern browsers
         if ('replaceSync' in CSSStyleSheet.prototype) {
             try {
@@ -287,6 +348,7 @@ class CKTabs extends HTMLElement {
             .map((tab, index) => `
       <button 
         class="tab-heading ${index === activeIndex ? 'active' : ''}" 
+        part="${index === activeIndex ? 'tab-heading tab-heading-active' : 'tab-heading'}"
         data-index="${index}"
         role="tab"
         aria-selected="${index === activeIndex}"
@@ -300,23 +362,28 @@ class CKTabs extends HTMLElement {
       `)
             .join('');
         const panelsHtml = tabs
-            .map((tab, index) => `
+            .map((tab, index) => {
+            const panelTabIndex = this.hasFocusableContent(tab) ? '' : 'tabindex="0"';
+            return `
       <div 
         class="panel ${index === activeIndex ? 'active' : ''}"
+        part="panel"
         role="tabpanel"
         aria-labelledby="tab-${index}"
         id="panel-${index}"
+        ${panelTabIndex}
         ${index !== activeIndex ? 'aria-hidden="true"' : ''}
       >
-        <div class="panel-content" tabindex="0">
+        <div class="panel-content" part="panel-content">
         <slot name="tab-${index}"></slot>
         </div>
       </div>
-      `)
+      `;
+        })
             .join('');
         this.shadow.innerHTML = `
       ${styleElement}
-      <div class="tab-headings" role="tablist">${headingsHtml}</div>
+      <div class="tab-headings" part="tab-headings" role="tablist">${headingsHtml}</div>
       ${panelsHtml}
     `;
         this.syncTablistLabel();
@@ -387,6 +454,7 @@ class CKTabs extends HTMLElement {
         // Remove active state from all elements
         headings.forEach((h) => {
             h.classList.remove('active');
+            h.setAttribute('part', 'tab-heading');
             h.setAttribute('aria-selected', 'false');
             h.setAttribute('tabindex', '-1');
         });
@@ -398,6 +466,7 @@ class CKTabs extends HTMLElement {
         // Set active state for selected elements
         if (headings[index]) {
             headings[index].classList.add('active');
+            headings[index].setAttribute('part', 'tab-heading tab-heading-active');
             headings[index].setAttribute('aria-selected', 'true');
             headings[index].setAttribute('tabindex', '0');
         }
