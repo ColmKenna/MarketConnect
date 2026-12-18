@@ -418,4 +418,71 @@ public class ClientsAuthenticationIntegrationTests : IDisposable
         Assert.NotEmpty(grantTypes);
         Assert.All(grantTypes, checkbox => Assert.False(checkbox.IsRequired));
     }
+
+    [Fact]
+    public async Task Post_Tab0GrantTypesErrorWithTab1InputsPosted_KeepsTab0Active()
+    {
+        var mock = new Mock<IClientAuthenticationService>();
+        mock.Setup(s => s.GetClientAuthenticationAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleAuthentication());
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Authentication/test-client");
+
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(token), "__RequestVerificationToken");
+        content.Add(new StringContent("https://localhost:5001/signin-oidc"), "Input.RedirectUris");
+        content.Add(new StringContent("https://localhost:5001"), "Input.CorsOrigins");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Authentication/test-client")
+        {
+            Content = content
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-authentication-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Authentication & Grant Types", activeTab!.GetAttribute("label"));
+    }
+
+    [Fact]
+    public async Task Post_ServiceSideTab1CorsError_ActivatesUriAndCorsTabAndRendersError()
+    {
+        var mock = new Mock<IClientAuthenticationService>();
+        mock.Setup(s => s.GetClientAuthenticationAsync(ClientId.Create("test-client"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SampleAuthentication());
+        mock.Setup(s => s.UpdateClientAuthenticationAsync(ClientId.Create("test-client"),
+                It.IsAny<ClientAuthenticationInputModel>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("Input.CorsOrigins",
+                "Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port."));
+
+        HttpClient httpClient = CreateClient(mock.Object, false);
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Authentication/test-client");
+
+        var content = new MultipartFormDataContent();
+        content.Add(new StringContent(token), "__RequestVerificationToken");
+        content.Add(new StringContent("authorization_code"), "Input.GrantTypes");
+        content.Add(new StringContent("https://localhost:5001"), "Input.CorsOrigins");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Authentication/test-client")
+        {
+            Content = content
+        };
+        request.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage response = await httpClient.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        IDocument document = await GetDocumentAsync(response);
+        IElement? activeTab = document.QuerySelector("#client-authentication-tabs > ck-tab[active]");
+        Assert.NotNull(activeTab);
+        Assert.Equal("Redirect & CORS URIs", activeTab!.GetAttribute("label"));
+        Assert.Contains("Each CORS Origin must contain only", document.QuerySelector(".validation-summary")!.TextContent);
+    }
 }

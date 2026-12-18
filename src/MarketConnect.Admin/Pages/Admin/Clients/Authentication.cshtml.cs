@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
@@ -36,6 +37,15 @@ public class AuthenticationInputModel
 
 public class AuthenticationModel(IClientAuthenticationService clientAuthenticationService) : PageModel
 {
+    private static readonly string[] UriAndCorsTabErrorPrefixes =
+    [
+        "Input.RedirectUris",
+        "Input.PostLogoutRedirectUris",
+        "Input.CorsOrigins",
+        "Input.FrontChannelLogoutUri",
+        "Input.BackChannelLogoutUri"
+    ];
+
     private readonly IClientAuthenticationService _clientAuthenticationService = clientAuthenticationService;
 
     [BindProperty(SupportsGet = true)] public string Id { get; set; } = string.Empty;
@@ -72,14 +82,7 @@ public class AuthenticationModel(IClientAuthenticationService clientAuthenticati
 
         if (!ModelState.IsValid)
         {
-            ActiveTabIndex = ModelState.Keys.Any(key =>
-                key.StartsWith("Input.RedirectUris", StringComparison.Ordinal) ||
-                key.StartsWith("Input.PostLogoutRedirectUris", StringComparison.Ordinal) ||
-                key.StartsWith("Input.FrontChannelLogoutUri", StringComparison.Ordinal) ||
-                key.StartsWith("Input.BackChannelLogoutUri", StringComparison.Ordinal) ||
-                key.StartsWith("Input.CorsOrigins", StringComparison.Ordinal))
-                ? 1
-                : 0;
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, UriAndCorsTabErrorPrefixes);
 
             return await ReloadPageAsync(cancellationToken);
         }
@@ -106,6 +109,7 @@ public class AuthenticationModel(IClientAuthenticationService clientAuthenticati
         if (!result.Succeeded)
         {
             AddErrorsToModelState(result.Errors);
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, UriAndCorsTabErrorPrefixes);
             return await ReloadPageAsync(cancellationToken);
         }
 

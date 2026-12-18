@@ -77,8 +77,9 @@ public class ApiResourceEditorPageModelTests
     [Theory]
     [InlineData("secrets", "secrets")]
     [InlineData("SCOPES", "scopes")]
-    [InlineData("claims", "claims")]
+    [InlineData("  claims  ", "claims")]
     [InlineData("bogus", "basics")]
+    [InlineData("", "basics")]
     [InlineData(null, "basics")]
     public async Task OnGetAsync_TabQueryString_NormalizesToKnownTab(string? requestedTab, string expectedTab)
     {
@@ -93,6 +94,25 @@ public class ApiResourceEditorPageModelTests
         await model.OnGetAsync(CancellationToken.None);
 
         Assert.Equal(expectedTab, model.Tab);
+    }
+
+    [Fact]
+    public async Task OnGetAsync_BasicsTabForExistingResource_LoadsAttachableScopeNames()
+    {
+        ApiResourceEditorModel editor = MakeEditor();
+        editor.Scopes.Add("sales.read");
+        var mock = new Mock<IApiResourceEditorService>();
+        mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editor);
+        mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "sales.read", "sales.write" });
+
+        var model = new EditorModel(mock.Object) { Name = "sales.api", Tab = "basics" };
+
+        IActionResult result = await model.OnGetAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal(new[] { "sales.write" }, model.AttachableScopeNames);
     }
 
     // ---------- OnPostSaveBasicsAsync ----------

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Duende.IdentityServer.Models;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Clients;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
@@ -39,6 +40,16 @@ public class TokenSettingsInputModel
 
 public class TokenSettingsModel(IClientTokenSettingsService clientTokenSettingsService) : PageModel
 {
+    private static readonly string[] ConsentAndOfflineTabErrorPrefixes =
+    [
+        "Input.RequireConsent",
+        "Input.AllowOfflineAccess",
+        "Input.RefreshTokenUsage",
+        "Input.RefreshTokenExpiration",
+        "Input.AbsoluteRefreshTokenLifetime",
+        "Input.SlidingRefreshTokenLifetime"
+    ];
+
     private readonly IClientTokenSettingsService _clientTokenSettingsService = clientTokenSettingsService;
 
     [BindProperty(SupportsGet = true)] public string Id { get; set; } = string.Empty;
@@ -70,11 +81,7 @@ public class TokenSettingsModel(IClientTokenSettingsService clientTokenSettingsS
 
         if (!ModelState.IsValid)
         {
-            ActiveTabIndex = ModelState.Keys.Any(key =>
-                key.StartsWith("Input.RequireConsent", StringComparison.Ordinal) ||
-                key.StartsWith("Input.AllowOfflineAccess", StringComparison.Ordinal))
-                ? 1
-                : 0;
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, ConsentAndOfflineTabErrorPrefixes);
 
             return await ReloadPageAsync(cancellationToken);
         }
@@ -102,11 +109,7 @@ public class TokenSettingsModel(IClientTokenSettingsService clientTokenSettingsS
         if (!result.Succeeded)
         {
             AddErrorsToModelState(result.Errors);
-            ActiveTabIndex = result.Errors.Keys.Any(key =>
-                key.StartsWith("Input.RequireConsent", StringComparison.Ordinal) ||
-                key.StartsWith("Input.AllowOfflineAccess", StringComparison.Ordinal))
-                ? 1
-                : 0;
+            ActiveTabIndex = AdminTabState.ResolveErrorTabIndex(ModelState, ConsentAndOfflineTabErrorPrefixes);
             return await ReloadPageAsync(cancellationToken);
         }
 
