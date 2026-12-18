@@ -259,16 +259,7 @@ public class EditorModel : PageModel
         if (result.ValidationErrors is not null)
             result.ValidationErrors.AddToModelState(ModelState);
         else
-            AddErrorsToModelState(result.Errors);
-    }
-
-    private void AddErrorsToModelState(IReadOnlyDictionary<string, string[]> errors)
-    {
-        IEnumerable<(string Key, string Message)> flattened =
-            errors.SelectMany(error => error.Value.Select(message => (error.Key, message)));
-
-        foreach ((string key, string message) in flattened)
-            ModelState.AddModelError(key, message);
+            ModelState.AddValidationErrors(result.Errors);
     }
 
     private IActionResult RedirectToTabWithError(string tab, string message)
@@ -302,7 +293,7 @@ public class EditorModel : PageModel
         string tab,
         CancellationToken cancellationToken)
     {
-        AddErrorsToModelState(errors);
+        ModelState.AddValidationErrors(errors);
 
         await PopulateEditorAsync(cancellationToken);
         Tab = tab;
