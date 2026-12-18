@@ -72,6 +72,12 @@ public sealed class SuspensionAdministrationTests(AdminWebFactory factory, Moder
         form["Reason"] = "Harassment";
         var self = await client.PostAsync($"{root}/Member/{admin.Id}", new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Conflict, self.StatusCode);
+        var selfDoc = await parser.ParseDocumentAsync(await self.Content.ReadAsStringAsync());
+        Assert.NotNull(selfDoc.QuerySelector("main"));
+        var selfAlert = selfDoc.QuerySelector("main .alert.alert-error[role='alert']");
+        Assert.NotNull(selfAlert);
+        Assert.Contains("no longer available", selfAlert.TextContent);
+        Assert.NotNull(selfDoc.QuerySelector("main a[href='/Admin/Suspensions']"));
         var saved = await client.PostAsync(path, new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         Assert.True(await db.Profiles.AnyAsync(m => m.Id == member.Id && m.Suspended));
@@ -149,7 +155,14 @@ public sealed class SuspensionAdministrationTests(AdminWebFactory factory, Moder
             ["decision"] = decision, ["Reason"] = "Review outcome"
         };
         Assert.Equal(HttpStatusCode.Redirect, (await client.PostAsync(path, new FormUrlEncodedContent(form))).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path, new FormUrlEncodedContent(form))).StatusCode);
+        var duplicate = await client.PostAsync(path, new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        var duplicateDoc = await parser.ParseDocumentAsync(await duplicate.Content.ReadAsStringAsync());
+        Assert.NotNull(duplicateDoc.QuerySelector("main"));
+        var duplicateAlert = duplicateDoc.QuerySelector("main .alert.alert-error[role='alert']");
+        Assert.NotNull(duplicateAlert);
+        Assert.Contains("no longer available", duplicateAlert.TextContent);
+        Assert.NotNull(duplicateDoc.QuerySelector("main a[href='/Admin/Suspensions']"));
         Assert.True(await db.ModerationCases.AnyAsync(c => c.Id == item.Id && c.State == expected));
         Assert.Equal(decision == "suspend", await db.MemberSuspensions.AnyAsync(s => s.CaseId == item.Id));
         if (decision == "return")

@@ -361,4 +361,98 @@ public class UsersIndexIntegrationTests : IDisposable
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task PostUnlock_Succeeded_RendersSuccessBannerWithStatusRole()
+    {
+        var mockService = new Mock<IUserListService>();
+        var result = new ListResult<UserListItem>
+        {
+            Items = new[] { MakeItem("locked", true) },
+            TotalCount = 1,
+            PageNumber = 1,
+            PageSize = 10
+        };
+        mockService.Setup(s => s.GetUsersAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+        mockService.Setup(s => s.UnlockUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.Succeeded);
+
+        HttpClient client = CreateClient(mockService.Object, allowAutoRedirect: true);
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Users");
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+        var tokenInput = getDocument.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
+        Assert.NotNull(tokenInput);
+
+        HttpResponseMessage postResponse = await client.PostAsync(
+            "/Admin/Users?handler=Unlock&id=user-id-locked",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = tokenInput!.Value
+            }));
+
+        Assert.Equal(HttpStatusCode.OK, postResponse.StatusCode);
+        IDocument document = await GetDocumentAsync(postResponse);
+        IElement? successAlert = document.QuerySelector(".alert.alert-success");
+        Assert.NotNull(successAlert);
+        Assert.Equal("status", successAlert!.GetAttribute("role"));
+        Assert.Contains("unlocked successfully", successAlert.TextContent, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(document.QuerySelector(".alert.alert-error"));
+    }
+
+    [Fact]
+    public async Task PostUnlock_SelfActionBlocked_RendersErrorBannerWithAlertRole()
+    {
+        await AssertPostUnlockFailureRendersErrorBannerAsync(
+            UserUnlockResult.SelfActionBlocked,
+            "cannot unlock your own account");
+    }
+
+    [Fact]
+    public async Task PostUnlock_Failed_RendersErrorBannerWithAlertRole()
+    {
+        await AssertPostUnlockFailureRendersErrorBannerAsync(
+            UserUnlockResult.Failed(Microsoft.AspNetCore.Identity.IdentityResult.Failed(
+                new Microsoft.AspNetCore.Identity.IdentityError { Description = "Unlock failed" })),
+            "Unable to unlock the user account: Unlock failed");
+    }
+
+    private async Task AssertPostUnlockFailureRendersErrorBannerAsync(
+        UserUnlockResult unlockResult,
+        string expectedText)
+    {
+        var mockService = new Mock<IUserListService>();
+        var result = new ListResult<UserListItem>
+        {
+            Items = new[] { MakeItem("locked", true) },
+            TotalCount = 1,
+            PageNumber = 1,
+            PageSize = 10
+        };
+        mockService.Setup(s => s.GetUsersAsync(It.IsAny<ListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+        mockService.Setup(s => s.UnlockUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(unlockResult);
+
+        HttpClient client = CreateClient(mockService.Object, allowAutoRedirect: true);
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Users");
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+        var tokenInput = getDocument.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
+        Assert.NotNull(tokenInput);
+
+        HttpResponseMessage postResponse = await client.PostAsync(
+            "/Admin/Users?handler=Unlock&id=user-id-locked",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = tokenInput!.Value
+            }));
+
+        Assert.Equal(HttpStatusCode.OK, postResponse.StatusCode);
+        IDocument document = await GetDocumentAsync(postResponse);
+        IElement? errorAlert = document.QuerySelector(".alert.alert-error");
+        Assert.NotNull(errorAlert);
+        Assert.Equal("alert", errorAlert!.GetAttribute("role"));
+        Assert.Contains(expectedText, errorAlert.TextContent, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(document.QuerySelector(".alert.alert-success"));
+    }
 }

@@ -1,4 +1,6 @@
 using MarketConnect.Admin.Pages.Admin.Apis;
+using MarketConnect.Admin.Pages.Shared;
+using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Services.Apis;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.SecretReveals;
@@ -256,13 +258,13 @@ public class ApiResourceEditorPageModelTests
     public async Task OnPostDeleteAsync_InvalidConfirmation_RedirectsWithoutDeleting()
     {
         var mock = new Mock<IApiResourceEditorService>();
-        var model = new EditorModel(mock.Object) { Name = "sales.api" };
+        var model = new EditorModel(mock.Object) { Name = "sales.api", TempData = TestTempData.Create() };
 
         IActionResult result = await model.OnPostDeleteAsync("delete", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("sales.api", redirect.RouteValues!["name"]);
-        Assert.Contains("Type DELETE", model.ErrorMessage);
+        Assert.Contains("Type DELETE", model.TempData.GetErrorMessage());
         mock.Verify(s => s.DeleteAsync(It.IsAny<ScopeName>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

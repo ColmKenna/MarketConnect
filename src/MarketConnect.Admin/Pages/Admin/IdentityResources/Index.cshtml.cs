@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Configuration;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services;
 using MarketConnect.Admin.Services.IdentityResources;
 using Microsoft.AspNetCore.Mvc;
@@ -24,8 +25,6 @@ public class IndexModel : PageModel
 
     public ListResult<IdentityResourceListItem> IdentityResources { get; private set; } = default!;
 
-    [TempData] public string? DeleteErrorMessage { get; set; }
-
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
         var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
@@ -49,7 +48,7 @@ public class IndexModel : PageModel
             case IdentityResourceDeleteResult.NotFound:
                 return NotFound();
             case IdentityResourceDeleteResult.Blocked:
-                DeleteErrorMessage = $"Identity resource '{name}' is in use or non-editable and cannot be deleted.";
+                TempData.SetErrorMessage($"Identity resource '{name}' is in use or non-editable and cannot be deleted.");
                 break;
         }
 

@@ -2,7 +2,7 @@
 @model MarketConnect.Admin.Pages.Admin.Suspensions.IndexModel
 @{ ViewData["Title"] = "Member suspensions"; }
 <h1>Member suspensions</h1>
-@if (TempData["Notice"] is string notice) { <p role="status">@notice</p> }
+<partial name="_StatusBanners" />
 <a asp-page="History">Suspension history</a>
 <h2>Escalated cases</h2>
 @if (Model.Queue.Count == 0) { <p>No escalations need your review.</p> }

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MarketConnect.Admin.Pages.Admin.Users;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -51,7 +52,7 @@ public class UsersDetailsPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("overview", redirect.RouteValues!["tab"]);
-        Assert.Equal("Unable to unlock the user account.", model.ErrorMessage);
+        Assert.Equal("Unable to unlock the user account.", model.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -69,7 +70,7 @@ public class UsersDetailsPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("overview", redirect.RouteValues!["tab"]);
-        Assert.Equal("You cannot unlock your own account.", model.ErrorMessage);
+        Assert.Equal("You cannot unlock your own account.", model.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -101,7 +102,7 @@ public class UsersDetailsPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("access", redirect.RouteValues!["tab"]);
-        Assert.Equal("The current administrator cannot revoke their own access.", model.ErrorMessage);
+        Assert.Equal("The current administrator cannot revoke their own access.", model.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -116,7 +117,7 @@ public class UsersDetailsPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("danger", redirect.RouteValues!["tab"]);
-        Assert.Equal("Type DELETE exactly to confirm permanent deletion.", model.ErrorMessage);
+        Assert.Equal("Type DELETE exactly to confirm permanent deletion.", model.TempData.GetErrorMessage());
         service.Verify(s => s.DeleteUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }

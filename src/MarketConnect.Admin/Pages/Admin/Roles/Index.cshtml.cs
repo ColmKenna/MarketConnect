@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Configuration;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services;
 using MarketConnect.Admin.Services.Roles;
 using MarketConnect.Admin.Services.Validation;
@@ -25,10 +26,6 @@ public class IndexModel : PageModel
 
     public ListResult<RoleListItem> Roles { get; private set; } = default!;
 
-    [TempData] public string? StatusMessage { get; set; }
-
-    [TempData] public string? ErrorMessage { get; set; }
-
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
         var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
@@ -42,11 +39,11 @@ public class IndexModel : PageModel
         AdminMutationResult result = await _roleService.DeleteRoleAsync(RoleId.Create(id), cancellationToken);
         if (!result.Succeeded)
         {
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
             return RedirectToPage(new { Filter, PageNumber });
         }
 
-        StatusMessage = "Role successfully deleted.";
+        TempData.SetStatusMessage("Role successfully deleted.");
         return RedirectToPage(new { Filter, PageNumber });
     }
 }

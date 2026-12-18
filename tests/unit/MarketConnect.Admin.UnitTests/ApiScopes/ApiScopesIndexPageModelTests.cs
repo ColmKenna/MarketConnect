@@ -1,3 +1,4 @@
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Pages.Admin.ApiScopes;
 using MarketConnect.Admin.Services.ApiScopes;
@@ -92,12 +93,15 @@ public class ApiScopesIndexPageModelTests
         mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
             .ReturnsAsync(ApiScopeDeleteResult.Deleted);
 
-        var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);
-        Assert.Null(model.DeleteErrorMessage);
+        Assert.Null(model.TempData.GetErrorMessage());
     }
 
     [Fact]
@@ -107,12 +111,15 @@ public class ApiScopesIndexPageModelTests
         mock.Setup(s => s.DeleteApiScopeAsync("sales.read", It.IsAny<CancellationToken>()))
             .ReturnsAsync(ApiScopeDeleteResult.Blocked);
 
-        var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
+        var model = new IndexModel(mock.Object, TestOptions.AdminConsole)
+        {
+            TempData = TestTempData.Create()
+        };
 
         IActionResult result = await model.OnPostDeleteAsync("sales.read", CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);
-        Assert.Contains("sales.read", model.DeleteErrorMessage);
+        Assert.Contains("sales.read", model.TempData.GetErrorMessage());
     }
 
     [Fact]

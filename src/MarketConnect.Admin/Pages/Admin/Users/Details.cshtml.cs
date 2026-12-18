@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -20,12 +21,6 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
     ///     roles. Empty until the account loads.
     /// </summary>
     public IReadOnlyList<string> UnassignedRoles { get; private set; } = [];
-
-    [TempData] public string? StatusMessage { get; set; }
-
-    [TempData] public string? ErrorMessage { get; set; }
-
-    [TempData] public string? WarningMessage { get; set; }
 
     [BindProperty] public string? DeleteConfirmation { get; set; }
 
@@ -67,21 +62,21 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 
         if (result.Status == UserUnlockStatus.SelfActionBlocked)
         {
-            ErrorMessage = result.Errors.Count == 0
+            TempData.SetErrorMessage(result.Errors.Count == 0
                 ? "You cannot unlock your own account."
-                : string.Join(" ", result.Errors);
+                : string.Join(" ", result.Errors));
             return RedirectToUserTab("overview");
         }
 
         if (result.Status == UserUnlockStatus.Failed)
         {
-            ErrorMessage = result.Errors.Count == 0
+            TempData.SetErrorMessage(result.Errors.Count == 0
                 ? "Unable to unlock the user account."
-                : $"Unable to unlock the user account: {string.Join(" ", result.Errors)}";
+                : $"Unable to unlock the user account: {string.Join(" ", result.Errors)}");
             return RedirectToUserTab("overview");
         }
 
-        StatusMessage = "User account has been unlocked successfully.";
+        TempData.SetStatusMessage("User account has been unlocked successfully.");
         return RedirectToUserTab("overview");
     }
 
@@ -96,10 +91,10 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
             if (result.ErrorMessage is "User not found." or "Role not found.")
                 return NotFound();
 
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
-            StatusMessage = $"Role '{role}' added.";
+            TempData.SetStatusMessage($"Role '{role}' added.");
 
         return RedirectToUserTab("roles");
     }
@@ -115,10 +110,10 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
 
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
-            StatusMessage = $"Role '{role}' removed.";
+            TempData.SetStatusMessage($"Role '{role}' removed.");
 
         return RedirectToUserTab("roles");
     }
@@ -137,10 +132,10 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
 
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
-            StatusMessage = "Claim added.";
+            TempData.SetStatusMessage("Claim added.");
 
         return RedirectToUserTab("claims");
     }
@@ -158,10 +153,10 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
 
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
-            StatusMessage = "Claim removed.";
+            TempData.SetStatusMessage("Claim removed.");
 
         return RedirectToUserTab("claims");
     }
@@ -177,14 +172,14 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
 
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
         {
-            StatusMessage = result.RevokedGrantCount == 0
+            TempData.SetStatusMessage(result.RevokedGrantCount == 0
                 ? "Access was revoked. No persisted grants were present."
-                : $"Access was revoked and {result.RevokedGrantCount} persisted grant(s) were removed.";
-            WarningMessage = result.WarningMessage;
+                : $"Access was revoked and {result.RevokedGrantCount} persisted grant(s) were removed.");
+            TempData.SetWarningMessage(result.WarningMessage);
         }
 
         return RedirectToUserTab("access");
@@ -200,10 +195,10 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
         {
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
         }
         else
-            StatusMessage = "User account has been suspended indefinitely.";
+            TempData.SetStatusMessage("User account has been suspended indefinitely.");
 
         return RedirectToUserTab("danger");
     }
@@ -215,7 +210,7 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 
         if (!string.Equals(DeleteConfirmation?.Trim(), "DELETE", StringComparison.Ordinal))
         {
-            ErrorMessage = "Type DELETE exactly to confirm permanent deletion.";
+            TempData.SetErrorMessage("Type DELETE exactly to confirm permanent deletion.");
             return RedirectToUserTab("danger");
         }
 
@@ -224,11 +219,11 @@ public class DetailsModel(IUserDetailsService userDetailsService) : PageModel
         {
             if (result.ErrorMessage == "User not found.")
                 return NotFound();
-            ErrorMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
             return RedirectToUserTab("danger");
         }
 
-        StatusMessage = "User account was successfully deleted.";
+        TempData.SetStatusMessage("User account was successfully deleted.");
         return RedirectToPage("./Index");
     }
 

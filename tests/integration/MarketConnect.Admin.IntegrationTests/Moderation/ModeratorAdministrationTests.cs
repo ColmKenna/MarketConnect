@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using MarketConnect.Admin.Data;
 using MarketConnect.Admin.Pages.Admin;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Pages.Moderation;
 using MarketConnect.Admin.Services.AuditLogs;
 using MarketConnect.Admin.Tests.Infrastructure;
@@ -72,12 +73,12 @@ public sealed class ModeratorAdministrationTests(
 
         IActionResult grantResult = await page.OnPostAsync(staff.UserName!, true);
         Assert.IsType<RedirectToPageResult>(grantResult);
-        Assert.Equal("Moderator access granted.", page.Status);
+        Assert.Equal("Moderator access granted.", page.TempData.GetStatusMessage());
         Assert.True(await harness.Workflow.IsModeratorAsync(staff.Id));
 
         IActionResult revokeResult = await page.OnPostAsync(staff.UserName!, false);
         Assert.IsType<RedirectToPageResult>(revokeResult);
-        Assert.Equal("Moderator access revoked.", page.Status);
+        Assert.Equal("Moderator access revoked.", page.TempData.GetStatusMessage());
         Assert.False(await harness.Workflow.IsModeratorAsync(staff.Id));
 
         Assert.Equal(2, harness.Audit.Events.Count);
@@ -103,12 +104,12 @@ public sealed class ModeratorAdministrationTests(
 
         await page.OnPostAsync(staff.UserName!, true);
         await page.OnPostAsync(staff.UserName!, true);
-        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.TempData.GetErrorMessage());
         Assert.True(await harness.Workflow.IsModeratorAsync(staff.Id));
 
         await page.OnPostAsync(staff.UserName!, false);
         await page.OnPostAsync(staff.UserName!, false);
-        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.TempData.GetErrorMessage());
         Assert.False(await harness.Workflow.IsModeratorAsync(staff.Id));
 
         Assert.Equal(
@@ -129,12 +130,12 @@ public sealed class ModeratorAdministrationTests(
 
         // Self-grant
         Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(admin.UserName!, true));
-        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.TempData.GetErrorMessage());
         Assert.False(await harness.Workflow.IsModeratorAsync(admin.Id));
 
         // Registered member (RegistrationConsentUtc != null)
         Assert.IsType<RedirectToPageResult>(await page.OnPostAsync(member.UserName!, true));
-        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.Status);
+        Assert.Equal("No change made. Choose another staff account, or check whether it already has this access.", page.TempData.GetErrorMessage());
         Assert.False(await harness.Workflow.IsModeratorAsync(member.Id));
 
         // Unknown username, blank username, null grant, non-SysAdmin

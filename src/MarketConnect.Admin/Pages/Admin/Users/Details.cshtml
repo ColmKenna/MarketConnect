@@ -17,7 +17,7 @@
     <partial name="_BackLink" model='new BackLinkModel("./Index", "Back to Users")' />
 </page-header>
 
-<partial name="_UserMessages" model="Model" />
+<partial name="_StatusBanners" />
 
 <ck-tabs id="user-details-tabs" class="user-details-tabs" aria-label="User detail workspace tabs">
     <ck-tab label="Overview" data-tab="overview" active="@(Model.Tab == "overview" ? "active" : null)">

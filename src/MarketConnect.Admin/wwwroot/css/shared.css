@@ -222,6 +222,22 @@ ck-responsive-table {
     border: 1px solid #f5b7b1;
 }
 
+.alert-success {
+    background: #eafaf1;
+    color: #1e7b45;
+    border: 1px solid #a7e3c1;
+}
+
+.alert-warning {
+    background: #fffbeb;
+    color: #92400e;
+    border: 1px solid #fde68a;
+}
+
+.conflict-recovery {
+    margin: 20px 0 0;
+}
+
 .btn-secondary {
     display: inline-flex;
     align-items: center;

@@ -1,3 +1,4 @@
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Clients;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -9,8 +10,6 @@ public class DetailsModel(IClientOverviewService clientOverviewService) : PageMo
     private readonly IClientOverviewService _clientOverviewService = clientOverviewService;
 
     public ClientDetailsModel Client { get; private set; } = default!;
-
-    [TempData] public string? DeleteBlockedMessage { get; set; }
 
     [BindProperty] public string? DeleteConfirmation { get; set; }
 
@@ -47,7 +46,7 @@ public class DetailsModel(IClientOverviewService clientOverviewService) : PageMo
 
         if (!string.Equals(DeleteConfirmation?.Trim(), "DELETE", StringComparison.Ordinal))
         {
-            DeleteBlockedMessage = "Type DELETE exactly to confirm permanent deletion.";
+            TempData.SetErrorMessage("Type DELETE exactly to confirm permanent deletion.");
             return RedirectToPage(new { id });
         }
 
@@ -58,7 +57,7 @@ public class DetailsModel(IClientOverviewService clientOverviewService) : PageMo
             if (result.ErrorMessage == "Client not found.")
                 return NotFound();
 
-            DeleteBlockedMessage = result.ErrorMessage;
+            TempData.SetErrorMessage(result.ErrorMessage);
             return RedirectToPage(new { id });
         }
 

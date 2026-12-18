@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Mvc;
@@ -12,6 +13,7 @@ public sealed class MemberModel(SuspensionAdministration admin, MarketConnectDbC
 {
     public SharingProfile Member { get; private set; } = null!;
     public ModerationCase? Escalation { get; private set; }
+    public ConflictBannerModel? Conflict { get; private set; }
     public Guid? SuspensionId { get; private set; }
     [BindProperty] public string? Reason { get; set; }
 
@@ -48,15 +50,22 @@ public sealed class MemberModel(SuspensionAdministration admin, MarketConnectDbC
                     : "Enter a reason of 1 to 500 characters.");
                 return result;
             }
-            return StatusCode(StatusCodes.Status409Conflict, "This decision is no longer available. Refresh and review the Member.");
+            Conflict = new ConflictBannerModel(
+                "Decision Unavailable",
+                "This decision is no longer available. Refresh and review the Member.",
+                "/Admin/Suspensions/Index",
+                "Return to suspensions");
+            PageResult conflictResult = Page();
+            conflictResult.StatusCode = StatusCodes.Status409Conflict;
+            return conflictResult;
         }
-        TempData["Notice"] = decision switch
+        TempData.SetStatusMessage(decision switch
         {
             "suspend" => "Member suspended.",
             "reinstate" => "Member reinstated.",
             "warn" => "Formal warning issued.",
             _ => "Case returned to the moderation queue."
-        };
+        });
         return RedirectToPage("Index");
     }
 }

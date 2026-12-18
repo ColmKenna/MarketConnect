@@ -1,6 +1,12 @@
 @page "{id:guid}"
 @model MarketConnect.Admin.Pages.Admin.Suspensions.MemberModel
-@{ ViewData["Title"] = "Review Member"; }
+@{ ViewData["Title"] = Model.Conflict?.Title ?? "Review Member"; }
+@if (Model.Conflict is { } conflict)
+{
+    <partial name="_ConflictBanner" model="conflict" />
+}
+else
+{
 <a asp-page="Index">Back to suspensions</a>
 <h1>@Model.Member.ProfileName</h1>
 <p>Profile ID @Model.Member.Id</p>
@@ -48,3 +54,4 @@ else { <p>Active Member</p> }
     }
 </form>
 <a asp-page="History" asp-route-id="@Model.Member.Id">View suspension history</a>
+}

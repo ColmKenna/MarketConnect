@@ -1,5 +1,6 @@
 using MarketConnect.Admin.Configuration;
 using MarketConnect.Admin.Pages.Admin.Roles;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Roles;
 using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Http;
@@ -84,7 +85,7 @@ public class RolesPageModelTests
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Null(redirect.PageName); // Redirects to same page with route values
-        Assert.Equal("Role successfully deleted.", model.StatusMessage);
+        Assert.Equal("Role successfully deleted.", model.TempData.GetStatusMessage());
     }
 
     [Fact]
@@ -103,7 +104,7 @@ public class RolesPageModelTests
         IActionResult result = await model.OnPostDeleteAsync("sysadmin", CancellationToken.None);
 
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
-        Assert.Equal("Cannot delete protected role.", model.ErrorMessage);
+        Assert.Equal("Cannot delete protected role.", model.TempData.GetErrorMessage());
     }
 
     [Fact]

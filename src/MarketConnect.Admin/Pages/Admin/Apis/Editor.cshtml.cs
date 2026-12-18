@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.Apis;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.SecretReveals;
@@ -40,8 +41,6 @@ public class EditorModel : PageModel
     public string? GeneratedSecret { get; set; }
 
     [TempData] public string? SecretRevealHandle { get; set; }
-
-    [TempData] public string? ErrorMessage { get; set; }
 
     [BindProperty] public BasicsInputModel Basics { get; set; } = new();
 
@@ -273,7 +272,7 @@ public class EditorModel : PageModel
 
     private IActionResult RedirectToTabWithError(string tab, string message)
     {
-        ErrorMessage = message;
+        TempData.SetErrorMessage(message);
         return RedirectToEditorTab(tab);
     }
 

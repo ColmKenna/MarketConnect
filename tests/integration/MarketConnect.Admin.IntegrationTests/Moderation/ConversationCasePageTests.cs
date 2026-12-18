@@ -113,6 +113,11 @@ public sealed partial class ConversationCasePageTests(AdminWebFactory factory, M
         ]);
         using var response = await client.PostAsync($"/Moderation/Case/{caseId}?handler=ReviewResubmission", form);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        string conflictHtml = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<!DOCTYPE html>", conflictHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("class=\"alert alert-error\" role=\"alert\"", conflictHtml);
+        Assert.Contains("Case claim expired, changed, or unavailable.", conflictHtml);
+        Assert.Contains("href=\"/Moderation\"", conflictHtml);
     }
 
     [Fact]
@@ -145,6 +150,11 @@ public sealed partial class ConversationCasePageTests(AdminWebFactory factory, M
         ]);
         using var response = await client.PostAsync("/Verification?handler=Finish", form);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        string conflictHtml = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<!DOCTYPE html>", conflictHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("class=\"alert alert-error\" role=\"alert\"", conflictHtml);
+        Assert.Contains("Review unavailable or changed.", conflictHtml);
+        Assert.Contains("href=\"/Verification\"", conflictHtml);
         Assert.True(await permissions.ChangeAsync(admin, staff.UserName, false));
         using var denied = await client.GetAsync("/Verification");
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);

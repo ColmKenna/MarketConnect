@@ -3,7 +3,7 @@
 @{ ViewData["Title"] = "Verification Reviewer"; }
 <h1>Verification Reviewer</h1>
 <p>Grant access only to staff authorised to inspect private identity and address evidence.</p>
-@if (Model.Status != null) { <p role="status">@Model.Status</p> }
+<partial name="_StatusBanners" />
 <form method="post">
     <label>Staff username <input required name="staff" /></label>
     <button name="grant" value="true">Grant reviewer access</button>

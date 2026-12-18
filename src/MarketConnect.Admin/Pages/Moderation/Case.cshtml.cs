@@ -1,4 +1,5 @@
 using MarketConnect.Admin.Data;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Data;
 using MarketConnect.Domain;
 using Microsoft.AspNetCore.Authorization;
@@ -15,6 +16,7 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
     private string Issuer => config["Registration:Authority"]?.TrimEnd('/') ?? "";
 
     public ModerationCaseDetail? Detail { get; private set; }
+    public ConflictBannerModel? Conflict { get; private set; }
     public string? Error { get; private set; }
     // Staff user names for the Moderators in the conversation access list, keyed by staff id.
     public IReadOnlyDictionary<string, string> StaffNames { get; private set; } = new Dictionary<string, string>();
@@ -68,7 +70,7 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.AssignSeverityAsync(Actor, Issuer, id, token, severity, ct))
             return ConflictResult();
 
-        TempData["Notice"] = $"Severity updated to {severity}.";
+        TempData.SetStatusMessage($"Severity updated to {severity}.");
         return RedirectToPage(new { id, token });
     }
 
@@ -80,7 +82,7 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.DismissCaseAsync(Actor, Issuer, id, token, reason, ct))
             return ConflictResult();
 
-        TempData["Notice"] = "Case dismissed and recorded in case history.";
+        TempData.SetStatusMessage("Case dismissed and recorded in case history.");
         return RedirectToPage("Index");
     }
 
@@ -95,9 +97,9 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.UpholdListingAsync(Actor, Issuer, id, token, permanent, reason, ct))
             return ConflictResult();
 
-        TempData["Notice"] = permanent
+        TempData.SetStatusMessage(permanent
             ? "Listing permanently removed and parties alerted."
-            : "Listing hidden pending Sharer revision and parties alerted.";
+            : "Listing hidden pending Sharer revision and parties alerted.");
         return RedirectToPage("Index");
     }
 
@@ -109,9 +111,9 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.ReviewResubmissionAsync(Actor, Issuer, id, token, approve, reason, ct))
             return ConflictResult();
 
-        TempData["Notice"] = approve
+        TempData.SetStatusMessage(approve
             ? "Revised listing approved and restored."
-            : "Revised listing rejected and permanently removed.";
+            : "Revised listing rejected and permanently removed.");
         return RedirectToPage("Index");
     }
 
@@ -123,7 +125,7 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.IssueWarningAsync(Actor, Issuer, id, token, reason, ct))
             return ConflictResult();
 
-        TempData["Notice"] = "Formal warning recorded and parties alerted.";
+        TempData.SetStatusMessage("Formal warning recorded and parties alerted.");
         return RedirectToPage("Index");
     }
 
@@ -135,7 +137,7 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         if (!await workflow.EscalateCaseAsync(Actor, Issuer, id, token, escalationNote, ct))
             return ConflictResult();
 
-        TempData["Notice"] = "Case escalated to Administrator for suspension review.";
+        TempData.SetStatusMessage("Case escalated to Administrator for suspension review.");
         return RedirectToPage("Index");
     }
 
@@ -174,10 +176,15 @@ public sealed class CaseModel(UserManager<ApplicationUser> users, ModerationWork
         StaffNames = names;
     }
 
-    private static ContentResult ConflictResult() => new()
+    private PageResult ConflictResult()
     {
-        StatusCode = StatusCodes.Status409Conflict,
-        ContentType = "text/html",
-        Content = "<p>Case claim expired, changed, or unavailable. <a href='/Moderation'>Return to moderation queue</a></p>"
-    };
+        Conflict = new ConflictBannerModel(
+            "Case Claim Unavailable",
+            "Case claim expired, changed, or unavailable.",
+            "/Moderation/Index",
+            "Return to moderation queue");
+        PageResult result = Page();
+        result.StatusCode = StatusCodes.Status409Conflict;
+        return result;
+    }
 }

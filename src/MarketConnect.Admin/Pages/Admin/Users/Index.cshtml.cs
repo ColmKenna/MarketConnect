@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MarketConnect.Admin.Configuration;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services;
 using MarketConnect.Admin.Services.Users;
 using Microsoft.AspNetCore.Mvc;
@@ -24,8 +25,6 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)] public int PageNumber { get; set; } = 1;
 
     public ListResult<UserListItem> Users { get; private set; } = default!;
-
-    [TempData] public string? StatusMessage { get; set; }
 
     private string? CurrentUserId => HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
                                      ?? HttpContext?.User?.FindFirstValue("sub");
@@ -55,21 +54,21 @@ public class IndexModel : PageModel
 
         if (result.Status == UserUnlockStatus.SelfActionBlocked)
         {
-            StatusMessage = result.Errors.Count == 0
+            TempData.SetErrorMessage(result.Errors.Count == 0
                 ? "You cannot unlock your own account."
-                : string.Join(" ", result.Errors);
+                : string.Join(" ", result.Errors));
             return RedirectToPage(new { Filter, PageNumber });
         }
 
         if (result.Status == UserUnlockStatus.Failed)
         {
-            StatusMessage = result.Errors.Count == 0
+            TempData.SetErrorMessage(result.Errors.Count == 0
                 ? "Unable to unlock the user account."
-                : $"Unable to unlock the user account: {string.Join(" ", result.Errors)}";
+                : $"Unable to unlock the user account: {string.Join(" ", result.Errors)}");
             return RedirectToPage(new { Filter, PageNumber });
         }
 
-        StatusMessage = "User account has been unlocked successfully.";
+        TempData.SetStatusMessage("User account has been unlocked successfully.");
         return RedirectToPage(new { Filter, PageNumber });
     }
 }
