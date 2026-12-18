@@ -98,7 +98,20 @@ function createHarness({hidden = false, pageCount = 0, fetchImpl} = {}) {
     const pulseRequests = [];
     const appendedPages = [];
     const buttons = [{disabled: true}, {disabled: true}];
-    const alertEl = {textContent: ''};
+    const alertAttributes = new Map();
+    const alertEl = {
+        textContent: '',
+        hidden: true,
+        setAttribute(name, value) {
+            alertAttributes.set(name, String(value));
+        },
+        getAttribute(name) {
+            return alertAttributes.get(name) ?? null;
+        },
+        removeAttribute(name) {
+            alertAttributes.delete(name);
+        }
+    };
 
     const form = {
         action: '/Verification?handler=Finish',
@@ -114,7 +127,7 @@ function createHarness({hidden = false, pageCount = 0, fetchImpl} = {}) {
         ],
         onsubmit: null,
         querySelector(selector) {
-            if (selector === '[role=alert]') return alertEl;
+            if (selector === '#decision-error') return alertEl;
             return null;
         },
         querySelectorAll(selector) {
@@ -442,4 +455,41 @@ test('pagehide sends Exit beacon without decision fields and clears viewer', asy
     // No further polling after pagehide.
     await h.clock.advance(60_000);
     assert.equal(h.pulseRequests.length, 0);
+});
+
+test('decision submit applies role=alert and unhides #decision-error only when validation fails', () => {
+    const h = createHarness();
+    let prevented = false;
+
+    assert.equal(h.alertEl.hidden, true);
+    assert.equal(h.alertEl.getAttribute('role'), null);
+
+    h.form.onsubmit({
+        submitter: {value: 'Approve'},
+        preventDefault() {
+            prevented = true;
+        }
+    });
+
+    assert.equal(prevented, true);
+    assert.equal(h.alertEl.hidden, false);
+    assert.equal(h.alertEl.getAttribute('role'), 'alert');
+    assert.equal(
+        h.alertEl.textContent,
+        'Confirm checks to approve or choose a reason and explain Other to reject.'
+    );
+
+    prevented = false;
+    h.form.confirmed.checked = true;
+    h.form.onsubmit({
+        submitter: {value: 'Approve'},
+        preventDefault() {
+            prevented = true;
+        }
+    });
+
+    assert.equal(prevented, false);
+    assert.equal(h.alertEl.hidden, true);
+    assert.equal(h.alertEl.getAttribute('role'), null);
+    assert.equal(h.alertEl.textContent, '');
 });

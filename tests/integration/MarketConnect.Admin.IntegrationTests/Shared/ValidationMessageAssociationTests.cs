@@ -219,4 +219,91 @@ public class ValidationMessageAssociationTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(legend.TextContent));
         }
     }
+
+    [Fact]
+    public async Task FormPages_InitialGet_EmitNoEmptyRoleAlertValidationSummaries()
+    {
+        HttpClient client = CreateFactory().CreateClient();
+
+        string[] urls =
+        [
+            "/Account/MemberLogin",
+            "/Account/Resend",
+            "/Admin/ApiScopes/Create",
+            "/Admin/Clients/Create",
+            "/Admin/IdentityResources/Create",
+            "/Admin/Roles/Create",
+            "/Admin/Users/Create"
+        ];
+
+        foreach (string url in urls)
+        {
+            HttpResponseMessage response = await client.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            IDocument document = await GetDocumentAsync(response);
+            IElement[] emptyAlerts = document.QuerySelectorAll("[role='alert']")
+                .Where(el => el.Id != "live-status-assertive" && string.IsNullOrWhiteSpace(el.TextContent))
+                .ToArray();
+
+            Assert.True(emptyAlerts.Length == 0,
+                $"{url}: expected no empty role='alert' elements on initial GET, found {emptyAlerts.Length}");
+        }
+    }
+
+    [Fact]
+    public async Task ClientsCreate_InvalidPost_RendersGuardedSummaryAndResolvesClientFieldErrorSpans()
+    {
+        HttpClient client = CreateFactory().CreateClient();
+
+        HttpResponseMessage getResponse = await client.GetAsync("/Admin/Clients/Create");
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        IDocument getDocument = await GetDocumentAsync(getResponse);
+
+        Assert.NotNull(getDocument.GetElementById("Input_ClientId-error"));
+        Assert.NotNull(getDocument.GetElementById("Input_ClientName-error"));
+        Assert.NotNull(getDocument.GetElementById("Input_Description-error"));
+
+        string token = getDocument.QuerySelector("input[name='__RequestVerificationToken']")!
+            .GetAttribute("value")!;
+        string cookie = getResponse.Headers.GetValues("Set-Cookie")
+            .First(value => value.StartsWith(".AspNetCore.Antiforgery"))
+            .Split(';')[0];
+
+        var post = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Create")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Input.ClientId"] = string.Empty,
+                ["Input.ClientName"] = string.Empty,
+                ["__RequestVerificationToken"] = token
+            })
+        };
+        post.Headers.Add("Cookie", cookie);
+
+        HttpResponseMessage postResponse = await client.SendAsync(post);
+        Assert.Equal(HttpStatusCode.OK, postResponse.StatusCode);
+
+        IDocument postDocument = await GetDocumentAsync(postResponse);
+        IElement? summary = postDocument.QuerySelector("div.validation-summary-errors[role='alert']");
+        Assert.NotNull(summary);
+        Assert.Contains("validation-summary", summary.ClassList);
+        Assert.Contains("alert-panel", summary.ClassList);
+        Assert.Contains("alert-danger", summary.ClassList);
+        Assert.False(string.IsNullOrWhiteSpace(summary.TextContent));
+
+        IElement clientIdInput = postDocument.QuerySelector("input[name='Input.ClientId']")!;
+        Assert.Equal("true", clientIdInput.GetAttribute("aria-invalid"));
+        Assert.Contains("Input_ClientId-error", clientIdInput.GetAttribute("aria-describedby") ?? string.Empty);
+        IElement? clientIdError = postDocument.GetElementById("Input_ClientId-error");
+        Assert.NotNull(clientIdError);
+        Assert.False(string.IsNullOrWhiteSpace(clientIdError.TextContent));
+
+        IElement clientNameInput = postDocument.QuerySelector("input[name='Input.ClientName']")!;
+        Assert.Equal("true", clientNameInput.GetAttribute("aria-invalid"));
+        Assert.Contains("Input_ClientName-error", clientNameInput.GetAttribute("aria-describedby") ?? string.Empty);
+        IElement? clientNameError = postDocument.GetElementById("Input_ClientName-error");
+        Assert.NotNull(clientNameError);
+        Assert.False(string.IsNullOrWhiteSpace(clientNameError.TextContent));
+    }
 }

@@ -26,6 +26,7 @@ else { <p>Active Member</p> }
         <input type="hidden" name="suspensionId" value="@current" />
         <label asp-for="Reason">Reinstatement note (optional, staff only)</label>
         <textarea asp-for="Reason" maxlength="500"></textarea>
+        <span asp-validation-for="Reason" class="field-validation-error"></span>
         <button name="decision" value="reinstate">Reinstate Member</button>
     }
     else if (!Model.Member.Suspended || Model.Escalation != null)
@@ -33,6 +34,7 @@ else { <p>Active Member</p> }
         <label asp-for="Reason">@(Model.Escalation == null ? "Suspension reason shown to the Member" :
             "Reason for the Member, or instructions for the Moderator if returning the case")</label>
         <textarea asp-for="Reason" required maxlength="500"></textarea>
+        <span asp-validation-for="Reason" class="field-validation-error"></span>
         <p>Keep reporter identities and internal notes out of messages to the Member.</p>
         @if (Model.Escalation != null)
         {

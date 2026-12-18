@@ -88,7 +88,9 @@ public sealed class LiveRegionAndValidationAlertTests(RequestSite site)
 
         IElement? townError = doc.QuerySelector("#town-error");
         Assert.NotNull(townError);
-        Assert.Equal("alert", townError.GetAttribute("role"));
+        Assert.Null(townError.GetAttribute("role"));
+        Assert.True(townError.HasAttribute("hidden"));
+        Assert.Contains("townError.setAttribute('role', 'alert')", html);
         Assert.Contains("town suggestions available.", html);
     }
 

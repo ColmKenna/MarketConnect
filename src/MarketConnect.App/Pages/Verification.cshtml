@@ -34,7 +34,7 @@ else { <a href="@Model.NameLink">Correct registered name</a> }
             <input type="hidden" name="kind" value="@kind" />
             <input type="hidden" name="residence" value="@p.ResidentialLocalityId" />
             <label>@kind evidence <span class="required" aria-hidden="true">*</span><input type="file" name="files" multiple required accept="image/jpeg,image/png,application/pdf" data-error-target="@fileErrorId" /></label>
-            <span id="@fileErrorId" role="alert" class="field-validation-error"></span>
+            <span id="@fileErrorId" class="field-validation-error" hidden></span>
             <button>Submit @kind</button>
         </form>
     }
@@ -49,7 +49,11 @@ for (const input of document.querySelectorAll('input[type=file]')) {
         const invalid = input.files.length > 3 || [...input.files].some(f => !f.size || f.size > 10485760 ||
             !['image/jpeg', 'image/png', 'application/pdf'].includes(f.type));
         if (invalid) {
-            if (errorEl) errorEl.textContent = 'Choose up to three JPEG, PNG or PDF files, 10 MB each.';
+            if (errorEl) {
+                errorEl.textContent = 'Choose up to three JPEG, PNG or PDF files, 10 MB each.';
+                errorEl.setAttribute('role', 'alert');
+                errorEl.hidden = false;
+            }
             input.setAttribute('aria-invalid', 'true');
             if (errorId) {
                 const tokens = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
@@ -59,7 +63,11 @@ for (const input of document.querySelectorAll('input[type=file]')) {
                 }
             }
         } else {
-            if (errorEl) errorEl.textContent = '';
+            if (errorEl) {
+                errorEl.textContent = '';
+                errorEl.removeAttribute('role');
+                errorEl.hidden = true;
+            }
             input.removeAttribute('aria-invalid');
             if (errorId) {
                 const tokens = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(t => t && t !== errorId);

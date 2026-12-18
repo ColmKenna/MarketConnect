@@ -23,11 +23,21 @@
                             : `${count} town suggestions available.`;
                     window.announceStatus?.(message, 'polite');
                 }
-                document.getElementById('town-error').textContent = '';
+                const townError = document.getElementById('town-error');
+                if (townError) {
+                    townError.textContent = '';
+                    townError.removeAttribute('role');
+                    townError.hidden = true;
+                }
             } catch {
-                document.getElementById('town-error').textContent = 'Suggestions unavailable. Type the town again to retry.';
+                const townError = document.getElementById('town-error');
+                if (townError) {
+                    townError.textContent = 'Suggestions unavailable. Type the town again to retry.';
+                    townError.setAttribute('role', 'alert');
+                    townError.hidden = false;
+                }
             }
         }, 150);
     });
 </script>
-<span id="town-error" role="alert"></span>
+<span id="town-error" hidden></span>

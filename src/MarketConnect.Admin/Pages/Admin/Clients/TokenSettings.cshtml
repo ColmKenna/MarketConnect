@@ -59,6 +59,7 @@
                         <option value="0">ReUse (0)</option>
                         <option value="1">OneTime (1)</option>
                     </select>
+                    <span asp-validation-for="Input.RefreshTokenUsage" class="text-danger field-validation-error"></span>
                     <small class="form-text">ReUse: the refresh token handle will stay the same when refreshing tokens.</small>
                     <small class="form-text">OneTime: the refresh token handle will be updated when refreshing tokens.</small>
                 </div>
@@ -69,6 +70,7 @@
                         <option value="0">Sliding (0)</option>
                         <option value="1">Absolute (1)</option>
                     </select>
+                    <span asp-validation-for="Input.RefreshTokenExpiration" class="text-danger field-validation-error"></span>
                     <small class="form-text">Absolute: the refresh token will expire on a fixed point in time.</small>
                     <small class="form-text">Sliding: when refreshing the token, the lifetime of the refresh token will be renewed.</small>
                 </div>
