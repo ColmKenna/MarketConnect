@@ -109,4 +109,21 @@ public class AdminIndexPageModelTests
         Assert.True(diagnosticsCard.IsWarning);
         Assert.Equal(1, diagnosticsCard.Badge);
     }
+
+    [Fact]
+    public async Task OnGetAsync_IncludesModeratorsReviewersAndSuspensionsDashboardCards()
+    {
+        var service = new Mock<IDiagnosticsService>();
+        service.Setup(s => s.GetSummaryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AllHealthySummary());
+
+        var page = new IndexModel(service.Object);
+        await page.OnGetAsync(CancellationToken.None);
+
+        var cards = page.CardGroups.SelectMany(g => g.Cards).ToList();
+
+        Assert.Contains(cards, c => c.Id == "dashboard-card-moderators" && c.Page == "/Admin/Moderators");
+        Assert.Contains(cards, c => c.Id == "dashboard-card-reviewers" && c.Page == "/Admin/Reviewers");
+        Assert.Contains(cards, c => c.Id == "dashboard-card-suspensions" && c.Page == "/Admin/Suspensions/Index");
+    }
 }

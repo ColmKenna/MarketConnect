@@ -15,7 +15,11 @@ public class ErrorModel : PageModel
     public bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
     public int? ErrorStatusCode { get; set; }
 
-    public void OnGet()
+    public void OnGet() => PopulateErrorState();
+
+    public void OnPost() => PopulateErrorState();
+
+    private void PopulateErrorState()
     {
         RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier;
 

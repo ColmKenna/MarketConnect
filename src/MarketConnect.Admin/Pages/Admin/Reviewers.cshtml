@@ -1,8 +1,15 @@
 @page
 @model MarketConnect.Admin.Pages.Admin.ReviewersModel
-@{ ViewData["Title"] = "Verification Reviewer"; }
-<h1>Verification Reviewer</h1>
-<p>Grant access only to staff authorised to inspect private identity and address evidence.</p>
+@{
+    ViewData["Title"] = "Verification Reviewer";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Admin", "/Admin/Index"),
+        new("Reviewers")
+    };
+}
+
+<page-header title="Verification Reviewer" sub="Grant access only to staff authorised to inspect private identity and address evidence." />
 @if (Model.Status != null) { <p role="status">@Model.Status</p> }
 <form method="post">
     <label>Staff username <input required name="staff" /></label>

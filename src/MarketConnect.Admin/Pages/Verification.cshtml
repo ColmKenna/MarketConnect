@@ -2,7 +2,14 @@
 @using MarketConnect.Data
 @using MarketConnect.Domain
 @model MarketConnect.Admin.Pages.VerificationModel
-@{ ViewData["Title"] = "Verification reviews"; }
+@{
+    Layout = "Shared/_AdminLayout";
+    ViewData["Title"] = "Verification reviews";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Verification reviews")
+    };
+}
 @if (Model.Review is not { } result)
 {
     <h1>Verification reviews</h1>

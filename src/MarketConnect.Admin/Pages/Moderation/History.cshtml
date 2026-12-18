@@ -1,6 +1,13 @@
 @page
 @model MarketConnect.Admin.Pages.Moderation.HistoryModel
-@{ ViewData["Title"] = "Moderation case history"; }
+@{
+    ViewData["Title"] = "Moderation case history";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Moderation", "/Moderation/Index"),
+        new("History")
+    };
+}
 
 <h1>Moderation case history</h1>
 <p><a asp-page="Index">Back to moderation queue</a></p>

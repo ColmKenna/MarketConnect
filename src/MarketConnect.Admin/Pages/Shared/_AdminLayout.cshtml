@@ -1,5 +1,6 @@
 @{
     var components = AdminComponents.Required(ViewData);
+    var hasSidebar = User.IsInRole(Config.SysAdminRole);
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -11,7 +12,9 @@
     <link rel="stylesheet" href="~/css/admin.css" asp-append-version="true"/>
     @await RenderSectionAsync("Styles", false)
 </head>
-<body>
+<body class="@(hasSidebar ? null : "no-sidebar")">
+@if (hasSidebar)
+{
 <script>
     (function () {
         try {
@@ -22,21 +25,28 @@
         }
     })();
 </script>
+}
 <a class="skip-link" href="#main-content">Skip to main content</a>
 
-<!-- ===== Sidebar ===== -->
-<partial name="_AdminSidebar" model="Model" />
+@if (hasSidebar)
+{
+    <!-- ===== Sidebar ===== -->
+    <partial name="_AdminSidebar" model="Model" />
+}
 
 <!-- ===== Header ===== -->
 <header class="header">
-    <button type="button" class="burger" id="burger" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" aria-hidden="true">
-            <line x1="3" y1="6" x2="21" y2="6"/>
-            <line x1="3" y1="12" x2="21" y2="12"/>
-            <line x1="3" y1="18" x2="21" y2="18"/>
-        </svg>
-    </button>
+    @if (hasSidebar)
+    {
+        <button type="button" class="burger" id="burger" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="12" x2="21" y2="12"/>
+                <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+        </button>
+    }
 
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb">
         @if (IsSectionDefined("Breadcrumbs"))
@@ -72,7 +82,7 @@
         {
             <a asp-page="/Admin/Index">Admin</a>
             <span class="sep" aria-hidden="true">/</span>
-            <span class="current" aria-current="page">@(ViewData["Title"] ?? "Clients")</span>
+            <span class="current" aria-current="page">@(ViewData["Title"] ?? "Admin")</span>
         }
     </nav>
 
@@ -81,7 +91,7 @@
     <div class="user-menu" id="userMenu">
         @if (User.Identity?.IsAuthenticated == true)
         {
-            <button class="user-btn" id="userBtn" aria-label="Account menu"
+            <button type="button" class="user-btn" id="userBtn" aria-label="Account menu"
                     aria-expanded="false" aria-controls="userMenuDropdown">
                 <span
                     class="avatar">@(User.Identity.Name?.Substring(0, Math.Min(2, User.Identity.Name.Length)).ToUpper() ?? "AD")</span>

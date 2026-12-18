@@ -41,6 +41,15 @@
             <a asp-page="/Admin/Roles/Index" class="@nav.ItemClass("/Admin/Roles")" aria-current="@nav.AriaCurrent("/Admin/Roles")" data-tip="Roles">
                 <partial name="_AdminIcon" model='("roles", "item-icon")' />
                 <span class="label">Roles</span></a>
+            <a asp-page="/Admin/Moderators" class="@nav.ItemClass("/Admin/Moderators")" aria-current="@nav.AriaCurrent("/Admin/Moderators")" data-tip="Moderators">
+                <partial name="_AdminIcon" model='("moderators", "item-icon")' />
+                <span class="label">Moderators</span></a>
+            <a asp-page="/Admin/Reviewers" class="@nav.ItemClass("/Admin/Reviewers")" aria-current="@nav.AriaCurrent("/Admin/Reviewers")" data-tip="Reviewers">
+                <partial name="_AdminIcon" model='("reviewers", "item-icon")' />
+                <span class="label">Reviewers</span></a>
+            <a asp-page="/Admin/Suspensions/Index" class="@nav.ItemClass("/Admin/Suspensions")" aria-current="@nav.AriaCurrent("/Admin/Suspensions")" data-tip="Suspensions">
+                <partial name="_AdminIcon" model='("suspensions", "item-icon")' />
+                <span class="label">Suspensions</span></a>
             <a asp-page="/Admin/Grants/Index" class="@nav.ItemClass("/Admin/Grants")" aria-current="@nav.AriaCurrent("/Admin/Grants")" data-tip="Persisted Grants">
                 <partial name="_AdminIcon" model='("grants", "item-icon")' />
                 <span class="label">Persisted Grants</span></a>

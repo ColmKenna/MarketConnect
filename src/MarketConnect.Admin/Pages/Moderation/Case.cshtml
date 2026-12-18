@@ -2,7 +2,14 @@
 @using System.Globalization
 @using MarketConnect.Domain
 @model MarketConnect.Admin.Pages.Moderation.CaseModel
-@{ ViewData["Title"] = "Moderation case"; }
+@{
+    ViewData["Title"] = "Moderation case";
+    ViewData["Breadcrumbs"] = new List<Breadcrumb>
+    {
+        new("Moderation", "/Moderation/Index"),
+        new("Case")
+    };
+}
 
 @if (Model.Detail is { } item)
 {

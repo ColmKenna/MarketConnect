@@ -28,7 +28,7 @@ async function executeDomReadyScript(dom, script) {
 
 test('admin shell persists sidebar state', async () => {
     const script = await readProjectFile('wwwroot/js/admin.js');
-    const dom = createDom(`<button id="burger"></button>`);
+    const dom = createDom(`<aside id="sidebar"></aside><button id="burger"></button>`);
 
     await executeDomReadyScript(dom, script);
 
@@ -39,7 +39,7 @@ test('admin shell persists sidebar state', async () => {
 
 test('admin shell still toggles when localStorage is unavailable', async () => {
     const script = await readProjectFile('wwwroot/js/admin.js');
-    const dom = createDom('<button id="burger"></button>');
+    const dom = createDom('<aside id="sidebar"></aside><button id="burger"></button>');
     Object.defineProperty(dom.window, 'localStorage', {
         configurable: true,
         get() {
@@ -50,6 +50,18 @@ test('admin shell still toggles when localStorage is unavailable', async () => {
     await executeDomReadyScript(dom, script);
     assert.doesNotThrow(() => dom.window.document.getElementById('burger').click());
     assert.equal(dom.window.document.body.classList.contains('collapsed'), true);
+});
+
+test('initializeSidebar returns early when sidebar or burger is absent', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom('<button id="burger"></button>');
+    dom.window.localStorage.setItem('admin_sidebar_collapsed', 'true');
+
+    await executeDomReadyScript(dom, script);
+
+    assert.equal(dom.window.document.body.classList.contains('collapsed'), false);
+    dom.window.document.getElementById('burger').click();
+    assert.equal(dom.window.document.body.classList.contains('collapsed'), false);
 });
 
 function setViewportWidth(dom, width) {
