@@ -9,6 +9,7 @@
         <ProjectReference Include="../../../src/MarketConnect.App/MarketConnect.App.csproj" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="coverlet.collector" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="xunit" />
         <PackageReference Include="xunit.runner.visualstudio" />

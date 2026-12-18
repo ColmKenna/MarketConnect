@@ -333,7 +333,9 @@ public sealed class RegistrationDeliveryTests(Task02SqlServerFactory factory) : 
             { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         string path = "/Account/ConfirmEmail?code=" + active.ConfirmationToken;
         using var confirmed = await browser.GetAsync(path);
-        Assert.Contains("has been confirmed", await confirmed.Content.ReadAsStringAsync());
+        string confirmedHtml = await confirmed.Content.ReadAsStringAsync();
+        Assert.Contains("has been confirmed", confirmedHtml);
+        Assert.Contains("href=\"https://localhost:5010/\"", confirmedHtml);
         Assert.False(confirmed.Headers.Contains("Set-Cookie"));
         Assert.Contains("Already confirmed", await browser.GetStringAsync(path));
     }

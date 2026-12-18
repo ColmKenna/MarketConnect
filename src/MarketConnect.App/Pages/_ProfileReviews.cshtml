@@ -2,7 +2,7 @@
 @using MarketConnect.App
 @using MarketConnect.Domain
 @{
-    var profileId = Guid.Parse(ViewContext.RouteData.Values["id"]!.ToString()!);
+    var profileId = Model.ProfileId;
 }
 <section id="reviews" aria-labelledby="reviews-heading">
     <h2 id="reviews-heading">Reviews</h2>

@@ -17,9 +17,8 @@
     <label><input asp-for="RememberMe" /> Remember me for up to 30 days</label>
     <button class="btn-primary" type="submit">Sign in</button>
 </form>
-@inject IConfiguration Configuration
-@if (Configuration.GetValue<bool>("Registration:Enabled"))
+@if (Model.RegistrationEnabled)
 {
     <a asp-page="Register">Create an account</a>
 }
-<p><a href="@((Configuration["Clients:MemberUri"] ?? "https://localhost:5010").TrimEnd('/'))/Join?handler=Cancel">Back to browsing</a></p>
+<p><a href="@Model.CancelUrl">Back to browsing</a></p>

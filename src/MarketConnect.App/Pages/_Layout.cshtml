@@ -61,7 +61,7 @@ else
         <a asp-page="/Discover" aria-current="@CurrentPage("/Discover")">Discover</a>
         @if (User.Identity?.IsAuthenticated == true)
         {
-            <partial name="_ActivityLink" />
+            @await Component.InvokeAsync("ActivityLink")
             <a asp-page="/Verification" aria-current="@CurrentPage("/Verification")">Verification</a>
             <a asp-page="/Listings/Mine" aria-current="@CurrentPage("/Listings/Mine")">My listings</a>
             <a asp-page="/Requests/Index" aria-current="@CurrentSection("/Requests")">Requests</a>
