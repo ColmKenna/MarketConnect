@@ -1,3 +1,7 @@
+// Locally patched vendored copy of @colmkenna/ck-responsive-table-webcomponent.
+// Accessibility enhancements (ARIA table roles, th scope="col", caption support,
+// visually-hidden mobile thead, and aria-hidden mobile labels) are maintained here
+// and excluded from package.json postinstall until released upstream.
 // global utilities (no @media here) — kept small and shared
 const baseCSS = `
   .small-screen-only { display: none; }
@@ -28,10 +32,21 @@ class CkResponsiveTable extends HTMLElement {
         // allow the user to set the mobile breakpoint via attribute `mobile-breakpoint`
         // default remains 600px for backwards compatibility
         const breakpoint = (this.getAttribute('mobile-breakpoint') || '600px').trim();
-        // create table element and copy attributes
+        // create table element and copy attributes (excluding caption, which renders a <caption> child)
         const table = document.createElement('table');
+        const captionText = (this.getAttribute('caption') || '').trim();
         for (const { name, value } of Array.from(this.attributes)) {
+            if (name === 'caption')
+                continue;
             table.setAttribute(name, value ?? '');
+        }
+        if (!table.hasAttribute('role')) {
+            table.setAttribute('role', 'table');
+        }
+        if (captionText) {
+            const caption = document.createElement('caption');
+            caption.textContent = captionText;
+            table.appendChild(caption);
         }
         // give this table a unique scoped class so we can inject per-table CSS
         CkResponsiveTable._counter = (CkResponsiveTable._counter || 0) + 1;
@@ -64,7 +79,18 @@ class CkResponsiveTable extends HTMLElement {
         .${scopeClass} tr:last-child {
           border-bottom: none;
         }
-        .${scopeClass} thead { display: none; }
+        .${scopeClass} thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          padding: 0;
+          margin: -1px;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+          clip-path: inset(50%);
+          white-space: nowrap;
+          border: 0;
+        }
         .${scopeClass} td span.small-screen-only {
           display: block;
           font-weight: bold;
@@ -104,6 +130,7 @@ class CkResponsiveTable extends HTMLElement {
             headerValues = Array.from(ckThead.querySelectorAll('ck-responsive-col-head')).map(col => {
                 const span = document.createElement('span');
                 span.classList.add('small-screen-only');
+                span.setAttribute('aria-hidden', 'true');
                 span.innerHTML = col.innerHTML;
                 const align = (col.getAttribute('align') || '').toLowerCase();
                 const alignClass = align ? `align-${align}` : null;
@@ -115,13 +142,17 @@ class CkResponsiveTable extends HTMLElement {
                 return { label: span, alignClass, mobileAlignClass, noLabel };
             });
             const thead = document.createElement('thead');
+            thead.setAttribute('role', 'rowgroup');
             if (ckThead.getAttribute('class'))
                 thead.setAttribute('class', ckThead.getAttribute('class'));
             const tr = document.createElement('tr');
+            tr.setAttribute('role', 'row');
             const colHeads = Array.from(ckThead.querySelectorAll('ck-responsive-col-head'));
             for (let i = 0; i < colHeads.length; i++) {
                 const col = colHeads[i];
                 const th = document.createElement('th');
+                th.setAttribute('scope', 'col');
+                th.setAttribute('role', 'columnheader');
                 if (col.getAttribute('class'))
                     th.setAttribute('class', col.getAttribute('class'));
                 th.textContent = col.textContent;
@@ -137,14 +168,17 @@ class CkResponsiveTable extends HTMLElement {
         const ckTbody = this.querySelector('ck-responsive-tbody');
         if (ckTbody) {
             const tbody = document.createElement('tbody');
+            tbody.setAttribute('role', 'rowgroup');
             if (ckTbody.getAttribute('class'))
                 tbody.setAttribute('class', ckTbody.getAttribute('class'));
             for (const row of Array.from(ckTbody.querySelectorAll('ck-responsive-row'))) {
                 const tr = document.createElement('tr');
+                tr.setAttribute('role', 'row');
                 if (row.getAttribute('class'))
                     tr.setAttribute('class', row.getAttribute('class'));
                 for (const col of Array.from(row.querySelectorAll('ck-responsive-col'))) {
                     const td = document.createElement('td');
+                    td.setAttribute('role', 'cell');
                     const colIndex = Array.from(row.children).indexOf(col);
                     if (col.getAttribute('class'))
                         td.setAttribute('class', col.getAttribute('class'));

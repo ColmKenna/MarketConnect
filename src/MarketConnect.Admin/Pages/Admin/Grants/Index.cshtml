@@ -40,7 +40,7 @@
         </div>
     </form>
 
-    <ck-responsive-table mobile-breakpoint="768px">
+    <ck-responsive-table mobile-breakpoint="768px" caption="Persisted grants">
         <ck-responsive-thead>
             <ck-responsive-col-head>Grant / Type</ck-responsive-col-head>
             <ck-responsive-col-head>Client</ck-responsive-col-head>
@@ -71,8 +71,15 @@
                         @grant.CreationTime.ToString("yyyy-MM-dd HH:mm") UTC
                     </ck-responsive-col>
                     <ck-responsive-col>
+                        @{
+                            var expirationStatus = grant.IsExpired
+                                ? (string.Equals(grant.ExpirationFormatted, "Expired", StringComparison.OrdinalIgnoreCase)
+                                    ? "Expired"
+                                    : $"Expired — {grant.ExpirationFormatted}")
+                                : $"Active — {grant.ExpirationFormatted}";
+                        }
                         <span
-                            class="status-badge @(grant.IsExpired ? "disabled" : "enabled")">@grant.ExpirationFormatted</span>
+                            class="status-badge @(grant.IsExpired ? "disabled" : "enabled")">@expirationStatus</span>
                     </ck-responsive-col>
                     <ck-responsive-col class="actions-cell">
                         <button

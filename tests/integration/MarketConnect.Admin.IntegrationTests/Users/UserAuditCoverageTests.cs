@@ -137,7 +137,8 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserListService service = sp.GetRequiredService<IUserListService>();
-            UserUnlockResult result = await service.UnlockUserAsync(UserId.Create(missingId));
+            UserUnlockResult result =
+                await service.UnlockUserAsync(new UserActionContext(UserId.Create(missingId), UserId.Create("admin")));
             Assert.Equal(UserUnlockStatus.NotFound, result.Status);
         });
 
@@ -155,12 +156,32 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserListService service = sp.GetRequiredService<IUserListService>();
-            UserUnlockResult result = await service.UnlockUserAsync(UserId.Create(user.Id));
+            UserUnlockResult result =
+                await service.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create("admin")));
             Assert.Equal(UserUnlockStatus.Succeeded, result.Status);
         });
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
+    }
+
+    [Fact]
+    public async Task UnlockUserAsync_SelfUnlock_WritesDeniedAuditEventWithSelfActionReason()
+    {
+        string tag = $"user-audit-selfunlock-{Guid.NewGuid():N}";
+        ApplicationUser user = await CreateUserAsync(tag, "self-locked");
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IUserListService service = sp.GetRequiredService<IUserListService>();
+            UserUnlockResult result =
+                await service.UnlockUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
+            Assert.Equal(UserUnlockStatus.SelfActionBlocked, result.Status);
+        });
+
+        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
+        Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+        Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
     }
 
     [Fact]
@@ -258,7 +279,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         {
             IUserListService service = sp.GetRequiredService<IUserListService>();
             await sp.GetRequiredService<ApplicationDbContext>().DisposeAsync();
-            await service.UnlockUserAsync(UserId.Create(targetId));
+            await service.UnlockUserAsync(new UserActionContext(UserId.Create(targetId), UserId.Create("admin")));
         }));
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, targetId);

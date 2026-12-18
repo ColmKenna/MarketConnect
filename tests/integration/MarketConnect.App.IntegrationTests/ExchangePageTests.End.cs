@@ -119,7 +119,7 @@ public sealed partial class ExchangePageTests
         Assert.Contains("The exchange is no longer active · ", page);
         Assert.Contains("<em>The exchange is no longer active</em>", page);
         Assert.DoesNotContain("<form method=\"post\" action=\"/Exchanges", page);
-        Assert.DoesNotMatch("(?i)suspen|moderat|removed", Between(page, "<main>", "</main>"));
+        Assert.DoesNotMatch("(?i)suspen|moderat|removed", Between(page, "<main", "</main>"));
     }
 
     private sealed class FailExchangeEnd : SaveChangesInterceptor

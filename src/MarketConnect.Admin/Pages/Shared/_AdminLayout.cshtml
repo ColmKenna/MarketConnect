@@ -77,7 +77,7 @@
                 <span class="label">Diagnostics</span></a>
         </nav>
 
-        <div class="side-user" data-tip="@(User.Identity?.Name ?? "sysadmin")">
+        <div class="side-user">
             <div
                 class="side-avatar">@(string.IsNullOrWhiteSpace(User.Identity?.Name) ? "S" : User.Identity.Name.Substring(0, 1).ToUpper())</div>
             <span class="name label">@(User.Identity?.Name ?? "sysadmin")</span>
@@ -87,7 +87,7 @@
 
 <!-- ===== Header ===== -->
 <header class="header">
-    <button class="burger" id="burger" aria-label="Toggle sidebar">
+    <button type="button" class="burger" id="burger" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" aria-hidden="true">
             <line x1="3" y1="6" x2="21" y2="6"/>

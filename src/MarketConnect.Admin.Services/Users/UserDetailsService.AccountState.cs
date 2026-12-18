@@ -88,17 +88,25 @@ public partial class UserDetailsService
             userId, outcome.TargetName,
             Details: "User suspended manually by administrator"), cancellationToken);
 
+        // This runs after the suspension transaction commits. Its own durable mutations complete
+        // before any back-channel logout call is made, so notification failures never roll back
+        // the lockout, security-stamp rotation, or persisted-grant deletion.
+        await RevokeUserAccessAsync(new UserActionContext(userId, null), cancellationToken);
+
         return UserSuspendResult.Succeeded();
     }
 
-    public Task<UserUnlockResult> UnlockUserAsync(UserId userId, CancellationToken cancellationToken = default) =>
-        UnlockUserCoreAsync(userId, cancellationToken);
+    public Task<UserUnlockResult> UnlockUserAsync(UserActionContext context,
+        CancellationToken cancellationToken = default) =>
+        UnlockUserCoreAsync(context, cancellationToken);
 
-    private async Task<UserUnlockResult> UnlockUserCoreAsync(UserId userId, CancellationToken cancellationToken)
+    private async Task<UserUnlockResult> UnlockUserCoreAsync(UserActionContext context,
+        CancellationToken cancellationToken)
     {
+        UserId userId = context.Target;
         try
         {
-            UserUnlockOutcome outcome = await _store.UnlockUserAsync(userId, cancellationToken);
+            UserUnlockOutcome outcome = await _store.UnlockUserAsync(context, cancellationToken);
             UserUnlockResult result = outcome.Result;
             string targetName = outcome.TargetName;
 
@@ -108,6 +116,12 @@ public partial class UserDetailsService
                     await _auditWriter.WriteAsync(new AdminAuditEvent(
                         AuditCategory.User, AuditAction.Unlock, AuditOutcome.Denied, AuditReasonCode.NotFound,
                         userId, targetName, Details: "User not found."), cancellationToken);
+                    return result;
+
+                case UserUnlockStatus.SelfActionBlocked:
+                    await _auditWriter.WriteAsync(new AdminAuditEvent(
+                        AuditCategory.User, AuditAction.Unlock, AuditOutcome.Denied, AuditReasonCode.SelfAction,
+                        userId, targetName, Details: "Cannot unlock your own account."), cancellationToken);
                     return result;
 
                 case UserUnlockStatus.Failed:

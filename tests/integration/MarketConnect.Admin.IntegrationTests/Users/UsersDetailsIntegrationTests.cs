@@ -570,7 +570,9 @@ public class UsersDetailsIntegrationTests : IDisposable
         var mock = new Mock<IUserDetailsService>();
         mock.Setup(s => s.GetUserDetailsAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((UserActionContext context, CancellationToken __) => SampleUser(context.Target.Value));
-        mock.Setup(s => s.UnlockUserAsync(UserId.Create("target-user"), It.IsAny<CancellationToken>()))
+        mock.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("target-user"), UserId.Create("admin-test-id")),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserUnlockResult.Succeeded);
 
         HttpClient httpClient = CreateClient(mock.Object, false);

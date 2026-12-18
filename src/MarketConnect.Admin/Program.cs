@@ -113,17 +113,13 @@ builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.Cooki
         {
             bool memberSession = context.Principal?.HasClaim(c => c.Type == "member_remember") == true;
             await validate(context);
-            if (!memberSession) return;
+            if (memberSession) context.ShouldRenew = false;
 
-            context.ShouldRenew = false;
             if (context.Principal?.Identity?.IsAuthenticated != true) return;
 
             string? subjectId = context.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
                 ?? context.Principal.FindFirst("sub")?.Value;
-            string? claimedVersion = context.Principal.FindFirst(MemberClient.SessionVersionClaim)?.Value;
-            if (string.IsNullOrEmpty(subjectId)
-                || !Guid.TryParse(claimedVersion, out Guid parsedVersion)
-                || parsedVersion == Guid.Empty)
+            if (string.IsNullOrEmpty(subjectId))
             {
                 context.RejectPrincipal();
                 await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
@@ -131,11 +127,25 @@ builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.Cooki
             }
 
             var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var timeProvider = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
             var current = await db.Users.AsNoTracking()
                 .Where(u => u.Id == subjectId)
-                .Select(u => new { u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion })
+                .Select(u => new { u.LockoutEnd, u.EmailConfirmed, u.RegistrationConsentUtc, u.SessionVersion })
                 .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
-            if (current is not { EmailConfirmed: true, RegistrationConsentUtc: not null }
+            if (current is null
+                || (current.LockoutEnd.HasValue && current.LockoutEnd.Value > timeProvider.GetUtcNow()))
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+                return;
+            }
+
+            if (!memberSession) return;
+
+            string? claimedVersion = context.Principal.FindFirst(MemberClient.SessionVersionClaim)?.Value;
+            if (!Guid.TryParse(claimedVersion, out Guid parsedVersion)
+                || parsedVersion == Guid.Empty
+                || current is not { EmailConfirmed: true, RegistrationConsentUtc: not null }
                 || current.SessionVersion != parsedVersion)
             {
                 context.RejectPrincipal();

@@ -61,13 +61,18 @@ public sealed class EfIdentityUserAdministrationStore(
     }
 
     public async Task<UserUnlockOutcome> UnlockUserAsync(
-        UserId userId, CancellationToken cancellationToken = default)
+        UserActionContext context, CancellationToken cancellationToken = default)
     {
-        string userIdStr = userId.Value ?? string.Empty;
+        string userIdStr = context.Target.Value ?? string.Empty;
+        string? actingUserIdStr = context.ActingUser?.Value;
         ApplicationUser? user = await _userManager.FindByIdAsync(userIdStr);
         if (user is null) return new UserUnlockOutcome(UserUnlockResult.NotFound, userIdStr);
 
         string targetName = user.UserName ?? user.Id;
+
+        if (!string.IsNullOrWhiteSpace(actingUserIdStr) &&
+            string.Equals(actingUserIdStr, user.Id, StringComparison.Ordinal))
+            return new UserUnlockOutcome(UserUnlockResult.SelfActionBlocked, targetName);
 
         IdentityResult lockoutResult = await _userManager.SetLockoutEndDateAsync(user, null);
         if (!lockoutResult.Succeeded) return new UserUnlockOutcome(UserUnlockResult.Failed(lockoutResult), targetName);
@@ -394,6 +399,9 @@ public sealed class EfIdentityUserAdministrationStore(
             if (!stampResult.Succeeded)
                 throw new InvalidOperationException("The user's security stamp could not be updated.");
 
+            if (RotateSessionVersionIfMember(user))
+                await _dbContext.SaveChangesAsync(cancellationToken);
+
             await transaction.CommitAsync(cancellationToken);
             outcome = new SecurityStampRotationOutcome(SecurityStampRotationStatus.Succeeded, targetName);
         });
@@ -431,6 +439,8 @@ public sealed class EfIdentityUserAdministrationStore(
                 outcome = new PasswordResetOutcome(PasswordResetStatus.ValidationFailed, targetName, errorMessage);
                 return;
             }
+
+            RotateSessionVersionIfMember(user);
 
             await _dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -472,6 +482,23 @@ public sealed class EfIdentityUserAdministrationStore(
 
             IdentityResult result = await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
             if (!result.Succeeded)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                outcome = new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
+                return;
+            }
+
+            if (user.SessionVersion.HasValue)
+            {
+                Guid nextVersion = Guid.NewGuid();
+                while (nextVersion == user.SessionVersion.Value)
+                    nextVersion = Guid.NewGuid();
+
+                user.SessionVersion = nextVersion;
+            }
+
+            IdentityResult stampResult = await _userManager.UpdateSecurityStampAsync(user);
+            if (!stampResult.Succeeded)
             {
                 await transaction.RollbackAsync(cancellationToken);
                 outcome = new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName);
@@ -533,6 +560,20 @@ public sealed class EfIdentityUserAdministrationStore(
         });
 
         return outcome;
+    }
+
+    private static bool RotateSessionVersionIfMember(ApplicationUser user)
+    {
+        if (user.RegistrationConsentUtc is null && user.SessionVersion is null)
+            return false;
+
+        Guid updated = Guid.NewGuid();
+        while (updated == user.SessionVersion)
+            updated = Guid.NewGuid();
+
+        user.SessionVersion = updated;
+        user.ConcurrencyStamp = Guid.NewGuid().ToString();
+        return true;
     }
 
     private static IQueryable<ApplicationUser> ApplyFilter(IQueryable<ApplicationUser> query, string? filter)

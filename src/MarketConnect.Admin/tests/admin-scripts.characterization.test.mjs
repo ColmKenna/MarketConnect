@@ -52,6 +52,139 @@ test('admin shell still toggles when localStorage is unavailable', async () => {
     assert.equal(dom.window.document.body.classList.contains('collapsed'), true);
 });
 
+function setViewportWidth(dom, width) {
+    Object.defineProperty(dom.window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: width
+    });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+}
+
+const sidebarMarkup = `
+    <aside class="sidebar" id="sidebar">
+        <nav class="sidebar-scroll">
+            <a href="/Admin/Clients" class="nav-item" id="clientsLink" data-tip="Clients">Clients</a>
+            <a href="/Admin/Users" class="nav-item" id="usersLink" data-tip="Users">Users</a>
+        </nav>
+    </aside>
+    <button type="button" class="burger" id="burger" aria-controls="sidebar" aria-expanded="true"></button>
+`;
+
+test('sidebar syncs aria-expanded and inert across mobile toggle and viewport resizes', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom(sidebarMarkup);
+    Object.defineProperty(dom.window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: 768
+    });
+
+    await executeDomReadyScript(dom, script);
+
+    const {document} = dom.window;
+    const burger = document.getElementById('burger');
+    const sidebar = document.getElementById('sidebar');
+
+    assert.equal(burger.getAttribute('aria-expanded'), 'false');
+    assert.equal(sidebar.inert, true);
+    assert.equal(sidebar.hasAttribute('inert'), true);
+
+    burger.click();
+    assert.equal(document.body.classList.contains('collapsed'), true);
+    assert.equal(burger.getAttribute('aria-expanded'), 'true');
+    assert.equal(sidebar.inert, false);
+    assert.equal(sidebar.hasAttribute('inert'), false);
+
+    burger.click();
+    assert.equal(document.body.classList.contains('collapsed'), false);
+    assert.equal(burger.getAttribute('aria-expanded'), 'false');
+    assert.equal(sidebar.inert, true);
+
+    setViewportWidth(dom, 1024);
+    assert.equal(burger.getAttribute('aria-expanded'), 'true');
+    assert.equal(sidebar.inert, false);
+    assert.equal(sidebar.hasAttribute('inert'), false);
+
+    burger.click();
+    assert.equal(burger.getAttribute('aria-expanded'), 'false');
+    assert.equal(sidebar.inert, false);
+});
+
+test('escape closes an open mobile sidebar drawer and returns focus to burger', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom(sidebarMarkup);
+    Object.defineProperty(dom.window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: 375
+    });
+
+    await executeDomReadyScript(dom, script);
+
+    const {document, KeyboardEvent} = dom.window;
+    const burger = document.getElementById('burger');
+    const sidebar = document.getElementById('sidebar');
+    const clientsLink = document.getElementById('clientsLink');
+
+    burger.click();
+    assert.equal(sidebar.inert, false);
+    clientsLink.focus();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+
+    assert.equal(document.body.classList.contains('collapsed'), false);
+    assert.equal(burger.getAttribute('aria-expanded'), 'false');
+    assert.equal(sidebar.inert, true);
+    assert.equal(document.activeElement, burger);
+});
+
+test('collapsed sidebar tooltip wires ARIA, stays open when hovered, and dismisses on escape', async () => {
+    const script = await readProjectFile('wwwroot/js/admin.js');
+    const dom = createDom(sidebarMarkup);
+    Object.defineProperty(dom.window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: 1280
+    });
+
+    await executeDomReadyScript(dom, script);
+
+    const {document, Event, KeyboardEvent} = dom.window;
+    const burger = document.getElementById('burger');
+    const clientsLink = document.getElementById('clientsLink');
+    const tooltip = document.querySelector('.tip');
+
+    assert.ok(tooltip);
+    assert.equal(tooltip.getAttribute('role'), 'tooltip');
+    assert.ok(tooltip.id);
+
+    burger.click();
+    assert.equal(document.body.classList.contains('collapsed'), true);
+
+    clientsLink.dispatchEvent(new Event('mouseenter'));
+    assert.equal(tooltip.classList.contains('show'), true);
+    assert.equal(tooltip.textContent, 'Clients');
+    assert.equal(clientsLink.getAttribute('aria-describedby'), tooltip.id);
+
+    clientsLink.dispatchEvent(new Event('mouseleave'));
+    tooltip.dispatchEvent(new Event('mouseenter'));
+    await new Promise(resolve => dom.window.setTimeout(resolve, 200));
+    assert.equal(tooltip.classList.contains('show'), true);
+    assert.equal(clientsLink.getAttribute('aria-describedby'), tooltip.id);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    assert.equal(tooltip.classList.contains('show'), false);
+    assert.equal(clientsLink.hasAttribute('aria-describedby'), false);
+
+    clientsLink.dispatchEvent(new Event('mouseenter'));
+    assert.equal(tooltip.classList.contains('show'), true);
+    clientsLink.dispatchEvent(new Event('mouseleave'));
+    await new Promise(resolve => dom.window.setTimeout(resolve, 200));
+    assert.equal(tooltip.classList.contains('show'), false);
+    assert.equal(clientsLink.hasAttribute('aria-describedby'), false);
+});
+
 const userMenuMarkup = `
     <div class="user-menu" id="userMenu">
         <button id="userBtn" aria-label="Account menu" aria-expanded="false" aria-controls="userMenuDropdown"></button>

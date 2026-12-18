@@ -20,10 +20,16 @@
     --panel: #181a1c;
     --panel-hover: #26282b;
     --panel-active: #232629;
-    --accent: #2f6bff;
+    --accent: #2563eb;
+    --accent-on-dark: #60a5fa;
     --text: #e8eaed;
-    --text-dim: #8b9096;
+    --text-dim-on-dark: #8b9096;
+    --text-dim-on-light: #5a6169;
+    --text-dim: var(--text-dim-on-light);
     --border: #e6e8eb;
+    --border-control: #7c848e;
+    --focus-ring: var(--accent);
+    --focus-ring-on-dark: #93c5fd;
     --shadow: 0 8px 28px rgba(10, 15, 25, .16);
     --ink: #17191c;
     --z-header: 40;
@@ -35,7 +41,7 @@
     --bg-surface: var(--bg);
     --primary: var(--accent);
     --sidebar-bg: var(--panel);
-    --danger: #c8433b;
+    --danger: #b8322a;
     --danger-soft: #fdf2f2;
     /* Danger scale. These are the values the console already used, now named by role.
        Whether it should collapse to one red is a design question, not a refactor. */
@@ -44,7 +50,7 @@
     --danger-deep: #922b21;    /* danger text sitting on a tinted background */
     --line-soft: #dde3e8;
     --navy: #16324f;
-    --muted: #6b7280;
+    --muted: #5a6169;
     /* Inter and JetBrains Mono were named here but never loaded — no @font-face, no font
        link, no font package — so both always fell through to the next entry. The stacks now
        say what actually renders. Adding a webfont is a product decision, not a cleanup. */
@@ -57,11 +63,11 @@
        on the site without needing per-instance overrides. */
     --tab-bg: var(--bg);
     --tab-border: var(--border);
-    --tab-text: var(--text-dim);
+    --tab-text: var(--text-dim-on-light);
     --tab-hover-bg: #f5f6f8;
     --primary-color: var(--accent);
-    --primary-hover: var(--bg);
-    --text-light: var(--ink);
+    --primary-hover: var(--navy);
+    --text-light: #ffffff;
     --tab-content-bg: var(--bg);
     --tab-content-text: var(--ink);
     --focus-color: var(--accent);
@@ -105,9 +111,19 @@ body {
     border-radius: 8px;
     font-weight: 600;
     text-decoration: none;
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     box-shadow: var(--shadow);
+}
+
+/* Shared keyboard focus indicator (WCAG 2.2 SC 2.4.7 / G195 / C40 / C45). */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
 }
 
 .brand-icon {
@@ -128,6 +144,7 @@ body {
 .btn-primary {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 10px;
     background: var(--ink);
     color: #fff;
@@ -136,8 +153,10 @@ body {
     padding: 14px 22px;
     font-weight: 600;
     font-size: 1rem;
+    text-align: center;
     text-decoration: none;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    max-width: 100%;
     cursor: pointer;
     transition: background .15s;
 }
@@ -209,7 +228,7 @@ ck-responsive-table {
     text-decoration: none;
     background: var(--bg);
     color: var(--ink);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 10px;
     padding: 10px 18px;
     font-weight: 600;
@@ -243,7 +262,7 @@ ck-responsive-table {
     width: 100%;
     max-width: 550px;
     box-sizing: border-box;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     padding: 10px 14px;
     font-size: .95rem;
@@ -254,14 +273,14 @@ ck-responsive-table {
 }
 
 .form-control:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }
 
 .form-control:disabled {
     background-color: #f1f3f5;
     border-color: var(--border);
-    color: var(--text-dim);
+    color: #8b9096;
     cursor: not-allowed;
 }
 
@@ -282,7 +301,8 @@ ck-responsive-table {
 }
 
 .list-filter > .form-control {
-    flex: 1;
+    flex: 1 1 180px;
+    min-width: 0;
     max-width: 420px;
 }
 

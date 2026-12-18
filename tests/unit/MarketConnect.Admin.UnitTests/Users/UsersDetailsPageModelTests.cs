@@ -40,7 +40,9 @@ public class UsersDetailsPageModelTests
     public async Task OnPostUnlockAsync_FailureWithoutServiceErrors_RedirectsWithDefaultErrorMessage()
     {
         var service = new Mock<IUserDetailsService>();
-        service.Setup(s => s.UnlockUserAsync(UserId.Create("user-1"), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserUnlockResult(UserUnlockStatus.Failed, Array.Empty<string>()));
         DetailsModel model = CreateModel(service);
         model.Id = "user-1";
@@ -50,6 +52,24 @@ public class UsersDetailsPageModelTests
         RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("overview", redirect.RouteValues!["tab"]);
         Assert.Equal("Unable to unlock the user account.", model.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task OnPostUnlockAsync_SelfActionBlocked_RedirectsToOverviewWithErrorMessage()
+    {
+        var service = new Mock<IUserDetailsService>();
+        service.Setup(s => s.UnlockUserAsync(
+                new UserActionContext(UserId.Create("admin"), UserId.Create("admin")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UserUnlockResult.SelfActionBlocked);
+        DetailsModel model = CreateModel(service, "admin");
+        model.Id = "admin";
+
+        IActionResult result = await model.OnPostUnlockAsync(CancellationToken.None);
+
+        RedirectToPageResult redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("overview", redirect.RouteValues!["tab"]);
+        Assert.Equal("You cannot unlock your own account.", model.ErrorMessage);
     }
 
     [Fact]
