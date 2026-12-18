@@ -91,22 +91,35 @@
 
             <div class="form-check">
                 <input class="form-check-input" type="checkbox" id="resource-show-discovery"
-                       asp-for="Input.ShowInDiscoveryDocument" checked/>
+                       asp-for="Input.ShowInDiscoveryDocument"/>
                 <label class="form-check-label" for="resource-show-discovery">Show in Discovery</label>
             </div>
         </div>
 
+        @{
+            var selectedClaims = Model.Input.UserClaims?
+                .Where(claim => !string.IsNullOrWhiteSpace(claim))
+                .ToList() ?? [];
+            var hasClaims = selectedClaims.Count > 0;
+        }
         <h3 class="section-title">User Claims</h3>
         <div id="claims-container" class="claims-container">
-            <div id="no-claims-message" class="page-sub">No claims selected. Choose a template or enter claims manually
+            <div id="no-claims-message" class="page-sub" style="@(hasClaims ? "display: none;" : null)">No claims selected. Choose a template or enter claims manually
                 below.
             </div>
-            <div id="claims-list" class="claims-list">
+            <div id="claims-list" class="claims-list" style="@(hasClaims ? "display: block;" : null)">
                 <div class="claims-list-flex">
-                    <!-- Claims will be inserted here by JavaScript -->
+                    @foreach (var claim in selectedClaims)
+                    {
+                        <code style="background: #e8ebee; padding: 4px 8px; border-radius: 3px; font-size: 12px;">@claim</code>
+                    }
                 </div>
             </div>
         </div>
+        @foreach (var claim in selectedClaims)
+        {
+            <input type="hidden" name="Input.UserClaims" value="@claim"/>
+        }
 
         <div class="form-actions">
             <button type="submit" class="btn-primary">Create Resource</button>

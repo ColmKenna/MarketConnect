@@ -266,4 +266,59 @@ public class ClientsCreateIntegrationTests : IDisposable
         Assert.All(grid.QuerySelectorAll("input[type=checkbox]"),
             checkbox => Assert.Equal("Input.AllowedScopes", checkbox.GetAttribute("name")));
     }
+
+    [Fact]
+    public async Task OnPost_InvalidUris_RendersInlineErrorsInsideUriInputSectionsAndPreservesRows()
+    {
+        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        string clientId = $"invalid-uri-{Guid.NewGuid():N}";
+        const string badRedirectUri = "not-a-valid-uri";
+        const string badPostLogoutUri = "ftp://invalid.example/logout";
+        const string badCorsOrigin = "https://example.com/disallowed-path";
+
+        var formData = new Dictionary<string, string>
+        {
+            { "__RequestVerificationToken", token },
+            { "Input.ClientId", clientId },
+            { "Input.ClientName", "Invalid URI Client" },
+            { "Input.SelectedPreset", "web" },
+            { "Input.GrantTypes", "authorization_code" },
+            { "Input.RedirectUris", badRedirectUri },
+            { "Input.PostLogoutRedirectUris", badPostLogoutUri },
+            { "Input.CorsOrigins", badCorsOrigin }
+        };
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Clients/Create");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(formData);
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        foreach ((string errorId, string inputName, string submittedValue) in new[]
+                 {
+                     ("redirect-uris-container-error", "Input.RedirectUris", badRedirectUri),
+                     ("postlogout-uris-container-error", "Input.PostLogoutRedirectUris", badPostLogoutUri),
+                     ("cors-origins-container-error", "Input.CorsOrigins", badCorsOrigin)
+                 })
+        {
+            IElement? errorSpan = document.GetElementById(errorId);
+            Assert.NotNull(errorSpan);
+            Assert.False(string.IsNullOrWhiteSpace(errorSpan!.TextContent),
+                $"Expected inline validation error text inside #{errorId}");
+
+            var input = document.QuerySelector($"input[name='{inputName}']") as IHtmlInputElement;
+            Assert.NotNull(input);
+            Assert.Equal(submittedValue, input!.Value);
+            Assert.Equal(errorId, input.GetAttribute("aria-describedby"));
+        }
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.False(await db.Clients.AsNoTracking().AnyAsync(client => client.ClientId == clientId));
+        });
+    }
 }

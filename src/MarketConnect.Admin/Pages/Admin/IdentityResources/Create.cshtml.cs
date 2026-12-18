@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.IdentityResources;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
@@ -61,7 +62,8 @@ public class CreateModel(IIdentityResourceEditorService identityResourceEditorSe
 
         if (!result.Succeeded)
         {
-            ModelState.AddModelError(nameof(Input.Name), result.ErrorMessage ?? "Failed to create identity resource.");
+            ModelState.AddPrefixedModelError(nameof(Input), nameof(Input.Name),
+                result.ErrorMessage ?? "Failed to create identity resource.");
             return Page();
         }
 

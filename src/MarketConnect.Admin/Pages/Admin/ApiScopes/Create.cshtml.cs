@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MarketConnect.Admin.Pages.Shared;
 using MarketConnect.Admin.Services.ApiScopes;
 using MarketConnect.Admin.Services.Scopes;
 using MarketConnect.Admin.Services.Validation;
@@ -39,7 +40,7 @@ public class CreateModel(IApiScopeEditorService apiScopeEditorService) : PageMod
 
         if (string.IsNullOrWhiteSpace(Input.Name))
         {
-            ModelState.AddModelError(nameof(Input.Name), "Scope name is required");
+            ModelState.AddPrefixedModelError(nameof(Input), nameof(Input.Name), "Scope name is required");
             return Page();
         }
 
@@ -52,7 +53,8 @@ public class CreateModel(IApiScopeEditorService apiScopeEditorService) : PageMod
 
         if (!result.Succeeded)
         {
-            ModelState.AddModelError(nameof(Input.Name), result.ErrorMessage ?? "Failed to create scope.");
+            ModelState.AddPrefixedModelError(nameof(Input), nameof(Input.Name),
+                result.ErrorMessage ?? "Failed to create scope.");
             return Page();
         }
 

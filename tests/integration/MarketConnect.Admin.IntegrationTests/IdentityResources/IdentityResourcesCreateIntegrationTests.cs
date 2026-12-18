@@ -250,4 +250,67 @@ public class IdentityResourcesCreateIntegrationTests : IDisposable
         Assert.NotNull(name);
         Assert.True(name!.IsRequired);
     }
+
+    [Fact]
+    public async Task OnPost_DuplicateName_RendersInlineNameErrorAndPreservesCheckboxAndUserClaims()
+    {
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            configDb.IdentityResources.Add(new IdentityResource
+            {
+                Name = "duplicate.identity.resource",
+                Enabled = true
+            });
+            await configDb.SaveChangesAsync();
+        });
+
+        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/IdentityResources/Create");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("Input.Name", "duplicate.identity.resource"),
+            new KeyValuePair<string, string>("Input.DisplayName", "Email Address"),
+            new KeyValuePair<string, string>("Input.Description", "Your email address"),
+            new KeyValuePair<string, string>("Input.Enabled", "true"),
+            new KeyValuePair<string, string>("Input.ShowInDiscoveryDocument", "false"),
+            new KeyValuePair<string, string>("Input.UserClaims", "email"),
+            new KeyValuePair<string, string>("Input.UserClaims", "email_verified"),
+            new KeyValuePair<string, string>("__RequestVerificationToken", token)
+        });
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument doc = await GetDocumentAsync(response);
+
+        IElement? inlineError = doc.GetElementById("resource-name-error");
+        Assert.NotNull(inlineError);
+        Assert.Contains("already exists", inlineError!.TextContent, StringComparison.OrdinalIgnoreCase);
+
+        var showInDiscovery = doc.GetElementById("resource-show-discovery") as IHtmlInputElement;
+        Assert.NotNull(showInDiscovery);
+        Assert.False(showInDiscovery!.IsChecked);
+
+        IElement? noClaimsMessage = doc.GetElementById("no-claims-message");
+        Assert.NotNull(noClaimsMessage);
+        Assert.Contains("display: none", noClaimsMessage!.GetAttribute("style") ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
+
+        IElement? claimsList = doc.GetElementById("claims-list");
+        Assert.NotNull(claimsList);
+        Assert.Contains("display: block", claimsList!.GetAttribute("style") ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(
+            new[] { "email", "email_verified" },
+            claimsList.QuerySelectorAll("code").Select(code => code.TextContent.Trim()).ToArray());
+
+        string[] hiddenClaims = doc.QuerySelectorAll("input[type='hidden'][name='Input.UserClaims']")
+            .Cast<IHtmlInputElement>()
+            .Select(input => input.Value)
+            .ToArray();
+        Assert.Equal(new[] { "email", "email_verified" }, hiddenClaims);
+    }
 }

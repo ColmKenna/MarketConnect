@@ -8,7 +8,7 @@
 
 <fieldset class="form-group fieldset-plain">
     <legend class="form-label">@Model.Label</legend>
-    <span class="text-danger field-validation-error" id="@errorId" data-valmsg-for="@Model.InputName" data-valmsg-replace="true"></span>
+    @Html.ValidationMessage(Model.InputName, new { id = errorId, @class = "text-danger" })
     <div id="@Model.ContainerId">
         @if (Model.Values.Count == 0)
         {

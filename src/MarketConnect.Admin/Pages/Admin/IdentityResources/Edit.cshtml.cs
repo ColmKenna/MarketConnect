@@ -172,6 +172,7 @@ public class EditModel(IIdentityResourceEditorService editorService) : PageModel
                 if (editor is null)
                     return NotFound();
 
+                ModelState.ClearPrefix(nameof(Input));
                 Editor = editor;
                 Input = CreateInputModel(editor);
                 ModelState.AddModelError(string.Empty, result.ErrorMessage ?? "This change is not permitted.");

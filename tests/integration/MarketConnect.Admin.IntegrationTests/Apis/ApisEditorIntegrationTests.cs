@@ -7,9 +7,12 @@ using Duende.IdentityServer.EntityFramework.Entities;
 using MarketConnect.Admin.Tests.Infrastructure;
 using MarketConnect.Admin.Services.Apis;
 using MarketConnect.Admin.Services.Scopes;
+using MarketConnect.Admin.Services.Validation;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace MarketConnect.Admin.Tests.Apis;
 
@@ -417,5 +420,201 @@ public class ApisEditorIntegrationTests : IDisposable
         IElement? current = document.QuerySelector("nav.crumbs .current");
         Assert.NotNull(current);
         Assert.Equal("New API Resource", current!.TextContent.Trim());
+    }
+
+    // ---------- Prefix-scoped ModelState validation on all five form POST handlers ----------
+
+    private (HttpClient Client, Mock<IApiResourceEditorService> Service) CreateMockedEditorClient(
+        string resourceName = "sales.api")
+    {
+        var editor = new ApiResourceEditorModel
+        {
+            IsNew = false,
+            Name = resourceName,
+            DisplayName = "Sales API",
+            Description = "Existing description",
+            Enabled = true,
+            Secrets = [],
+            Scopes = [],
+            Claims = []
+        };
+
+        var mock = new Mock<IApiResourceEditorService>();
+        mock.Setup(service => service.GetForEditAsync(ScopeName.Create(resourceName), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editor);
+        mock.Setup(service => service.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { "sales.read" });
+
+        var baseFactory = new AdminWebFactory();
+        _disposables.Add(baseFactory);
+
+        WebApplicationFactory<Program> factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureTestServices(services => services.AddSingleton(mock.Object));
+        });
+        _disposables.Add(factory);
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        return (client, mock);
+    }
+
+    [Fact]
+    public async Task PostSaveBasics_OverlongDisplayNameAndDescription_StopsBeforeServiceAndRendersInlineErrors()
+    {
+        (HttpClient client, Mock<IApiResourceEditorService> mock) = CreateMockedEditorClient();
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Apis/Editor?name=sales.api&tab=basics");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Apis/Editor?handler=SaveBasics");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Name"] = "sales.api",
+            ["Basics.Name"] = "sales.api",
+            ["Basics.DisplayName"] = new string('d', ValidationConstants.MaxDisplayNameLength + 1),
+            ["Basics.Description"] = new string('x', ValidationConstants.MaxDescriptionLength + 1)
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.Equal("Basics", activeTab?.GetAttribute("label"));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("basics-display-name-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("basics-description-error")?.TextContent));
+
+        mock.Verify(
+            service => service.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PostAddSecret_InvalidExpirationAndOverlongDescription_StopsBeforeServiceAndStaysOnSecretsTab()
+    {
+        (HttpClient client, Mock<IApiResourceEditorService> mock) = CreateMockedEditorClient();
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Apis/Editor?name=sales.api&tab=secrets");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Apis/Editor?name=sales.api&handler=AddSecret");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Secret.Description"] = new string('s', ValidationConstants.MaxSecretDescriptionLength + 1),
+            ["Secret.Expiration"] = "not-a-valid-date"
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.Equal("Secrets", activeTab?.GetAttribute("label"));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("secret-description-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("secret-expiration-error")?.TextContent));
+
+        mock.Verify(
+            service => service.AddSecretAsync(It.IsAny<AddApiResourceSecretCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PostAttachScope_MissingScopeName_StopsBeforeServiceAndStaysOnScopesTab()
+    {
+        (HttpClient client, Mock<IApiResourceEditorService> mock) = CreateMockedEditorClient();
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Apis/Editor?name=sales.api&tab=scopes");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Apis/Editor?name=sales.api&handler=AttachScope");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["AttachScope.ScopeName"] = string.Empty
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.Equal("Scopes", activeTab?.GetAttribute("label"));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("attach-scope-name-error")?.TextContent));
+
+        mock.Verify(
+            service => service.AttachScopeAsync(
+                It.IsAny<ScopeName>(), It.IsAny<ScopeName>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PostCreateScope_OverlongFields_StopsBeforeServiceAndStaysOnScopesTab()
+    {
+        (HttpClient client, Mock<IApiResourceEditorService> mock) = CreateMockedEditorClient();
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Apis/Editor?name=sales.api&tab=scopes");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Apis/Editor?name=sales.api&handler=CreateScope");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["CreateScope.ScopeName"] = new string('n', ValidationConstants.MaxScopeNameLength + 1),
+            ["CreateScope.ScopeDisplayName"] = new string('d', ValidationConstants.MaxDisplayNameLength + 1)
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.Equal("Scopes", activeTab?.GetAttribute("label"));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("new-scope-name-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("new-scope-display-name-error")?.TextContent));
+
+        mock.Verify(
+            service => service.CreateScopeAsync(
+                It.IsAny<CreateApiResourceScopeCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PostAddClaim_OverlongClaimType_StopsBeforeServiceAndStaysOnClaimsTab()
+    {
+        (HttpClient client, Mock<IApiResourceEditorService> mock) = CreateMockedEditorClient();
+        (string token, string cookie) =
+            await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Apis/Editor?name=sales.api&tab=claims");
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Apis/Editor?name=sales.api&handler=AddClaim");
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Claim.ClaimType"] = new string('c', ValidationConstants.MaxClaimTypeLength + 1)
+        });
+
+        HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+
+        IElement? activeTab = document.QuerySelector("#api-resource-editor-tabs > ck-tab[active]");
+        Assert.Equal("Claims", activeTab?.GetAttribute("label"));
+        Assert.False(string.IsNullOrWhiteSpace(document.GetElementById("new-claim-type-error")?.TextContent));
+
+        mock.Verify(
+            service => service.AddClaimAsync(
+                It.IsAny<AddApiResourceClaimCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }
