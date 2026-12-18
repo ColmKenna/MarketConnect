@@ -28,6 +28,11 @@
    "Shared" sections; anything only one page uses belongs in that page's section.
    ============================================================================= */
 
+/* Keep keyboard-focused elements clear of the 64px fixed .header (WCAG 2.4.11). */
+html {
+    scroll-padding-top: calc(var(--header-h) + 12px);
+}
+
 /* ============ Sidebar ============ */
 .sidebar {
     position: fixed;
@@ -450,13 +455,16 @@ body.collapsed .main {
     box-shadow: var(--shadow);
     border: 1px solid #2c3036;
     pointer-events: none;
+    visibility: hidden;
     z-index: var(--z-tooltip);
     opacity: 0;
-    transition: opacity .12s ease;
+    transition: opacity .12s ease, visibility .12s ease;
 }
 
 .tip.show {
     opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
 }
 
 .tip::before {
@@ -481,12 +489,13 @@ body.collapsed .main {
 @media (max-width: 768px) {
     .sidebar {
         transform: translateX(-100%);
-        transition: transform .25s;
+        visibility: hidden;
         width: var(--sidebar-w);
     }
 
     body.collapsed .sidebar {
         transform: translateX(0);
+        visibility: visible;
         width: var(--sidebar-w);
     }
 
@@ -524,6 +533,18 @@ body.collapsed .main {
 
     .page-sub {
         font-size: 1.05rem;
+    }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: no-preference) {
+    .sidebar {
+        transition: transform .25s, visibility .25s;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar {
+        transition: none;
     }
 }
 
