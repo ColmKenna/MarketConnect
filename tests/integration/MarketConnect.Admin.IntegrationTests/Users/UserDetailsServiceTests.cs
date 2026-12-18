@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
@@ -20,6 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
 using PersistedGrant = Duende.IdentityServer.EntityFramework.Entities.PersistedGrant;
+using Xunit.Abstractions;
 using UserClaim = MarketConnect.Admin.Services.Users.UserClaim;
 
 namespace MarketConnect.Admin.Tests.Users;
@@ -32,10 +34,12 @@ namespace MarketConnect.Admin.Tests.Users;
 public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
 {
     private readonly AdminWebFactory _factory;
+    private readonly ITestOutputHelper _output;
 
-    public UserDetailsServiceTests(AdminWebFactory factory)
+    public UserDetailsServiceTests(AdminWebFactory factory, ITestOutputHelper output)
     {
         _factory = factory;
+        _output = output;
     }
 
     private static async Task<ApplicationUser> CreateUserAsync(UserManager<ApplicationUser> userManager, string tag,
@@ -1255,6 +1259,139 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
                 ["member", "profile_name", "email", MemberClient.SessionVersionClaim]);
             await profileService.GetProfileDataAsync(restoredProfileContext, CancellationToken.None);
             Assert.Contains(restoredProfileContext.IssuedClaims, c => c.Type == "member" && c.Value == "true");
+        });
+    }
+
+    [Fact]
+    public async Task DeleteUserAsync_MultipleGrantsWithLargePayloads_RemovesOnlyTargetGrantsWithSingleSqlDelete()
+    {
+        const int targetGrantCount = 50;
+        const int otherGrantCount = 10;
+        string tag = Guid.NewGuid().ToString("N");
+        string largePayload = $"{{\"token\":\"{new string('x', 32 * 1024)}\"}}";
+        string targetUserId = string.Empty;
+        string otherUserId = string.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser targetUser = await CreateUserAsync(userManager, tag, "delete-target");
+            ApplicationUser otherUser = await CreateUserAsync(userManager, tag, "delete-other");
+            targetUserId = targetUser.Id;
+            otherUserId = otherUser.Id;
+
+            PersistedGrantDbContext grantDb = sp.GetRequiredService<PersistedGrantDbContext>();
+            for (int i = 0; i < targetGrantCount; i++)
+            {
+                grantDb.PersistedGrants.Add(new PersistedGrant
+                {
+                    Key = $"{tag}-target-grant-{i}",
+                    Type = "refresh_token",
+                    ClientId = $"{tag}-client",
+                    SubjectId = targetUserId,
+                    CreationTime = DateTime.UtcNow,
+                    Expiration = DateTime.UtcNow.AddDays(1),
+                    Data = largePayload
+                });
+            }
+
+            for (int i = 0; i < otherGrantCount; i++)
+            {
+                grantDb.PersistedGrants.Add(new PersistedGrant
+                {
+                    Key = $"{tag}-other-grant-{i}",
+                    Type = "refresh_token",
+                    ClientId = $"{tag}-client",
+                    SubjectId = otherUserId,
+                    CreationTime = DateTime.UtcNow,
+                    Expiration = DateTime.UtcNow.AddDays(1),
+                    Data = largePayload
+                });
+            }
+
+            await grantDb.SaveChangesAsync();
+        });
+
+        _factory.PersistedGrantCommands.Reset();
+        var stopwatch = Stopwatch.StartNew();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserDeleteResult result =
+                await service.DeleteUserAsync(new UserActionContext(UserId.Create(targetUserId),
+                    UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        stopwatch.Stop();
+
+        IReadOnlyList<string> commands = _factory.PersistedGrantCommands.Commands;
+        List<string> selectCommands = commands
+            .Where(command => command.Contains("SELECT", StringComparison.OrdinalIgnoreCase)
+                              && command.Contains("PersistedGrants", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        List<string> deleteCommands = commands
+            .Where(command => command.Contains("DELETE FROM \"PersistedGrants\"", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _output.WriteLine(
+            $"DeleteUserAsync grant cleanup: totalCommands={commands.Count}, selectCommands={selectCommands.Count}, deleteCommands={deleteCommands.Count}, elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F2}");
+
+        Assert.Equal(0, _factory.PersistedGrantCommands.ReadCount);
+        Assert.Empty(selectCommands);
+        Assert.Single(deleteCommands);
+        Assert.Contains("WHERE", deleteCommands[0], StringComparison.OrdinalIgnoreCase);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            PersistedGrantDbContext grantDb = sp.GetRequiredService<PersistedGrantDbContext>();
+
+            Assert.Null(await userManager.FindByIdAsync(targetUserId));
+            Assert.NotNull(await userManager.FindByIdAsync(otherUserId));
+            Assert.Empty(grantDb.PersistedGrants.Where(grant => grant.SubjectId == targetUserId));
+            Assert.Equal(otherGrantCount, grantDb.PersistedGrants.Count(grant => grant.SubjectId == otherUserId));
+        });
+    }
+
+    [Fact]
+    public async Task DeleteUserAsync_UserWithZeroPersistedGrants_SucceedsWithSingleSqlDelete()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string userId = string.Empty;
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await CreateUserAsync(userManager, tag, "delete-zero-grants");
+            userId = user.Id;
+        });
+
+        _factory.PersistedGrantCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
+            UserDeleteResult result =
+                await service.DeleteUserAsync(new UserActionContext(UserId.Create(userId),
+                    UserId.Create("another-administrator")));
+
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        IReadOnlyList<string> commands = _factory.PersistedGrantCommands.Commands;
+        Assert.Equal(0, _factory.PersistedGrantCommands.ReadCount);
+        List<string> deleteCommands = commands
+            .Where(command => command.Contains("DELETE FROM \"PersistedGrants\"", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.Single(deleteCommands);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            UserManager<ApplicationUser> userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
+            Assert.Null(await userManager.FindByIdAsync(userId));
         });
     }
 }
