@@ -51,7 +51,7 @@ public class PermissionsModel(IClientPermissionsService clientPermissionsService
 
         if (!result.Succeeded)
         {
-            AddValidationErrors(result);
+            ModelState.AddValidationErrors(result.Errors);
 
             ClientPermissionsModel? permissions =
                 await _clientPermissionsService.GetClientPermissionsAsync(ClientId.Create(Id), cancellationToken);
@@ -70,13 +70,6 @@ public class PermissionsModel(IClientPermissionsService clientPermissionsService
         LoadChoices(permissions);
 
         Input.AllowedScopes = permissions.AllowedScopes;
-    }
-
-    private void AddValidationErrors(AdminMutationResult result)
-    {
-        foreach ((string key, string[] messages) in result.Errors)
-            foreach (string message in messages)
-                ModelState.AddModelError(key, message);
     }
 
     private void LoadChoices(ClientPermissionsModel permissions)

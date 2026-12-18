@@ -34,4 +34,8 @@
         <EmbeddedResource Include="../MarketConnect.App/Localities.tsv" LogicalName="MarketConnect.App.Localities.tsv" />
         <Compile Include="../MarketConnect.App/Localities.cs" Link="Localities.cs" />
     </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="MarketConnect.Admin.UnitTests" />
+    </ItemGroup>
 </Project>
