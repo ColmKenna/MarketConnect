@@ -13,13 +13,18 @@ namespace MarketConnect.Admin.Pages.Account;
 
 [AllowAnonymous]
 public sealed class MemberLoginModel(IIdentityServerInteractionService interaction, MemberAccess access,
-    SignInManager<ApplicationUser> signIn, IConfiguration configuration, TimeProvider clock) : PageModel
+    SignInManager<ApplicationUser> signIn, IConfiguration configuration, IWebHostEnvironment environment,
+    TimeProvider clock) : PageModel
 {
     [BindProperty(SupportsGet = true)] public string? ReturnUrl { get; set; }
     [BindProperty, Required, EmailAddress] public string Email { get; set; } = "";
     [BindProperty, Required, DataType(DataType.Password)] public string Password { get; set; } = "";
     public bool NeedsConfirmation { get; private set; }
     [BindProperty] public bool RememberMe { get; set; }
+    public string CancelUrl => $"{(configuration["Clients:MemberUri"] ?? "https://localhost:5010").TrimEnd('/')}/Join?handler=Cancel";
+    public bool RegistrationEnabled =>
+        (environment.IsDevelopment() || environment.IsEnvironment("Testing"))
+        && configuration.GetValue<bool>("Registration:Enabled");
 
     public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {

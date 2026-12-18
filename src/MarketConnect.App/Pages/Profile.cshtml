@@ -2,7 +2,6 @@
 @model MarketConnect.App.Pages.ProfileModel
 @using MarketConnect.App
 @using MarketConnect.Domain
-@inject Discovery DiscoveryService
 @{ ViewData["Title"] = "Sharing profile"; }
 @if (Model.PreferenceUnavailable)
 {
@@ -15,15 +14,20 @@ else if (Model.Profile is { } profile)
     <h1>@profile.ProfileName</h1>
     <p>@profile.Status</p>
     var viewer = Model.Viewer;
-    var profileId = Guid.Parse(RouteData.Values["id"]!.ToString()!);
     var home = Localities.Get(viewer?.LocalityId);
     <partial name="_ProfileLocation" model="Model" />
     <partial name="_ProfileReviews" model="Model" />
     <h2>Listings</h2>
-    var holds = await DiscoveryService.HoldsAsync(profileId, HttpContext.RequestAborted);
-    @foreach (var offer in await DiscoveryService.ProfileOffersAsync(profileId, HttpContext.RequestAborted))
+    @if (Model.ListingsUnavailable)
     {
-        <partial name="_Offer" model="new OfferView(offer, DiscoveryService.Today, home, viewer) { Held = holds.ContainsKey(offer.Id), OnLoanUntil = holds.GetValueOrDefault(offer.Id), Reputation = Model.Reviews?.Summary, HeadingLevel = 3 }" />
+        <p role="alert">Listings are temporarily unavailable.</p>
+    }
+    else
+    {
+        @foreach (var offer in Model.Offers)
+        {
+            <partial name="_Offer" model="new OfferView(offer, Model.Today, home, viewer) { Held = Model.Holds.ContainsKey(offer.Id), OnLoanUntil = Model.Holds.GetValueOrDefault(offer.Id), Reputation = Model.Reviews?.Summary, HeadingLevel = 3 }" />
+        }
     }
     @if (Model.IsOwner)
     {

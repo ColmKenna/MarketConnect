@@ -1,10 +1,9 @@
 @model MarketConnect.App.Pages.ProfileModel
 @using MarketConnect.App
 @using MarketConnect.Domain
-@inject Discovery DiscoveryService
 @{
     var viewer = Model.Viewer;
-    var profileId = Guid.Parse(ViewContext.RouteData.Values["id"]!.ToString()!);
+    var profileId = Model.ProfileId;
     var home = Localities.Get(viewer?.LocalityId);
 }
 @if (Model.IsOwner)
@@ -22,7 +21,7 @@
 }
 else
 {
-    var target = await DiscoveryService.ProfileLocationAsync(profileId, Context.RequestAborted);
+    var target = Model.ProfileLocation;
     @if (Localities.Get(viewer?.ResidentialLocalityId) is { } residence && target != null)
     { <p>Member distance · @target.From(residence)</p> }
     <partial name="_Prompt" model="viewer" />

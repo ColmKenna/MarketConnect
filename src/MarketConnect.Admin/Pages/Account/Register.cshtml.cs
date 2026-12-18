@@ -22,6 +22,7 @@ public sealed class RegisterModel(
     public bool RegistrationEnabled =>
         (environment.IsDevelopment() || environment.IsEnvironment("Testing"))
         && configuration.GetValue<bool>("Registration:Enabled");
+    public string CancelUrl => $"{(configuration["Clients:MemberUri"] ?? "https://localhost:5010").TrimEnd('/')}/Join?handler=Cancel";
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {

@@ -1,0 +1,2 @@
+@model MarketConnect.App.ViewComponents.ActivityLinkModel
+<a asp-page="/Activity" aria-current="@Model.AriaCurrent">Activity (@(Model.Unseen?.ToString() ?? "unavailable"))</a>
